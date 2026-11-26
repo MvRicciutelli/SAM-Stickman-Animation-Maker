@@ -34,6 +34,7 @@
 #include <QToolButton>
 #include <QPixmap>
 #include <QPainter>
+#include <QPainterPath>
 #include <QSignalBlocker>
 #include <QComboBox>
 #include <QStandardItemModel>
@@ -49,6 +50,9 @@
 #include <QDialogButtonBox>
 #include <QRadioButton>
 #include <QApplication>
+#include "contentseed.h"
+#include "ffmpegexport.h"
+#include "version.h"
 #include "advancedtab.h"
 #include "advancedlinewidget.h"
 #include "advancedcirclewidget.h"
@@ -178,6 +182,7 @@ struct LayerPanelOps {
     std::function<void(bool)> set_depth_enabled;
     std::function<void(QList<int>, double)> set_depth;
     std::function<void()> reset_depths;
+    QString name;                                        ///< objectName prefix of the section's widgets (samctl)
 };
 
 /**
@@ -209,6 +214,16 @@ std::function<void(StickData *)> BuildLayerSection(QWidget *tab, QVBoxLayout *co
     QPushButton *paste_btn = new QPushButton(Widget::tr("Paste"), tab);
     QPushButton *flip_h_btn = new QPushButton(Widget::tr("Flip H"), tab);
     QPushButton *flip_v_btn = new QPushButton(Widget::tr("Flip V"), tab);
+    layers->setObjectName(ops.name + "LayerList");
+    if(new_btn != nullptr)
+        new_btn->setObjectName(ops.name + "LayerNewBtn");
+    up_btn->setObjectName(ops.name + "LayerUpBtn");
+    down_btn->setObjectName(ops.name + "LayerDownBtn");
+    delete_btn->setObjectName(ops.name + "LayerDeleteBtn");
+    copy_btn->setObjectName(ops.name + "LayerCopyBtn");
+    paste_btn->setObjectName(ops.name + "LayerPasteBtn");
+    flip_h_btn->setObjectName(ops.name + "LayerFlipHBtn");
+    flip_v_btn->setObjectName(ops.name + "LayerFlipVBtn");
     up_btn->setToolTip(Widget::tr("Move the %1 one step towards the front").arg(noun));
     down_btn->setToolTip(Widget::tr("Move the %1 one step towards the back").arg(noun));
     copy_btn->setToolTip(Widget::tr("Copy the selected %1s, to paste them into any stick of this kind").arg(noun));
@@ -233,7 +248,9 @@ std::function<void(StickData *)> BuildLayerSection(QWidget *tab, QVBoxLayout *co
     mask_combo->setToolTip(Widget::tr("Mask of the selected %1: where the mask %1 is, this %1 turns "
                                       "transparent, as much as the mask is opaque. A hidden %1 still masks.\n"
                                       "Greyed out: %1s that this one already masks, directly or through other masks.").arg(noun));
+    mask_combo->setObjectName(ops.name + "LayerMaskCombo");
     QCheckBox *mask_invert = new QCheckBox(Widget::tr("Invert"), tab);
+    mask_invert->setObjectName(ops.name + "LayerMaskInvertCheck");
     mask_invert->setToolTip(Widget::tr("Show the %1 only where the mask is, instead of everywhere else").arg(noun));
     QHBoxLayout *mask_row = new QHBoxLayout();
     mask_row->addWidget(new QLabel(Widget::tr("Mask"), tab));
@@ -255,6 +272,11 @@ std::function<void(StickData *)> BuildLayerSection(QWidget *tab, QVBoxLayout *co
     depth_spin->setSingleStep(0.01);
     QPushButton *set_depth_btn = new QPushButton(Widget::tr("Set depth"), tab);
     QPushButton *reset_depth_btn = new QPushButton(Widget::tr("Reset depths"), tab);
+    depth_check->setObjectName(ops.name + "LayerDepthCheck");
+    depth_slider->setObjectName(ops.name + "LayerDepthSlider");
+    depth_spin->setObjectName(ops.name + "LayerDepthSpin");
+    set_depth_btn->setObjectName(ops.name + "LayerSetDepthBtn");
+    reset_depth_btn->setObjectName(ops.name + "LayerResetDepthsBtn");
     set_depth_btn->setToolTip(Widget::tr("Give the selected %1s this depth").arg(noun));
     reset_depth_btn->setToolTip(Widget::tr("Put every %1 back at the stick's depth, so the layer order decides again").arg(noun));
     const QList<QWidget*> depth_controls = { depth_slider, depth_spin, set_depth_btn, reset_depth_btn };
@@ -459,6 +481,57 @@ static QString ToolButtonStyle()
         "QToolButton:pressed { border: 2px inset #a0a0a0; background: #c8c8c8; }";
 }
 
+/// @details One checkable 42x42 tool button of the draw and vector panels, its 36x36 icon shown 1:1.
+static QToolButton *NewToolButton(QWidget *parent, const QIcon &icon, const QString &tip)
+{
+    QToolButton *b = new QToolButton(parent);
+    b->setIcon(icon);
+    b->setIconSize(QSize(36, 36));
+    b->setFixedSize(42, 42);
+    b->setToolTip(tip);
+    b->setStyleSheet(ToolButtonStyle());
+    b->setCheckable(true);
+    return b;
+}
+
+/// @details A tool added to a panel after its first buttons (draw: wand, smudge, blur, magnet; vector:
+/// magnet, smudge): the button <name>Btn at cell @p cell of a grid @p columns wide, and its hidden option
+/// row <name>Options right under the grid (the grid's layout is the column's first item). Callers
+/// create these AFTER every other child of the panel, so the samctl Class[i] addresses of the older
+/// unnamed widgets don't shift (ControlServer::PathOf() counts siblings in creation order).
+static QWidget *AddToolWithOptions(QWidget *panel, QButtonGroup *group, QGridLayout *grid, int columns,
+                                   QVBoxLayout *col, const QString &name, const char *icon,
+                                   const QString &tip, int id, int cell)
+{
+    QToolButton *b = NewToolButton(panel, QIcon(icon), tip);
+    b->setObjectName(name + "Btn");
+    group->addButton(b, id);
+    grid->addWidget(b, cell / columns, cell % columns);
+    QWidget *row = new QWidget(panel);
+    row->setObjectName(name + "Options");
+    (new QHBoxLayout(row))->setContentsMargins(0, 0, 0, 0);
+    row->hide();
+    col->insertWidget(1, row);
+    return row;
+}
+
+/// @details A tool's option row (draw and vector panels, shown only while the tool is active) is a
+/// row of these: a label and a spin box that shows and writes one int of MyView's tool state.
+static QSpinBox *AddOptionSpin(QWidget *row, const char *name, const QString &label, int min, int max,
+                               int *value, const QString &tip, const QString &suffix = QString())
+{
+    row->layout()->addWidget(new QLabel(label, row));
+    QSpinBox *spin = new QSpinBox(row);
+    spin->setObjectName(name);
+    spin->setRange(min, max);
+    spin->setSuffix(suffix);
+    spin->setValue(*value);
+    spin->setToolTip(tip);
+    row->layout()->addWidget(spin);
+    QObject::connect(spin, QOverload<int>::of(&QSpinBox::valueChanged), spin, [value](int v){ *value = v; });
+    return spin;
+}
+
 Widget::Widget(QWidget *parent)
     : QWidget(parent)
     , ui(new Ui::Widget)
@@ -520,6 +593,7 @@ Widget::Widget(QWidget *parent)
         // (StickData::local_xf / global_xf). A bar with no pages instead of two pages of
         // duplicated controls, so the slots the .ui auto-connects stay one per control
         transform_mode_bar = new QTabBar(advanced_transform_tab);
+        transform_mode_bar->setObjectName("transformModeBar");
         transform_mode_bar->addTab(tr("Local"));
         transform_mode_bar->addTab(tr("Global"));
         transform_mode_bar->setTabToolTip(0, tr("Moves this stick's shape only"));
@@ -533,12 +607,15 @@ Widget::Widget(QWidget *parent)
         QHBoxLayout *flips = new QHBoxLayout();
         flip_h_check = new QCheckBox(tr("Flip horizontal"), advanced_transform_tab);
         flip_v_check = new QCheckBox(tr("Flip vertical"), advanced_transform_tab);
+        flip_h_check->setObjectName("transformFlipHCheck");
+        flip_v_check->setObjectName("transformFlipVCheck");
         flip_h_check->setToolTip(tr("Mirror across the stick"));
         flip_v_check->setToolTip(tr("Mirror along the stick"));
         flips->addWidget(flip_h_check);
         flips->addWidget(flip_v_check);
         col->addLayout(flips);
         QPushButton *reset_btn = new QPushButton(tr("Reset transform"), advanced_transform_tab);
+        reset_btn->setObjectName("transformResetBtn");
         reset_btn->setToolTip(tr("Puts back this stick's Local (or Global, whichever is shown) "
                                  "transform: no offset, rotation, scale or flip"));
         col->addWidget(reset_btn);
@@ -594,6 +671,8 @@ Widget::Widget(QWidget *parent)
         vertex_width_slider->setRange(0, W);
         QSpinBox *width_spin = new QSpinBox(width_line);
         width_spin->setRange(0, W);
+        vertex_width_slider->setObjectName("vertexWidthSlider");
+        width_spin->setObjectName("vertexWidthSpin");
         width_row_layout->addWidget(vertex_width_slider, 1);
         width_row_layout->addWidget(width_spin);
         multiline_rows->addWidget(width_line);
@@ -604,6 +683,7 @@ Widget::Widget(QWidget *parent)
         cap_row_layout->setContentsMargins(0, 0, 0, 0);
         cap_row_layout->addWidget(new QLabel(tr("Vertex cap"), cap_line));
         QComboBox *cap_combo = new QComboBox(cap_line);
+        cap_combo->setObjectName("vertexCapCombo");
         cap_combo->addItem(tr("Sharp"), int(StickData::CAP_SHARP));
         cap_combo->addItem(tr("Round"), int(StickData::CAP_ROUND));
         cap_combo->addItem(tr("Bevel"), int(StickData::CAP_BEVEL));
@@ -627,6 +707,8 @@ Widget::Widget(QWidget *parent)
         vertex_curve_slider->setRange(0, 100); // percento: 0 = spigolo vivo, 100 = curvatura 1.0
         QSpinBox *curve_spin = new QSpinBox(curve_row);
         curve_spin->setRange(0, 100);
+        vertex_curve_slider->setObjectName("vertexCurveSlider");
+        curve_spin->setObjectName("vertexCurveSpin");
         curve_row_layout->addWidget(vertex_curve_slider, 1);
         curve_row_layout->addWidget(curve_spin);
         rows->addWidget(curve_row);
@@ -686,17 +768,6 @@ Widget::Widget(QWidget *parent)
    // dbg_lbl = ui->debugLabel;
     CreatePaths();
     DetectLibraries();
-    // aggiorna il colore del segnacolore
-    QColor color(Qt::black);
-    if(color.isValid()) {
-       QString qss = QString("background-color: %1").arg(color.name());
-       ui->currentColorBtn->setStyleSheet(qss);
-    }
-    QColor colorBrush(Qt::gray);
-    if(color.isValid()) {
-       QString qss = QString("background-color: %1").arg(colorBrush.name());
-       ui->currentBrushColorBtn->setStyleSheet(qss);
-    }
     scene = new QGraphicsScene(this);
     //crea il pannello e collegalo alla scena
     view = new MyView(this);
@@ -714,6 +785,7 @@ Widget::Widget(QWidget *parent)
     {
         QVBoxLayout *ik_rows = new QVBoxLayout(advanced_ik_tab);
         ik_active_check = new QCheckBox(tr("Chain active"), advanced_ik_tab);
+        ik_active_check->setObjectName("ikActiveCheck");
         ik_rows->addWidget(ik_active_check);
         ik_rows->addStretch(1);
         // toggle utente: accende/spegne la catena dello stick corrente (IK_TARGET_ON<->OFF).
@@ -742,6 +814,7 @@ Widget::Widget(QWidget *parent)
         row_layout->setContentsMargins(0, 0, 0, 0);
         row_layout->addWidget(new QLabel(tr("Convert to"), row));
         convert_type_combo = new QComboBox(row);
+        convert_type_combo->setObjectName("convertTypeCombo");
         convert_type_combo->addItem(tr("Line"), StickData::LINE);
         convert_type_combo->addItem(tr("Circle"), StickData::CIRCLE);
         convert_type_combo->addItem(tr("Rectangle"), StickData::RECT);
@@ -754,6 +827,7 @@ Widget::Widget(QWidget *parent)
         convert_type_combo->addItem(tr("Text"), StickData::TEXT);
         row_layout->addWidget(convert_type_combo, 1);
         QPushButton *convert_btn = new QPushButton(tr("Convert"), row);
+        convert_btn->setObjectName("convertBtn");
         row_layout->addWidget(convert_btn);
         connect(convert_btn, &QPushButton::clicked, this, [this]{
             Frame *frame = view->my_animation->CurrentFrame();
@@ -769,7 +843,7 @@ Widget::Widget(QWidget *parent)
             QString image_name, text;
             if(type == StickData::IMAGE){
                 QString file_name = QFileDialog::getOpenFileName(this, tr("Load Image"),
-                                    "C:/", tr("Images (*.png *.bmp *.jpg)"));
+                                    QString(), tr("Images (*.png *.bmp *.jpg)"));
                 image = QImage(file_name);
                 if(image.isNull())
                     return;
@@ -866,6 +940,20 @@ Widget::Widget(QWidget *parent)
 
         QCheckBox *wrap_check = new QCheckBox(tr("Word wrap at the stick's length"), advanced_text_tab);
         wrap_check->setChecked(true);
+        // samctl addresses (docs/ARCH_CLI.md)
+        content->setObjectName("textContentEdit");
+        font_combo->setObjectName("textFontCombo");
+        size_spin->setObjectName("textSizeSpin");
+        bold_check->setObjectName("textBoldCheck");
+        italic_check->setObjectName("textItalicCheck");
+        underline_check->setObjectName("textUnderlineCheck");
+        strikeout_check->setObjectName("textStrikeoutCheck");
+        align_combo->setObjectName("textAlignCombo");
+        spacing_spin->setObjectName("textLineSpacingSpin");
+        letter_spin->setObjectName("textLetterSpacingSpin");
+        stretch_h_spin->setObjectName("textStretchHSpin");
+        stretch_v_spin->setObjectName("textStretchVSpin");
+        wrap_check->setObjectName("textWrapCheck");
         col->addWidget(wrap_check);
 
         // ogni controllo scrive sullo stick corrente; text_panel_sync distingue l'eco di
@@ -962,10 +1050,10 @@ Widget::Widget(QWidget *parent)
         };
     }
 
-    // ---- pannello "draw mode" del freehand: strumenti di disegno (pennello/gomma,
-    // dimensione, opacità, colore, pressione) + lista pennelli. Costruito in codice come i
-    // pannelli vertici/IK; Animation::UpdateTab() lo inserisce quando è selezionato uno
-    // stick FREEHAND. I controlli scrivono direttamente lo stato pennello di MyView. ----
+    // ---- freehand "draw mode" panel: drawing tools (brush/eraser,
+    // size, opacity, colour, pressure) + brush list. Built in code like the
+    // vertex/IK panels; Animation::UpdateTab() inserts it when a FREEHAND
+    // stick is selected. The controls write MyView's brush state directly. ----
     advanced_draw_tab = new QWidget();
     {
         QVBoxLayout *col = new QVBoxLayout(advanced_draw_tab);
@@ -973,38 +1061,34 @@ Widget::Widget(QWidget *parent)
         // draw-mode tools (mutually exclusive): brush, eraser, rectangle and ellipse (Style fill and border), the
         // three pixel-selection tools (rectangle, lasso, polygon), the transform of the selected pixels and the
         // paint bucket. The QButtonGroup keeps them exclusive; every click goes to
-        // MyView::SetDrawTool(), which drops the selection when switching to brush/eraser.
+        // MyView::SetDrawTool(), which drops the selection when switching to a stroke tool.
         // 36x36 PNGs shown 1:1 in rows of five; the hover/pressed/checked look comes from ToolButtonStyle()
-        // (the "Edit drawing" button takes the first cell further down, so the ten buttons fill two rows)
+        // (these nine buttons, then the magic wand, smudge, blur and magnet created at the end of this
+        // block, fill three rows)
         QHBoxLayout *tool_row = new QHBoxLayout();
         tool_row->setSpacing(1);
         QGridLayout *tool_grid = new QGridLayout();
         tool_grid->setSpacing(1);
         tool_row->addLayout(tool_grid);
         QButtonGroup *tool_group = new QButtonGroup(advanced_draw_tab);
-        struct { const char *label; int id; QIcon icon; } draw_tools[] = {
-            { "Brush",     MyView::DT_BRUSH,     QIcon(":/resources/36_brush_00001.png") },
-            { "Eraser",    MyView::DT_ERASER,    QIcon(":/resources/36_eraser_00001.png") },
+        struct { const char *label; int id; QIcon icon; const char *name; } draw_tools[] = {
+            { "Brush",     MyView::DT_BRUSH,     QIcon(":/resources/36_brush_00001.png"), "drawBrushBtn" },
+            { "Eraser",    MyView::DT_ERASER,    QIcon(":/resources/36_eraser_00001.png"), "drawEraserBtn" },
             { "Rectangle: drag a box to paint a rectangle with the current fill and border (Style column)",
-              MyView::DT_RECT, QIcon(":/resources/36_rect_00001.png") },
+              MyView::DT_RECT, QIcon(":/resources/36_rect_00001.png"), "drawRectangleBtn" }, // drawRectBtn is the RECT stick tool
             { "Ellipse: drag a box to paint an ellipse with the current fill and border (Style column)",
-              MyView::DT_ELLIPSE, QIcon(":/resources/36_ellipse_00001.png") },
-            { "Select",    MyView::DT_SEL_RECT,  QIcon(":/resources/36_rectangle_selection_00001.png") },
-            { "Lasso",     MyView::DT_SEL_LASSO, QIcon(":/resources/36_select_00001.png") },
+              MyView::DT_ELLIPSE, QIcon(":/resources/36_ellipse_00001.png"), "drawEllipseBtn" },
+            { "Select",    MyView::DT_SEL_RECT,  QIcon(":/resources/36_rectangle_selection_00001.png"), "drawSelectRectBtn" },
+            { "Lasso",     MyView::DT_SEL_LASSO, QIcon(":/resources/36_select_00001.png"), "drawLassoBtn" },
             { "Polygon selection: click to add vertices; double click, Enter or a click on the first vertex closes it, Esc cancels",
-              MyView::DT_SEL_POLY, QIcon(":/resources/36_poly_selection_00001.png") },
-            { "Transform selected pixels", MyView::DT_TRANSFORM, QIcon(":/resources/36_transform_00001.png") },
+              MyView::DT_SEL_POLY, QIcon(":/resources/36_poly_selection_00001.png"), "drawSelectPolyBtn" },
+            { "Transform selected pixels", MyView::DT_TRANSFORM, QIcon(":/resources/36_transform_00001.png"), "drawTransformBtn" },
             { "Paint bucket: fill the selection or a closed area with the Style fill color",
-              MyView::DT_FILL, QIcon(":/resources/36_fill_00001.png") } };
-        int tool_idx = 1; // cell 0 is the "Edit drawing" button, added further down
+              MyView::DT_FILL, QIcon(":/resources/36_fill_00001.png"), "drawFillBtn" } };
+        int tool_idx = 0;
         for(const auto &dt : draw_tools){
-            QToolButton *b = new QToolButton(advanced_draw_tab);
-            b->setIcon(dt.icon);
-            b->setIconSize(QSize(36, 36));
-            b->setFixedSize(42, 42);
-            b->setToolTip(tr(dt.label));
-            b->setStyleSheet(ToolButtonStyle());
-            b->setCheckable(true);
+            QToolButton *b = NewToolButton(advanced_draw_tab, dt.icon, tr(dt.label));
+            b->setObjectName(dt.name);
             tool_group->addButton(b, dt.id);
             tool_grid->addWidget(b, tool_idx / 5, tool_idx % 5);
             tool_idx++;
@@ -1029,7 +1113,8 @@ Widget::Widget(QWidget *parent)
             return cs != nullptr && cs->stick_type == StickData::FREEHAND ? cs : nullptr;
         };
         // a tool or a layer edit works at once: out of draw mode (e.g. after another toolbar
-        // tool), it first enters draw mode on the selected freehand, as the "Edit drawing" button does
+        // tool), it first enters draw mode on the selected freehand. This is the only way in:
+        // Esc/Enter, another toolbar tool or another selection leave it
         auto enter_draw_mode = [this, selected_freehand]{
             if(view->draw_mode)
                 return;
@@ -1051,6 +1136,7 @@ Widget::Widget(QWidget *parent)
         // Every edit enters draw mode first and is a draw-local undo step (MyView, "Freehand layers")
         LayerPanelOps<FreehandLayer> ops;
         ops.noun = tr("layer");
+        ops.name = "draw";
         ops.stick = [this, selected_freehand]{ return view->draw_mode ? view->draw_target : selected_freehand(); };
         ops.layers = [](StickData *cs){
             return cs->stick_type == StickData::FREEHAND ? &cs->freehand_layers : nullptr;
@@ -1083,7 +1169,7 @@ Widget::Widget(QWidget *parent)
         connect(view, &MyView::FreehandLayersChanged, this, refresh_layers, Qt::QueuedConnection);
         connect(view, &MyView::DrawModeChanged, this, refresh_layers, Qt::QueuedConnection);
 
-        // dimensione
+        // size
         QHBoxLayout *size_row = new QHBoxLayout();
         size_row->addWidget(new QLabel(tr("Size"), advanced_draw_tab));
         QSpinBox *size_spin = new QSpinBox(advanced_draw_tab);
@@ -1093,7 +1179,7 @@ Widget::Widget(QWidget *parent)
         col->addLayout(size_row);
         connect(size_spin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v){ view->draw_brush_size = v; });
 
-        // opacità
+        // opacity
         QHBoxLayout *op_row = new QHBoxLayout();
         op_row->addWidget(new QLabel(tr("Opacity"), advanced_draw_tab));
         QSpinBox *op_spin = new QSpinBox(advanced_draw_tab);
@@ -1115,8 +1201,8 @@ Widget::Widget(QWidget *parent)
         col->addLayout(soft_row);
         connect(soft_spin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v){ view->draw_eraser_softness = v; });
 
-        // spaziatura (% del diametro dab tra un timbro e l'altro lungo il tratto). Oltre il
-        // 100% i dab si staccano: la scala arriva a 1000% per i tratti punteggiati
+        // spacing (% of the dab diameter between one stamp and the next along the stroke). Past
+        // 100% the dabs separate: the scale goes up to 1000% for dotted strokes
         QHBoxLayout *spacing_row = new QHBoxLayout();
         spacing_row->addWidget(new QLabel(tr("Spacing"), advanced_draw_tab));
         QSpinBox *spacing_spin = new QSpinBox(advanced_draw_tab);
@@ -1127,9 +1213,9 @@ Widget::Widget(QWidget *parent)
         col->addLayout(spacing_row);
         connect(spacing_spin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v){ view->draw_brush_spacing = v; });
 
-        // punta tonda integrata, parametri "alla Photoshop": durezza e rotondità sono cotte
-        // nello stamp (le connect stanno più sotto, dove esiste rebuild_round() che lo
-        // rigenera), l'angolo è applicato al timbro e vale anche sui pennelli .abr importati
+        // built-in round tip, "Photoshop-style" parameters: hardness and roundness are baked
+        // into the stamp (the connects are further down, where rebuild_round() exists to
+        // regenerate it), the angle is applied to the stamp and also holds for imported .abr brushes
         QHBoxLayout *tip_row = new QHBoxLayout();
         tip_row->addWidget(new QLabel(tr("Hardness"), advanced_draw_tab));
         QSpinBox *hard_spin = new QSpinBox(advanced_draw_tab);
@@ -1147,13 +1233,13 @@ Widget::Widget(QWidget *parent)
         tip_row->addWidget(roundness_spin);
         col->addLayout(tip_row);
 
-        // angolo della punta e i due jitter (dimensione e angolo, indipendenti) per ogni dab:
-        // una riga a testa, le etichette accorpate su una sola non si leggevano
+        // tip angle and the two per-dab jitters (size and angle, independent):
+        // one row each, the labels merged on a single row were unreadable
         QHBoxLayout *angle_row = new QHBoxLayout();
         angle_row->addWidget(new QLabel(tr("Angle"), advanced_draw_tab));
         QSpinBox *angle_spin = new QSpinBox(advanced_draw_tab);
         angle_spin->setRange(-180, 180);
-        angle_spin->setSuffix(QString(QChar(0xB0))); // il grado, senza dipendere dall'encoding del sorgente
+        angle_spin->setSuffix(QString(QChar(0xB0))); // the degree sign, without depending on the source encoding
         angle_spin->setValue(view->draw_brush_angle);
         angle_spin->setToolTip(tr("Tip rotation"));
         angle_row->addWidget(angle_spin);
@@ -1182,8 +1268,8 @@ Widget::Widget(QWidget *parent)
         connect(size_jitter_spin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v){ view->draw_brush_size_jitter = v; });
         connect(angle_jitter_spin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v){ view->draw_brush_angle_jitter = v; });
 
-        // modulazione da pressione penna: due checkbox indipendenti (dimensione/opacità),
-        // entrambe attive di default; inerti in Phase 1, mouse-only
+        // pen pressure modulation: two independent checkboxes (size/opacity),
+        // both on by default; inert in Phase 1, mouse-only
         QCheckBox *pressure_size_check = new QCheckBox(tr("Pen pressure drives size"), advanced_draw_tab);
         pressure_size_check->setChecked(view->draw_pressure_size);
         col->addWidget(pressure_size_check);
@@ -1193,17 +1279,29 @@ Widget::Widget(QWidget *parent)
         pressure_opacity_check->setChecked(view->draw_pressure_opacity);
         col->addWidget(pressure_opacity_check);
         connect(pressure_opacity_check, &QCheckBox::toggled, this, [this](bool on){ view->draw_pressure_opacity = on; });
+        // samctl addresses (docs/ARCH_CLI.md)
+        size_spin->setObjectName("drawSizeSpin");
+        op_spin->setObjectName("drawOpacitySpin");
+        soft_spin->setObjectName("drawEraserSoftnessSpin");
+        spacing_spin->setObjectName("drawSpacingSpin");
+        hard_spin->setObjectName("drawHardnessSpin");
+        roundness_spin->setObjectName("drawRoundnessSpin");
+        angle_spin->setObjectName("drawAngleSpin");
+        size_jitter_spin->setObjectName("drawSizeJitterSpin");
+        angle_jitter_spin->setObjectName("drawAngleJitterSpin");
+        pressure_size_check->setObjectName("drawPressureSizeCheck");
+        pressure_opacity_check->setObjectName("drawPressureOpacityCheck");
 
-        // cartella pennelli: la stessa registrata da CreatePaths(), accanto a Libraries/myStickFigures.
-        // La griglia (collezioni .abr, anteprime, import) è BrushPicker, condivisa con il bordo a
-        // pennello della colonna Style: qui restano solo i controlli che scrivono lo stato di
-        // disegno di MyView, che un bordo non ha.
+        // brush folder: the same one registered by CreatePaths(), next to Libraries/myStickFigures.
+        // The grid (.abr collections, previews, import) is BrushPicker, shared with the brush
+        // border of the Style column: only the controls that write MyView's drawing
+        // state stay here, which a border doesn't have.
         BrushPicker *brush_picker = new BrushPicker(brush_folder.path(), advanced_draw_tab);
         col->addWidget(brush_picker, 1);
 
-        // riporta lo stato pennello di MyView nei controlli (dopo un preset), senza far
-        // ripartire le loro connect — una rigenerazione della punta a metà della
-        // currentItemChanged cancellerebbe l'item che l'ha appena scatenata
+        // copies MyView's brush state back into the controls (after a preset), without
+        // triggering their connects: regenerating the tip in the middle of
+        // currentItemChanged would delete the item that just triggered it
         auto sync_controls = [this, size_spin, op_spin, spacing_spin, hard_spin, roundness_spin,
                               angle_spin, size_jitter_spin, angle_jitter_spin]{
             const QList<QPair<QSpinBox*, int>> controls = {
@@ -1222,9 +1320,9 @@ Widget::Widget(QWidget *parent)
         };
         connect(brush_picker, &BrushPicker::brushChosen, this,
                 [this](const QImage &stamp){ view->draw_brush_stamp = stamp; });
-        // la griglia si popola nel proprio costruttore, quindi il brushChosen della selezione
-        // iniziale è già partito prima di questa connect: prendi la punta corrente a mano,
-        // altrimenti resterebbe quella messa dal costruttore di MyView finché non si clicca
+        // the grid fills itself in its own constructor, so the brushChosen of the initial
+        // selection already fired before this connect: fetch the current tip by hand,
+        // otherwise it would stay the one set by MyView's constructor until a click
         view->draw_brush_stamp = brush_picker->CurrentStamp();
         connect(brush_picker, &BrushPicker::presetChosen, this,
                 [this, sync_controls](const BrushPreset &p){
@@ -1238,8 +1336,10 @@ Widget::Widget(QWidget *parent)
             view->draw_brush_angle = p.angle;
             sync_controls();
         });
-        // quello che "Save brush" mette da parte insieme alla punta: lo stato di disegno com'è
-        // adesso, così una punta ritoccata si ritrova alla sessione dopo con i suoi numeri
+        // the vector smudge's Size and Opacity write the same brush state (BuildVectorPanel())
+        connect(view, &MyView::DrawModeChanged, this, sync_controls);
+        // what "Save brush" stores along with the tip: the drawing state as it is
+        // now, so a tweaked tip comes back next session with its numbers
         brush_picker->SetParamsProvider([this]{
             BrushPreset p;
             p.size = view->draw_brush_size;
@@ -1253,10 +1353,10 @@ Widget::Widget(QWidget *parent)
             return p;
         });
 
-        // durezza/rotondità: rigenerano la punta selezionata sul posto (stamp + anteprima),
-        // senza ripopolare la lista — altrimenti ritoccare la durezza di un preset avrebbe
-        // riportato la selezione su "Round". Sulle collezioni .abr non c'è nulla da
-        // rigenerare: lo stamp è quello del file.
+        // hardness/roundness: regenerate the selected tip in place (stamp + preview),
+        // without repopulating the list, otherwise tweaking a preset's hardness would
+        // have moved the selection back to "Round". Nothing to regenerate on .abr
+        // collections: the stamp is the file's.
         auto rebuild_round = [this, brush_picker]{
             brush_picker->RebuildBuiltIn(view->draw_brush_hardness, view->draw_brush_roundness,
                                          view->draw_brush_size, view->draw_brush_opacity);
@@ -1266,39 +1366,19 @@ Widget::Widget(QWidget *parent)
         connect(roundness_spin, QOverload<int>::of(&QSpinBox::valueChanged), this,
                 [this, rebuild_round](int v){ view->draw_brush_roundness = v; rebuild_round(); });
 
-        // actions: enter/exit draw mode on an existing freehand (first cell of the tool grid, before
-        // the brush; a 36x36 icon like the tools) + session undo/redo
+        // actions: session undo/redo
         QHBoxLayout *action_row = new QHBoxLayout();
-        QToolButton *enter_btn = new QToolButton(advanced_draw_tab);
-        enter_btn->setIcon(QIcon(":/resources/36_edit_drawing_00001.png"));
-        enter_btn->setIconSize(QSize(36, 36));
-        enter_btn->setFixedSize(42, 42);
-        enter_btn->setToolTip(tr("Edit drawing"));
-        enter_btn->setStyleSheet(ToolButtonStyle());
         QPushButton *undo_btn = new QPushButton(tr("Undo"), advanced_draw_tab);
         QPushButton *redo_btn = new QPushButton(tr("Redo"), advanced_draw_tab);
-        tool_grid->addWidget(enter_btn, 0, 0);
+        undo_btn->setObjectName("drawUndoBtn");
+        redo_btn->setObjectName("drawRedoBtn");
         action_row->addWidget(undo_btn);
         action_row->addWidget(redo_btn);
         col->addLayout(action_row);
-        connect(enter_btn, &QToolButton::clicked, this, [this]{
-            // in draw mode the button EXITS (like Esc/Enter); outside it, it ENTERS the selected freehand
-            if(view->draw_mode){
-                view->ExitDrawMode();
-                return;
-            }
-            if(view->my_animation->current_frame == nullptr) return;
-            StickData *cs = view->my_animation->CurrentFrame()->CurrentStick();
-            if(cs && cs->stick_type == StickData::FREEHAND)
-                view->EnterDrawMode(cs, true);
-        });
-        // icon and tooltip follow the draw-mode state, however it changes; leaving draw mode
-        // also drops the sub-tool back to the brush (EnterDrawMode() starts on it anyway) and
-        // shows no tool pressed, so none stays shown as active once the session is over
-        connect(view, &MyView::DrawModeChanged, this, [this, enter_btn, sync_tool_buttons](bool active){
-            enter_btn->setIcon(QIcon(active ? ":/resources/36_exit_drawing_00001.png"
-                                            : ":/resources/36_edit_drawing_00001.png"));
-            enter_btn->setToolTip(active ? tr("Exit draw mode") : tr("Edit drawing"));
+        // leaving draw mode, however it happens, drops the sub-tool back to the brush
+        // (EnterDrawMode() starts on it anyway) and shows no tool pressed, so none stays
+        // shown as active once the session is over
+        connect(view, &MyView::DrawModeChanged, this, [this, sync_tool_buttons](bool active){
             if(!active)
                 view->SetDrawTool(MyView::DT_BRUSH);
             sync_tool_buttons();
@@ -1326,12 +1406,51 @@ Widget::Widget(QWidget *parent)
                 return;
             anim->UpdateTab(cs != nullptr ? cs->stick_type : -1);
         }, Qt::QueuedConnection);
-        // il canvas si dipinge attraverso la trasformazione con cui è entrato (EnterDrawMode()
-        // la cuoce nei pixel e la azzera): cambiarla a metà sessione sposterebbe i tratti
+        // the canvas is painted through the transform it entered with (EnterDrawMode()
+        // bakes it into the pixels and resets it): changing it mid-session would shift the strokes
         connect(view, &MyView::DrawModeChanged, advanced_transform_tab, &QWidget::setDisabled);
         connect(undo_btn, &QPushButton::clicked, this, [this]{ view->DrawStrokeUndo(); });
         connect(redo_btn, &QPushButton::clicked, this, [this]{ view->DrawStrokeRedo(); });
-        // niente addStretch finale: lo splitter con la griglia riempie lo spazio verticale
+
+        // the tools added later (magic wand, smudge, blur, magnet), created last (AddToolWithOptions()),
+        // the buttons in the cells after the first nine tools
+        QList<QPair<int, QWidget*>> option_rows; // (draw tool, the row shown only while it is active)
+        auto add_tool = [this, tool_group, tool_grid, col, &option_rows](const QString &name, const char *icon,
+                                                                         const QString &tip, int id, int cell){
+            QWidget *row = AddToolWithOptions(advanced_draw_tab, tool_group, tool_grid, 5, col, name, icon, tip, id, cell);
+            option_rows << qMakePair(id, row);
+            return row;
+        };
+        QWidget *wand_row = add_tool("drawWand", ":/resources/36_wand_00001.png",
+            tr("Magic wand: click selects the connected area of similar colour (Shift adds, Alt subtracts)"),
+            MyView::DT_WAND, 9);
+        AddOptionSpin(wand_row, "drawWandTolerance", tr("Tolerance"), 0, 255, &view->draw_wand_tolerance,
+                      tr("Largest difference per colour channel from the clicked pixel (0 = that exact colour)"));
+        AddOptionSpin(wand_row, "drawWandSmoothness", tr("Smoothness"), 0, 200, &view->draw_wand_smooth,
+                      tr("0 = off; rounds the picked area like Selection > Smooth selection"), tr(" px"));
+        QWidget *smudge_row = add_tool("drawSmudge", ":/resources/36_smudge_00001.png",
+            tr("Smudge: drag painted pixels along with the brush"), MyView::DT_SMUDGE, 10);
+        AddOptionSpin(smudge_row, "drawSmudgeForce", tr("Force"), 0, 100, &view->draw_smudge_force,
+                      tr("How much paint the brush drags along (100% = it carries it all the way)"), tr("%"));
+        QWidget *blur_row = add_tool("drawBlur", ":/resources/36_blur_00001.png",
+            tr("Blur: soften the pixels under the brush (a bigger brush blurs wider)"), MyView::DT_BLUR, 11);
+        AddOptionSpin(blur_row, "drawBlurStrength", tr("Intensity"), 0, 100, &view->draw_blur_strength,
+                      tr("How much each pass of the brush blurs"), tr("%"));
+        QWidget *magnet_row = add_tool("drawMagnet", ":/resources/36_magnet_00001.png",
+            tr("Magnet: hold the button to pull painted pixels toward the brush centre, or push them away"),
+            MyView::DT_MAGNET, 12);
+        AddOptionSpin(magnet_row, "drawMagnetStrength", tr("Intensity"), -100, 100, &view->draw_magnet_strength,
+                      tr("Above 0 the magnet attracts, below 0 it repels"), tr("%"));
+        // a row shows only while its tool is the active draw tool. Connected after the idClicked
+        // handler above, so a click is read after SetDrawTool(); every draw-mode exit emits
+        // DrawModeChanged(false), and an entry starts on the brush
+        auto sync_option_rows = [this, option_rows]{
+            for(const QPair<int, QWidget*> &row : option_rows)
+                row.second->setVisible(view->draw_mode && view->draw_tool == row.first);
+        };
+        connect(tool_group, &QButtonGroup::idClicked, this, sync_option_rows);
+        connect(view, &MyView::DrawModeChanged, this, sync_option_rows);
+        // no final addStretch: the splitter with the grid fills the vertical space
     }
 
     BuildVectorPanel(); // the VECTOR panel: after view exists, like the panels above
@@ -1395,12 +1514,29 @@ Widget::Widget(QWidget *parent)
         view->LoadLibrary(lib_folder.path()+"/defaultLib.samlib");
     }
     QString jsonConfigPath = program_folder.path()+"/config.json";
-    if(!QFile::exists(jsonConfigPath)){
+    const bool first_run = !QFile::exists(jsonConfigPath);
+    if(first_run){
         CreateJson(jsonConfigPath);
     }
     else{
         ReadJson(jsonConfigPath);
     }
+#ifndef Q_OS_WIN
+    // every Linux video format goes through ffmpeg, which is not bundled (NOTICE.md): record
+    // the system one, and at setup (first run) ask the user to install it if there is none.
+    // Later runs stay quiet: the export dialog asks again when it is actually needed
+    if(!QFile::exists(FFMPEGPath)){
+        const QString found = QStandardPaths::findExecutable("ffmpeg");
+        if(!found.isEmpty()){
+            FFMPEGPath = found;
+            WriteJson();
+        }
+        else if(first_run){
+            // queued: the main window is not shown yet, and my_widget (LocateFfmpeg()) is set by main()
+            QTimer::singleShot(0, this, [this](){ PromptForFfmpeg(this); });
+        }
+    }
+#endif
     // la licenza si accetta nell'installer (SAM.iss, LicenseFile): niente secondo prompt qui
 
 
@@ -1509,6 +1645,8 @@ void Widget::CreateJson(QString path ){
  * animations, stick figures, video export) is created independently if missing — a
  * fresh install has none of them yet, but a folder deleted by hand later should also be
  * silently recreated rather than causing every subsequent file operation to fail.
+ * Outside Windows it then seeds the content bundled with the package (SeedBundledContent()),
+ * which the Windows installer copies itself.
  */
 void Widget::CreatePaths(){
     QString  path = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
@@ -1556,6 +1694,11 @@ void Widget::CreatePaths(){
         qDebug("Stickfigure folder created");
         my_video_export_folder.mkpath(path+"/SAM/myExportedVideos");
     }
+#ifndef Q_OS_WIN
+    // <prefix>/bin/SAM -> <prefix>/share/sam/content (SAM.pro's install layout, AppImage too)
+    SeedBundledContent(QCoreApplication::applicationDirPath() + "/../share/sam/content",
+                       program_folder.path(), APP_VERSION);
+#endif
 }
 /**
  * @details Iterates every entry in the libraries folder and adds one list item per
@@ -1785,8 +1928,10 @@ void Widget::on_copyFrame_clicked()
 
 }
 
-/// @details Re-renders the onion-skin overlay for the new skin count.
-void Widget::on_onionSkinSpinBox_valueChanged(const QString &arg1)
+/// @details Re-renders the onion-skin overlay for the new skin count. Takes the int overload:
+/// Qt 6 dropped QSpinBox::valueChanged(QString), so a QString slot never auto-connected and the
+/// count only showed at the next frame change.
+void Widget::on_onionSkinSpinBox_valueChanged(int)
 {
     view->UpdateOnionSkins();
 }
@@ -1910,6 +2055,9 @@ void Widget::on_generateInbetweenBtn_clicked()
     rows->addLayout(count_row);
     QRadioButton *previous_radio = new QRadioButton(tr("Between the previous frame and this one"), &prompt);
     QRadioButton *next_radio = new QRadioButton(tr("Between this frame and the next one"), &prompt);
+    count_spinbox->setObjectName("inbetweenCountSpin");
+    previous_radio->setObjectName("inbetweenPreviousRadio");
+    next_radio->setObjectName("inbetweenNextRadio");
     previous_radio->setEnabled(has_previous);
     next_radio->setEnabled(has_next);
     previous_radio->setChecked(has_previous); // default da spec, se il frame precedente esiste
@@ -2009,7 +2157,7 @@ void Widget::on_panViewBtn_clicked()
 void Widget::on_drawImageBtn_clicked()
 {
     QString file_name = QFileDialog::getOpenFileName(this,tr("Load Image"),
-                       "C:/", tr("Images (*.png *.bmp *.jpg)"));
+                       QString(), tr("Images (*.png *.bmp *.jpg)"));
     if(QFile::exists(file_name)){
         // SetTool PRIMA di riempire il buffer: se il tool attivo è già DRAWIMG (l'utente
         // sceglie una seconda immagine), ChangeTool() libera il buffer precedente — con
@@ -2028,7 +2176,7 @@ void Widget::on_addImgBtn_clicked()
     if(cs == nullptr) // nessuno stick corrente: cs->view sotto dereferenziava un nullo
         return;
     QString file_name = QFileDialog::getOpenFileName(this,tr("Load Image"),
-                       "C:/", tr("Images (*.png *.bmp *.jpg)"));
+                       QString(), tr("Images (*.png *.bmp *.jpg)"));
     if(file_name.length()>0 && cs->view){
         //image_draw_buffer = new QImage("C:/Users/riccim3/Pictures/immagine.jpg" );
         QImage* myImg = new QImage(file_name);
@@ -2492,6 +2640,8 @@ void Widget::BuildStyleCombos()
 
     fill_type_combo = new QComboBox(ui->groupBox_4);
     stroke_type_combo = new QComboBox(ui->groupBox);
+    fill_type_combo->setObjectName("fillTypeCombo");
+    stroke_type_combo->setObjectName("strokeTypeCombo");
     for(QComboBox *combo : { fill_type_combo, stroke_type_combo }){
         for(const QPair<QString, int> &entry : entries)
             combo->addItem(entry.first, entry.second);
@@ -2510,6 +2660,8 @@ void Widget::BuildStyleCombos()
     // vuole muovere una sola
     fill_texture_arrow_check = new QCheckBox(tr("Show texture handle"), ui->groupBox_4);
     stroke_texture_arrow_check = new QCheckBox(tr("Show texture handle"), ui->groupBox);
+    fill_texture_arrow_check->setObjectName("fillTextureArrowCheck");
+    stroke_texture_arrow_check->setObjectName("strokeTextureArrowCheck");
     for(QCheckBox *box : { fill_texture_arrow_check, stroke_texture_arrow_check })
         box->setToolTip(tr("Draws an arrow on the selected stick for this texture: drag its "
                            "tail to move the texture, its tip to rotate and scale it."));
@@ -2527,6 +2679,7 @@ void Widget::BuildStyleCombos()
     // un solo interruttore per riempimento E contorno, perché StickData::brush_follows_stick
     // è un solo campo: sta sopra i due gruppi, non dentro uno dei due
     brush_follows_check = new QCheckBox(tr("Texture follows stick"), ui->groupBox_3);
+    brush_follows_check->setObjectName("brushFollowsCheck");
     brush_follows_check->setChecked(view->my_brush_follows_stick);
     brush_follows_check->setToolTip(tr("On: a pattern, gradient or image rotates, moves and "
                                       "stretches with the stick. Off: it stays put in the "
@@ -2558,6 +2711,7 @@ void Widget::BuildStyleCombos()
     // finiva addosso a ogni riempimento successivo (un pattern preso dalla libreria compreso,
     // che non aveva alcun controllo per rimetterlo a posto)
     texture_tiled_check = new QCheckBox(tr("Tile texture"), ui->groupBox_3);
+    texture_tiled_check->setObjectName("textureTiledCheck");
     texture_tiled_check->setChecked(view->my_texture_tiled);
     texture_tiled_check->setToolTip(tr("On: the tile repeats to cover the shape. Off: one single "
                                        "instance is painted, wherever its scale, angle and offset "
@@ -2590,8 +2744,81 @@ void Widget::BuildStyleCombos()
     connect(stroke_type_combo, &QComboBox::activated, this,
             [this](int){ ChooseStyle(false, stroke_type_combo->currentData().toInt(), true); });
 
+    // "Colorize" under the fill type, only while the fill is a texture (ApplyStyleBrush() shows
+    // it). Built last so the samctl Class[i] addresses of the widgets above do not shift.
+    colorize_row = new QWidget(ui->groupBox_4);
+    colorize_row->setObjectName("colorizeRow");
+    QHBoxLayout *colorize_layout = new QHBoxLayout(colorize_row);
+    colorize_layout->setContentsMargins(0, 0, 0, 0);
+    colorize_check = new QCheckBox(tr("Colorize"), colorize_row);
+    colorize_check->setObjectName("colorizeCheck");
+    colorize_check->setToolTip(tr("Recolours the pattern or image: its dark pixels take the chosen "
+                                  "colour, its light ones stay light."));
+    colorize_color_btn = new QPushButton(colorize_row);
+    colorize_color_btn->setObjectName("colorizeColorBtn");
+    colorize_color_btn->setFixedSize(20, 20);
+    colorize_color_btn->setToolTip(tr("Colour used by Colorize"));
+    colorize_layout->addWidget(colorize_check);
+    colorize_layout->addWidget(colorize_color_btn);
+    colorize_layout->addStretch();
+    ui->verticalLayout_16->insertWidget(1, colorize_row);
+    auto show_color = [this]{
+        QPixmap swatch(14, 14);
+        swatch.fill(colorize_color);
+        colorize_color_btn->setIcon(QIcon(swatch));
+    };
+    show_color();
+    connect(colorize_check, &QCheckBox::toggled, this, [this]{ RetintTexture(); });
+    connect(colorize_color_btn, &QPushButton::clicked, this, [this, show_color]{
+        const QColor color = QColorDialog::getColor(colorize_color, this, tr("Colorize"));
+        if(!color.isValid())
+            return;
+        colorize_color = color;
+        show_color();
+        if(colorize_check->isChecked())
+            RetintTexture();
+        else
+            colorize_check->setChecked(true); // picking a colour means "use it" (toggled retints)
+    });
+    colorize_row->setVisible(view->my_brush.style() == Qt::TexturePattern);
+
+    // the swatches shrink with their buttons (25..50 px): eventFilter() repaints them on resize
+    ui->selectBrushColorBtn->setToolTip(tr("Fill: click to edit"));
+    ui->chooseColorBtn->setToolTip(tr("Border: click to edit"));
+    ui->selectBrushColorBtn->installEventFilter(this);
+    ui->chooseColorBtn->installEventFilter(this);
     RefreshStyleSwatch(true);
     RefreshStyleSwatch(false);
+}
+
+/// @details Only watches the two style swatch buttons (installed in BuildStyleCombos()).
+bool Widget::eventFilter(QObject *watched, QEvent *event)
+{
+    if(event->type() == QEvent::Resize){
+        if(watched == ui->selectBrushColorBtn)
+            RefreshStyleSwatch(true);
+        else if(watched == ui->chooseColorBtn)
+            RefreshStyleSwatch(false);
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+/// @details The tint is baked into the tile's pixels (ColorizeTile()), so the stick fill, the
+/// draw-mode stencil and save/load all carry it with nothing new. texture_source keeps the tile as
+/// picked, so another colour or switching Colorize off starts from the original.
+void Widget::RetintTexture()
+{
+    if(view->my_brush.style() != Qt::TexturePattern || texture_source.isNull())
+        return;
+    QBrush brush = view->my_brush;
+    const QImage tile = colorize_check->isChecked() ? ColorizeTile(texture_source, colorize_color)
+                                                    : texture_source;
+    brush.setTextureImage(tile);
+    brush.setTransform(view->my_brush.transform()); // the tile's scale and placement...
+    brush.setColor(view->my_brush.color());         // ...and its opacity (the colour's alpha)
+    texture_tinted_key = tile.cacheKey();
+    view->my_brush = brush;
+    RefreshStyleSwatch(true);
 }
 
 /**
@@ -2938,9 +3165,11 @@ void Widget::ChooseStyle(bool for_fill, int kind, bool replace)
         if(!pattern_library){
             pattern_library = new PatternLibrary(pattern_folder.path(), this);
             connect(pattern_library, &PatternLibrary::patternChosen, this,
-                    [this](const QImage &tile, int tile_size){
+                    [this](const QImage &tile, int tile_size, int angle){
                 texture_tile_size = tile_size; // vale anche per il prossimo riempimento a immagine
-                ApplyStyleBrush(pattern_target_is_fill, TextureBrush(tile, tile_size));
+                QBrush brush = TextureBrush(tile, tile_size);
+                brush.setTransform(brush.transform() * QTransform().rotate(angle));
+                ApplyStyleBrush(pattern_target_is_fill, brush);
             });
             // doppio click / "Apply to stick": porta il brush corrente SULLO stick, la stessa
             // strada dei bottoni "applica" della colonna Style (undo incluso)
@@ -2986,6 +3215,16 @@ void Widget::ApplyStyleBrush(bool for_fill, const QBrush &brush, int kind)
     if(brush.style() == Qt::TexturePattern)
         SetPaintOpacity(for_fill, for_fill ? brush_opacity_slider->value()
                                            : pen_opacity_slider->value(), false);
+    if(for_fill){
+        // a new tile is the new original; the tinted one coming back (the Image options dialog
+        // re-seeded from the current brush) is not, or a second tint would stack on the first
+        if(brush.style() == Qt::TexturePattern && brush.textureImage().cacheKey() != texture_tinted_key){
+            texture_source = brush.textureImage();
+            if(colorize_check->isChecked())
+                RetintTexture();
+        }
+        colorize_row->setVisible(brush.style() == Qt::TexturePattern);
+    }
     QComboBox *combo = for_fill ? fill_type_combo : stroke_type_combo;
     const int index = combo->findData(kind < 0 ? KindOfBrush(brush) : kind);
     if(index >= 0){
@@ -2995,34 +3234,44 @@ void Widget::ApplyStyleBrush(bool for_fill, const QBrush &brush, int kind)
     RefreshStyleSwatch(for_fill);
 }
 
-/// @details The two buttons are a fixed 20x20 in widget.ui, so a 14x14 icon leaves their
-/// frame visible. The old `background-color` stylesheet is cleared because it would paint
-/// over the icon — and it could only ever show a flat colour anyway.
+/// @details The swatch is the button (selectBrushColorBtn / chooseColorBtn): it is redrawn at
+/// the button's current size, which widget.ui lets shrink from 50 to 25 px. The border swatch
+/// has a transparent square hole, so it reads as an outline next to the solid fill square.
 void Widget::RefreshStyleSwatch(bool for_fill)
 {
-    QPushButton *button = for_fill ? ui->currentBrushColorBtn : ui->currentColorBtn;
+    QPushButton *button = for_fill ? ui->selectBrushColorBtn : ui->chooseColorBtn;
     const QBrush brush = for_fill ? view->my_brush
                                   : (view->my_pen.style() == Qt::NoPen ? QBrush(Qt::NoBrush)
                                                                        : view->my_pen.brush());
-    QPixmap swatch(14, 14);
+    const int side = qMax(8, qMin(button->width(), button->height()) - 2);
+    QPixmap swatch(side, side);
     swatch.fill(Qt::transparent);
     QPainter painter(&swatch);
+    const QRectF outer(0.5, 0.5, side - 1, side - 1);
+    const qreal hole = side * 0.25;   // border thickness: a quarter of the side
+    const QRectF inner = outer.adjusted(hole, hole, -hole, -hole);
+    painter.setPen(Qt::NoPen);
     if(brush.style() == Qt::NoBrush){
-        // scatola vuota con la diagonale: la convenzione grafica per "nessun colore"
+        // empty box with a diagonal: the usual sign for "no colour"
         painter.setPen(QPen(Qt::gray));
-        painter.drawRect(0, 0, swatch.width()-1, swatch.height()-1);
-        painter.drawLine(0, swatch.height()-1, swatch.width()-1, 0);
+        painter.drawLine(outer.bottomLeft(), outer.topRight());
     } else {
-        painter.setPen(Qt::NoPen);
-        // una texture porta la sua opacità nell'alpha del colore del brush, che Qt non usa per
-        // dipingerla: applicala qui come fa StickGraphicsItem::FillAndStroke(), sennò il
-        // campione resta pieno mentre il disegno sbiadisce
+        QPainterPath shape;
+        shape.addRect(outer);
+        if(!for_fill)
+            shape.addRect(inner);   // OddEvenFill: the inner rect becomes the hole
+        // a texture carries its opacity in the brush colour's alpha, which Qt ignores when it
+        // paints one: apply it here like StickGraphicsItem::FillAndStroke() does
         painter.setOpacity(StickGraphicsItem::FillOpacity(brush));
-        painter.setBrush(brush);
-        painter.drawRect(swatch.rect());
+        painter.fillPath(shape, brush);
+        painter.setOpacity(1);
     }
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(Qt::gray));
+    painter.drawRect(outer);
+    if(!for_fill)
+        painter.drawRect(inner);
     painter.end();
-    button->setStyleSheet(QString());
     button->setIcon(QIcon(swatch));
     button->setIconSize(swatch.size());
 }
@@ -4079,7 +4328,7 @@ static QIcon VectorShapeIcon(const VectorShape &shape, const QTransform &to_scen
 }
 
 
-/// @details The VECTOR panel: the six vector tools, the shape layers and their buttons. The rows
+/// @details The VECTOR panel: the vector tools, the shape layers and their buttons. The rows
 /// list the top shape first, as a layer panel does, so row r is shape count-1-r. Every action is a
 /// MyView method (reachable from the tests, which do not link this file); the panel only maps rows
 /// to shape indices and is echoed back through refresh_vector_panel.
@@ -4088,46 +4337,41 @@ void Widget::BuildVectorPanel()
     advanced_vector_tab = new QWidget();
     QVBoxLayout *col = new QVBoxLayout(advanced_vector_tab);
 
-    // 36x36 PNGs shown 1:1 in two rows of four; the hover/pressed/checked look comes from ToolButtonStyle()
+    // 36x36 PNGs shown 1:1 in rows of four; the hover/pressed/checked look comes from ToolButtonStyle()
     QGridLayout *tool_row = new QGridLayout();
     tool_row->setSpacing(1);
     QButtonGroup *tools = new QButtonGroup(advanced_vector_tab);
     tools->setExclusive(false); // "no tool" is a state too: clicking the active tool turns it off
-    struct { const char *tip; int id; QIcon icon; } entries[] = {
+    struct { const char *tip; int id; QIcon icon; const char *name; } entries[] = {
         { QT_TR_NOOP("Pen: draw shapes. Click = sharp corner, click and drag = curve, click the first "
                      "point = close, right click = end an open shape. Esc, Enter or a double click = done.\n"
                      "Starting on the end point of an open shape continues that shape; starting on the "
                      "outline of the selected shape adds a point there."),
-          MyView::VT_PEN, QIcon(":/resources/36_pen_00001.png") },
+          MyView::VT_PEN, QIcon(":/resources/36_pen_00001.png"), "vectorPenBtn" },
         { QT_TR_NOOP("Rectangle: drag a box to add a rectangle shape with the current fill and border (Style column)."),
-          MyView::VT_RECT, QIcon(":/resources/36_rect_00001.png") },
+          MyView::VT_RECT, QIcon(":/resources/36_rect_00001.png"), "vectorRectBtn" },
         { QT_TR_NOOP("Ellipse: drag a box to add an ellipse shape with the current fill and border (Style column)."),
-          MyView::VT_ELLIPSE, QIcon(":/resources/36_ellipse_00001.png") },
+          MyView::VT_ELLIPSE, QIcon(":/resources/36_ellipse_00001.png"), "vectorEllipseBtn" },
         { QT_TR_NOOP("Lasso: drag around points to select them (Shift adds). Delete removes them."),
-          MyView::VT_LASSO, QIcon(":/resources/36_select_00001.png") }, // the lasso drawing (files' names are swapped)
+          MyView::VT_LASSO, QIcon(":/resources/36_select_00001.png"), "vectorLassoBtn" }, // the lasso drawing (files' names are swapped)
         { QT_TR_NOOP("Rectangle select: drag a box around points to select them (Shift adds). Delete removes them."),
-          MyView::VT_RECT_SELECT, QIcon(":/resources/36_rectangle_selection_00001.png") }, // the freehand panel's Select icon
+          MyView::VT_RECT_SELECT, QIcon(":/resources/36_rectangle_selection_00001.png"), "vectorRectSelectBtn" }, // the freehand panel's Select icon
         { QT_TR_NOOP("Fill bucket: click a shape to give it the current fill (Style column)."),
-          MyView::VT_FILL, QIcon(":/resources/36_fill_00001.png") },
+          MyView::VT_FILL, QIcon(":/resources/36_fill_00001.png"), "vectorFillBtn" },
         { QT_TR_NOOP("Border bucket: click a shape to give it the current border, width included (Style column)."),
-          MyView::VT_STROKE, QIcon(":/resources/36_border_00001.png") },
+          MyView::VT_STROKE, QIcon(":/resources/36_border_00001.png"), "vectorStrokeBtn" },
         { QT_TR_NOOP("Fill and border bucket: click a shape to give it both the current fill and the "
                      "current border, width included (Style column)."),
-          MyView::VT_FILL_STROKE, QIcon(":/resources/36_fillandstroke_00001.png") },
+          MyView::VT_FILL_STROKE, QIcon(":/resources/36_fillandstroke_00001.png"), "vectorFillStrokeBtn" },
         { QT_TR_NOOP("Transform: click a shape to select it (Shift adds or removes one), click a point to "
                      "select it, drag on empty canvas to lasso points. Drag the selection to move it; the "
                      "box's squares scale it (Shift on a corner keeps the proportions) and the knob turns "
                      "it (Shift = 15 degree steps)."),
-          MyView::VT_TRANSFORM, QIcon(":/resources/36_transform_00001.png") } }; // the four-arrow move drawing
+          MyView::VT_TRANSFORM, QIcon(":/resources/36_transform_00001.png"), "vectorTransformBtn" } }; // the four-arrow move drawing
     int tool_idx = 0;
     for(const auto &entry : entries){
-        QToolButton *b = new QToolButton(advanced_vector_tab);
-        b->setIcon(entry.icon);
-        b->setIconSize(QSize(36, 36));
-        b->setFixedSize(42, 42);
-        b->setToolTip(tr(entry.tip));
-        b->setStyleSheet(ToolButtonStyle());
-        b->setCheckable(true);
+        QToolButton *b = NewToolButton(advanced_vector_tab, entry.icon, tr(entry.tip));
+        b->setObjectName(entry.name);
         tools->addButton(b, entry.id);
         tool_row->addWidget(b, tool_idx / 4, tool_idx % 4);
         tool_idx++;
@@ -4149,6 +4393,7 @@ void Widget::BuildVectorPanel()
     hint->setWordWrap(true);
     col->addWidget(hint);
     QPushButton *curve_btn = new QPushButton(tr("Sharp / Curved"), advanced_vector_tab);
+    curve_btn->setObjectName("vectorCurveBtn");
     curve_btn->setToolTip(tr("Turn the selected points into curves, or back into sharp corners"));
     col->addWidget(curve_btn);
     connect(curve_btn, &QPushButton::clicked, this, [this]{
@@ -4158,6 +4403,7 @@ void Widget::BuildVectorPanel()
     // the shape layers: the section is shared with the freehand draw panel (BuildLayerSection())
     LayerPanelOps<VectorShape> ops;
     ops.noun = tr("shape");
+    ops.name = "vector";
     ops.stick = [this]{ return view->VectorStick(); };
     ops.layers = [](StickData *cs){
         return cs->stick_type == StickData::VECTOR ? &cs->vector_shapes : nullptr;
@@ -4192,4 +4438,35 @@ void Widget::BuildVectorPanel()
     };
     connect(view, &MyView::VectorShapesChanged, this, refresh_current, Qt::QueuedConnection);
     connect(&view->undo_stack, &QUndoStack::indexChanged, this, refresh_current, Qt::QueuedConnection);
+
+    // the magnet and the smudge, created last (AddToolWithOptions()), in the cells after the nine tools.
+    // The tool buttons' two connections above cover them too
+    QWidget *magnet_row = AddToolWithOptions(advanced_vector_tab, tools, tool_row, 4, col, "vectorMagnet",
+        ":/resources/36_magnet_00001.png",
+        tr("Magnet: hold the button near the current shape to pull its points toward the cursor, "
+           "or push them away"), MyView::VT_MAGNET, tool_idx);
+    AddOptionSpin(magnet_row, "vectorMagnetStrength", tr("Intensity"), -100, 100, &view->vector_magnet_strength,
+                  tr("Above 0 the magnet attracts, below 0 it repels"), tr("%"));
+    AddOptionSpin(magnet_row, "vectorMagnetRadius", tr("Radius"), 5, 500, &view->vector_magnet_radius,
+                  tr("How far from the cursor the magnet reaches, in screen pixels"), tr(" px"));
+    QWidget *smudge_row = AddToolWithOptions(advanced_vector_tab, tools, tool_row, 4, col, "vectorSmudge",
+        ":/resources/36_smudge_00001.png",
+        tr("Smudge: drag across the current shape to push its points along with the brush "
+           "(the freehand brush's size, hardness and opacity)"), MyView::VT_SMUDGE, tool_idx + 1);
+    // the freehand brush's own state, so the two panels share one brush
+    QSpinBox *smudge_size = AddOptionSpin(smudge_row, "vectorSmudgeSize", tr("Size"), 1, 500, &view->draw_brush_size,
+                                          tr("Brush diameter in screen pixels (the freehand brush's size)"), tr(" px"));
+    QSpinBox *smudge_opacity = AddOptionSpin(smudge_row, "vectorSmudgeOpacity", tr("Opacity"), 0, 100,
+                                             &view->draw_brush_opacity,
+                                             tr("How far the points follow the brush (100% = all the way)"), tr("%"));
+    // a row shows only while its tool is the vector tool: every way out of it (Esc, Enter, its own
+    // button, another toolbar tool, a frame change, leaving draw mode) goes through SetVectorTool().
+    // The brush may have changed in the draw panel meanwhile, so the smudge's values are re-read
+    connect(view, &MyView::VectorToolChanged, this, [this, magnet_row, smudge_row, smudge_size, smudge_opacity](int active){
+        magnet_row->setVisible(active == MyView::VT_MAGNET);
+        smudge_row->setVisible(active == MyView::VT_SMUDGE);
+        QSignalBlocker mute_size(smudge_size), mute_opacity(smudge_opacity);
+        smudge_size->setValue(view->draw_brush_size);
+        smudge_opacity->setValue(view->draw_brush_opacity);
+    });
 }

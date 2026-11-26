@@ -11,6 +11,8 @@
 #include <ffmpegexport.h>
 #include <QMessageBox>
 #include <QDesktopServices>
+#include <QCoreApplication>
+#include <QUrl>
 #include <QDialogButtonBox>
 #include <QFontDatabase>
 #include <QPlainTextEdit>
@@ -53,14 +55,23 @@ QStringList ffmpeg_options;
  * @details Builds the menu/window from the .ui file. `view` and `central_w` are wired up
  * by the startup code that creates this window (see DoConnections()), not here. The .ui
  * title carries no version: it is appended here from APP_VERSION, so it cannot go stale.
+ * A headless window (driven by samctl, see controlserver.h) skips the update check.
  */
-MyMainWindow::MyMainWindow(QWidget *parent) :
+MyMainWindow::MyMainWindow(QWidget *parent, bool headless) :
     QMainWindow(parent),
     ui(new Ui::MyMainWindow)
 {
     ui->setupUi(this);
     setWindowTitle(windowTitle() + " V" APP_VERSION);
-    CheckForUpdate(this); // in background: a prompt only if GitHub has a newer release
+#ifndef Q_OS_WIN
+    // both are Windows-only: AVI runs the image2Avi.exe helper (not even in this build's
+    // resources) and mp4 is encoded by Media Foundation (mfvideo.h). Video export goes
+    // through the user's ffmpeg instead (FfmpegExport).
+    ui->actionexport_as_AVI_file->setVisible(false);
+    ui->actionExport_as_mp4->setVisible(false);
+#endif
+    if(!headless) // SAM --headless (samctl): nobody to answer a prompt
+        CheckForUpdate(this); // in background: a prompt only if GitHub has a newer release
 }
 
 
@@ -131,11 +142,53 @@ void MyMainWindow::on_actionsave_triggered()
 }
 
 /**
+ * @brief Shrinks freshly imported figures that do not fit the canvas.
+ * @param figures the live figures just added by one import (several for a .piv)
+ * @param canvas the canvas rectangle in scene coordinates
+ * @details Foreign figures (.stk/.nodes/.piv) come in at their authored size, which can
+ * exceed SAM's canvas. One uniform factor is computed from the union of all their drawn
+ * bounds, so the figures of a .piv keep their relative layout; each figure is scaled
+ * through the same path as the figure-scale spinbox (StickGraphicsItem::Scale() around
+ * its master's origin), then moved so the group ends up centred on the canvas. Figures
+ * that already fit are left untouched. Runs inside the import's undo step.
+ */
+static void FitImportedFigures(const QList<StickFigure*> &figures, const QRectF &canvas)
+{
+    QRectF bounds;
+    for(StickFigure *figure : figures)
+        for(StickData *s : figure->stick_list)
+            if(s->view)
+                bounds |= s->view->sceneBoundingRect();
+    if(bounds.isEmpty())
+        return;
+    double factor = qMin(canvas.width() / bounds.width(), canvas.height() / bounds.height());
+    if(factor >= 1.0)
+        return;
+    for(StickFigure *figure : figures){
+        for(StickData *s : figure->stick_list){
+            if(s->view){
+                s->view->scale_buffer = s->my_line.length();
+                s->view->width_buffer = s->pen.widthF();
+            }
+        }
+        for(StickData *s : figure->stick_list)
+            if(s->view)
+                s->view->Scale(factor);
+        // the master's origin stayed put: place it where a uniform scale about the
+        // group's centre, landing on the canvas centre, would put it
+        QPointF origin = figure->master_stick->my_line.p1();
+        QPointF target = canvas.center() + (origin - bounds.center()) * factor;
+        figure->Traslate(target.x() - origin.x(), target.y() - origin.y());
+    }
+}
+
+/**
  * @details Loads a figure into a fresh layer of the current frame: snapshots undo,
  * adds an empty figure (Widget::AddStick()), fills it from file, then registers its
  * sticks in the frame's total_sticks z-order list and shows their handles
  * (MyView::AddHandles()). Native .stck goes through LoadStickFigureData();
- * Pivot .stk (both dialects, auto-detected) and Stick Nodes .nodes are converted by
+ * Pivot .stk (both dialects, auto-detected), the figures of a Pivot 4/5 .piv animation (one
+ * layer per group of joined figures, all under one undo step) and Stick Nodes .nodes are converted by
  * StkFormat and land through the same PopulateLiveStickFigure() bridge the .stck
  * path uses. Every file is read or converted BEFORE any UI mutation, so a corrupt file —
  * or a native one saved by a newer version than this build reads (reported by
@@ -151,43 +204,56 @@ void MyMainWindow::on_actionload_triggered()
 
     QString file_name = QFileDialog::getOpenFileName(this,tr("Load StickFigure"),
                        my_stick_figures_folder.path(),
-                       "Stickfigure (*.stck);;Pivot Animator figure (*.stk);;Stick Nodes figure (*.nodes);;SAM Library (*.samlib *.marlib);;All files (*)");
+                       "All supported figures (*.stck *.stk *.piv *.nodes *.samlib *.marlib);;"
+                       "Stickfigure (*.stck);;Pivot Animator figure (*.stk *.piv);;Stick Nodes figure (*.nodes);;SAM Library (*.samlib *.marlib);;All files (*)");
     if(!QFile::exists(file_name))
         return;
     QString suffix = QFileInfo(file_name).suffix().toLower();
-    if(suffix == "samlib" || suffix == "marlib"){ // .marlib: estensione pre-rebrand, stesso formato
+    if(suffix == "samlib" || suffix == "marlib"){ // .marlib: pre-rebrand extension, same format
         view->LoadLibrary(file_name);
         my_tab_widget->setCurrentWidget(library_tab);
         return;
     }
-    if(suffix == "stk" || suffix == "nodes"){
+    if(suffix == "stk" || suffix == "nodes" || suffix == "piv"){
         QStringList import_warnings;
         QString import_error;
         // foreign coordinates are origin-relative: recenter onto the canvas
         QPointF canvas_center = my_rect ? my_rect->rect().center() : QPointF(W / 2.0, H / 2.0);
-        StickFigureData *figure_data = (suffix == "stk")
-                ? StkFormat::ImportStk(file_name, canvas_center, &import_warnings, &import_error)
-                : StkFormat::ImportNodes(file_name, canvas_center, &import_warnings, &import_error);
-        if(!figure_data){
+        QList<StickFigureData*> figures; // a .piv can hold several unjoined figures, one layer each
+        if(suffix == "piv"){
+            figures = StkFormat::ImportPiv(file_name, canvas_center, &import_warnings, &import_error);
+        }else{
+            StickFigureData *figure_data = (suffix == "stk")
+                    ? StkFormat::ImportStk(file_name, canvas_center, &import_warnings, &import_error)
+                    : StkFormat::ImportNodes(file_name, canvas_center, &import_warnings, &import_error);
+            if(figure_data)
+                figures.append(figure_data);
+        }
+        if(figures.isEmpty()){
             QMessageBox::warning(this, tr("Import failed"), import_error);
             return;
         }
         view->StoreUndo();
-        central_w->AddStick();
-        PopulateLiveStickFigure(view->my_animation->CurrentFrame()->CurrentStickFigure(),
-                                *figure_data, true, true);
-        delete figure_data;
-        for(StickData*s:view->my_animation->CurrentFrame()->CurrentStickFigure()->stick_list){
-            view->my_animation->CurrentFrame()->total_sticks.append(s);
+        QList<StickFigure*> imported;
+        for(StickFigureData *figure_data : figures){
+            central_w->AddStick();
+            PopulateLiveStickFigure(view->my_animation->CurrentFrame()->CurrentStickFigure(),
+                                    *figure_data, true, true);
+            for(StickData*s:view->my_animation->CurrentFrame()->CurrentStickFigure()->stick_list){
+                view->my_animation->CurrentFrame()->total_sticks.append(s);
+            }
+            view->AddHandles(view->my_animation->CurrentFrame()->CurrentStickFigure());
+            imported.append(view->my_animation->CurrentFrame()->CurrentStickFigure());
         }
-        view->AddHandles(view->my_animation->CurrentFrame()->CurrentStickFigure());
+        qDeleteAll(figures);
+        FitImportedFigures(imported, QRectF(0, 0, W, H));
         if(!import_warnings.isEmpty())
             QMessageBox::information(this, tr("Import notes"), import_warnings.join("\n"));
         return;
     }
-    // il file si legge PRIMA di toccare animazione e undo, come per i formati stranieri qui
-    // sopra: un file rifiutato (aperto male, o salvato da una versione più nuova) non deve
-    // lasciare dietro un layer vuoto e un passo di undo inutile
+    // the file is read BEFORE touching the animation and undo, as for the foreign formats
+    // above: a refused file (unreadable, or saved by a newer version) must not leave an
+    // empty layer and a useless undo step behind
     StickFigureData *native_data = LoadStickFigureData(file_name);
     if(!native_data){
         view->ReportRejectedFile(file_name);
@@ -435,15 +501,15 @@ void MyMainWindow::on_actionAnimation_Options_triggered()
 
 /**
  * @details Entry point for video export: it only opens the dialog (ExportUsingFFMPEG()).
- * It used to gate that on a valid FFMPEGPath, which no longer holds - mp4 is encoded by
- * Windows itself, and locating an ffmpeg is a button inside the dialog.
+ * On Windows that is not gated on a valid FFMPEGPath - mp4 is encoded by Windows itself, and
+ * locating an ffmpeg is a button inside the dialog. Outside Windows ExportUsingFFMPEG() asks
+ * for an ffmpeg first.
  */
 void MyMainWindow::on_actionExport_video_using_FFMPEG_triggered()
 {
-    // ffmpeg non e' piu' una condizione per aprire la finestra: l'mp4 lo encoda Windows
-    // (mfvideo.h), e i formati che invece sono di ffmpeg si abilitano dal bottone
-    // "Locate FFmpeg..." della finestra stessa, che e' anche l'unico modo per cambiare
-    // quel percorso una volta impostato
+    // on Windows ffmpeg is not a condition for opening the window: mp4 is encoded by Windows
+    // (mfvideo.h), and the formats that are ffmpeg's are enabled by the window's own
+    // "Locate FFmpeg..." button, which is also the only way to change that path once set
     ExportUsingFFMPEG();
 }
 
@@ -451,15 +517,20 @@ FfmpegExport* ffmpeg_dialog = nullptr;
 /**
  * @details Opens the FFMPEG export options dialog (single instance: re-focuses the
  * existing one instead of leaking a second). On accept it emits ExportVideo, wired to
- * StartFFMPEGRender().
+ * StartFFMPEGRender(). Outside Windows every format is ffmpeg's, so without one the user is
+ * asked to install or locate it (PromptForFfmpeg()) and the dialog only opens once there is one.
  */
 void MyMainWindow::ExportUsingFFMPEG(){
-    // se è già aperta, portala in primo piano invece di aprirne un'altra (perderesti il puntatore alla precedente)
+    // if it is already open, bring it to the front instead of opening another (the pointer to the first would be lost)
     if(ffmpeg_dialog){
         ffmpeg_dialog->raise();
         ffmpeg_dialog->activateWindow();
         return;
     }
+#ifndef Q_OS_WIN
+    if(!PromptForFfmpeg(this))
+        return;
+#endif
     ffmpeg_dialog = new FfmpegExport;
     ffmpeg_dialog->show();
     QObject::connect(ffmpeg_dialog, &FfmpegExport::ExportVideo,this, &MyMainWindow::StartFFMPEGRender);
@@ -589,7 +660,7 @@ void MyMainWindow::on_actionExport_as_image_sequence_triggered()
 {
 
     QString file_name = QFileDialog::getSaveFileName(this,tr("Save animation as a sequence of images"),
-                       "C:/", "PNG Image (*.png)");
+                       my_video_export_folder.path(), "PNG Image (*.png)");
     if(file_name.length()>0)
         ExportImageSequence(file_name,NONE);
 }
@@ -604,8 +675,11 @@ void MyMainWindow::DoConnections(){
         // then the figure rubber band's shape as an exclusive Rectangle/Lasso pair writing
         // MyView::stickfig_lasso.
         QMenu *selection_menu = menuBar()->addMenu(tr("Selection"));
-        selection_menu->addAction(tr("Deselect"), this, [this]{ view->ApplyBandSelection({}); });
-        selection_menu->addAction(tr("Select inverse"), this, [this]{ view->SelectInverse(); });
+        selection_menu->setObjectName("menuSelection");
+        selection_menu->addAction(tr("Deselect"), this, [this]{ view->ApplyBandSelection({}); })
+            ->setObjectName("actionDeselect");
+        selection_menu->addAction(tr("Select inverse"), this, [this]{ view->SelectInverse(); })
+            ->setObjectName("actionSelectInverse");
         QAction *deselect_pixels = selection_menu->addAction(tr("Deselect pixels"), this,
                                                              [this]{ view->DiscardPixelSelection(); });
         QAction *invert_pixels = selection_menu->addAction(tr("Select inverse pixels"), this,
@@ -618,16 +692,40 @@ void MyMainWindow::DoConnections(){
             if(ok)
                 view->SmoothPixelSelection(width);
         });
-        QObject::connect(selection_menu, &QMenu::aboutToShow, this, [this, deselect_pixels, invert_pixels, smooth_pixels]{
+        QAction *grow_pixels = selection_menu->addAction(tr("Grow selection..."), this, [this]{
+            bool ok = false;
+            const int px = QInputDialog::getInt(this, tr("Grow selection"),
+                                                tr("Grow by (pixels):"), 1, 1, 200, 1, &ok);
+            if(ok)
+                view->GrowPixelSelection(px);
+        });
+        QAction *shrink_pixels = selection_menu->addAction(tr("Shrink selection..."), this, [this]{
+            bool ok = false;
+            const int px = QInputDialog::getInt(this, tr("Shrink selection"),
+                                                tr("Shrink by (pixels):"), 1, 1, 200, 1, &ok);
+            if(ok)
+                view->GrowPixelSelection(-px);
+        });
+        deselect_pixels->setObjectName("actionDeselectPixels");
+        invert_pixels->setObjectName("actionSelectInversePixels");
+        smooth_pixels->setObjectName("actionSmoothSelection");
+        grow_pixels->setObjectName("actionGrowSelection");
+        shrink_pixels->setObjectName("actionShrinkSelection");
+        QObject::connect(selection_menu, &QMenu::aboutToShow, this,
+                         [this, deselect_pixels, invert_pixels, smooth_pixels, grow_pixels, shrink_pixels]{
             deselect_pixels->setVisible(view->draw_mode);
             invert_pixels->setVisible(view->draw_mode);
-            smooth_pixels->setVisible(view->draw_mode);
-            smooth_pixels->setEnabled(!view->draw_selection.isEmpty());
+            for(QAction *a : { smooth_pixels, grow_pixels, shrink_pixels }){
+                a->setVisible(view->draw_mode);
+                a->setEnabled(!view->draw_selection.isEmpty());
+            }
         });
         selection_menu->addSeparator();
         QActionGroup *band_group = new QActionGroup(selection_menu);
         QAction *rect_action = selection_menu->addAction(tr("Rectangle selection"));
         QAction *lasso_action = selection_menu->addAction(tr("Lasso selection"));
+        rect_action->setObjectName("actionRectangleSelection");
+        lasso_action->setObjectName("actionLassoSelection");
         for(QAction *a : { rect_action, lasso_action }){
             a->setCheckable(true);
             band_group->addAction(a);
@@ -674,6 +772,27 @@ void MyMainWindow::closeEvent(QCloseEvent *event)
     }
     else
         QMainWindow::closeEvent(event);
+}
+
+/**
+ * @details The manual is plain HTML so anyone can edit it and any browser shows it, pictures
+ * included; it is read from disk, not compiled in, because a browser cannot open a qrc path.
+ * Windows installs it in <app>/manual (build-installer.ps1), Linux and the AppImage in
+ * <prefix>/share/sam/manual (SAM.pro). A debug build has neither and falls back to the source
+ * tree's copy (SOURCE_MANUAL, empty in a release build).
+ */
+void MyMainWindow::on_actionUserManual_triggered()
+{
+    const QString app_dir = QCoreApplication::applicationDirPath();
+    for(const QString &path : { app_dir + "/manual/index.html",
+                                app_dir + "/../share/sam/manual/index.html",
+                                QString(SOURCE_MANUAL) })
+        if(QFile::exists(path)){
+            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+            return;
+        }
+    QMessageBox::warning(this, "User manual", "The user manual is not installed next to the program ("
+                         + QDir::toNativeSeparators(app_dir) + ").");
 }
 
 /**
@@ -735,7 +854,9 @@ void MyMainWindow::on_actionThirdPartyNotices_triggered()
 }
 
 /// @details One dialog for the notices and the license, so the license text shown is the
-/// compiled-in LICENSE file itself and cannot drift from it.
+/// compiled-in LICENSE file itself and cannot drift from it. The runtime-library tabs differ
+/// per platform: each build shows the licenses of what it ships (MinGW on Windows, the
+/// AppImage's system libraries elsewhere), matching resources/windows.qrc / linux.qrc.
 void MyMainWindow::ShowNotices(int tab)
 {
     auto read = [](const QString &path){
@@ -752,12 +873,18 @@ void MyMainWindow::ShowNotices(int tab)
     notice->setOpenLinks(false);
     notice->setMarkdown(read(":/NOTICE.md"));
     tabs->addTab(notice, "Notices");
+    // only the texts of what this build ships: resources/windows.qrc or resources/linux.qrc
     const struct { const char *title; const char *file; } texts[] = {
         { "SAM license",           "LICENSE" },
         { "Qt components",         "LICENSES/Qt-third-party-notices.txt" },
+#ifdef Q_OS_WIN
         { "winpthreads",           "LICENSES/winpthreads-COPYING.txt" },
         { "MinGW-w64 runtime",     "LICENSES/MinGW-w64-runtime-COPYING.txt" },
         { "GCC runtime exception", "LICENSES/GCC-RUNTIME-LIBRARY-EXCEPTION.txt" },
+#else
+        { "Linux libraries",       "LICENSES/Linux-bundled-libraries.txt" },
+        { "LGPLv2.1",              "LICENSES/LGPLv2.1.txt" },
+#endif
         { "LGPLv3",                "LICENSES/LGPLv3.txt" },
         { "GPLv3",                 "LICENSES/GPLv3.txt" } };
     for(const auto &text : texts){

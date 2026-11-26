@@ -30,8 +30,10 @@ public:
     /**
      * @brief Sets up the UI.
      * @param parent parent widget (Qt ownership).
+     * @param headless true for `SAM --headless` (samctl): skips the startup update check,
+     *        whose prompt nobody would answer.
      */
-    explicit MyMainWindow(QWidget *parent = nullptr);
+    explicit MyMainWindow(QWidget *parent = nullptr, bool headless = false);
     ~MyMainWindow();
     MyView *view;      ///< the animation canvas / document owner (myview.h)
     Widget *central_w; ///< the toolbar + side panels (widget.h)
@@ -121,6 +123,12 @@ private slots:
     void on_actionExport_as_image_sequence_triggered();
 
     void on_actionExport_as_mp4_triggered();
+
+    /**
+     * @brief Opens the user manual (manual/index.html, installed beside the program) in the
+     *        system's web browser; warns when it is not installed.
+     */
+    void on_actionUserManual_triggered();
 
     void on_actionAbout_triggered();
 

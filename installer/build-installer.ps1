@@ -82,6 +82,16 @@ try {
 } finally {
     Pop-Location
 }
+# samctl.exe: the command-line client of SAM (docs/ARCH_CLI.md), shipped next to SAM.exe
+$buildCtl = Join-Path $build 'samctl'
+New-Item -ItemType Directory -Force $buildCtl | Out-Null
+Push-Location $buildCtl
+try {
+    Exec qmake "$root\tools\samctl\samctl.pro" -spec win32-g++
+    Exec mingw32-make -f Makefile.Release
+} finally {
+    Pop-Location
+}
 
 Write-Host "== Staging $app"
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
@@ -92,10 +102,16 @@ Copy-Item "$build\release\SAM.exe" $app
 # (updatecheck.cpp) talks HTTPS to GitHub, and without a TLS backend it fails silently forever.
 Exec windeployqt --release --no-translations --no-opengl-sw --no-system-d3d-compiler `
      --skip-plugin-types 'networkinformation' "$app\SAM.exe"
+# samctl needs only Qt Core and Network, already deployed for SAM.exe. `SAM --headless` (started
+# by samctl) runs on the offscreen platform plugin, which windeployqt does not copy
+Copy-Item "$build\samctl\release\samctl.exe" $app
+Copy-Item "$QtDir\plugins\platforms\qoffscreen.dll" "$app\platforms"
 # LGPLv3 4(b), and the notice clauses of the code inside Qt and the MinGW runtime: the license
 # texts must accompany the program (NOTICE.md)
 Copy-Item "$root\LICENSE", "$root\NOTICE.md" $app
 Copy-Item "$root\LICENSES" $app -Recurse
+# Help > User manual opens <app>\manual\index.html (MyMainWindow::on_actionUserManual_triggered)
+Copy-Item "$root\manual" $app -Recurse
 
 if ($SkipInstaller) {
     Write-Host "== Portable folder ready: $app"

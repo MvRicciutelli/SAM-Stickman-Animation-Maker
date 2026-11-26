@@ -3,6 +3,8 @@
 
 #include <QWidget>
 #include <QListWidget>
+#include <QCheckBox>
+#include <QPushButton>
 #include "myview.h"
 QT_BEGIN_NAMESPACE
 namespace Ui { class Widget; }
@@ -162,7 +164,8 @@ private slots:
 
     void on_copyFrame_clicked();
 
-    void on_onionSkinSpinBox_valueChanged(const QString &arg1);
+    /// @brief Shows the new number of onion skins at once (MyView::UpdateOnionSkins()).
+    void on_onionSkinSpinBox_valueChanged(int);
 
     void on_deleteFrameBtn_clicked();
 
@@ -490,15 +493,29 @@ private:
     void ApplyStyleBrush(bool for_fill, const QBrush &brush, int kind = -1);
 
     /**
-     * @brief Repaints one of the two 20x20 swatch buttons (currentBrushColorBtn /
-     *        currentColorBtn) with the brush it stands for.
+     * @brief Repaints one of the two swatch buttons (selectBrushColorBtn: a full square;
+     *        chooseColorBtn: a square with a square hole) with the brush it stands for.
      * @param for_fill see ChooseStyle().
      *
-     * Draws into a button icon instead of setting the `background-color` stylesheet the
-     * solid-colour handlers used to write, because a stylesheet colour cannot show a
-     * gradient or a tile. Qt::NoBrush is drawn as the usual empty box with a diagonal.
+     * Draws into a button icon because a stylesheet colour cannot show a gradient or a
+     * tile. Qt::NoBrush is drawn as the usual empty box with a diagonal.
      */
     void RefreshStyleSwatch(bool for_fill);
+
+    /**
+     * @brief Repaints a style swatch when its button is resized.
+     * @param watched the object the event is for.
+     * @param event the event.
+     * @return false: the event is never consumed.
+     */
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+    /**
+     * @brief Puts the fill texture back to texture_source, recoloured by ColorizeTile() while the
+     *        "Colorize" box is on, keeping the brush's transform and opacity. Refreshes the swatch.
+     *        No-op unless the fill is a texture.
+     */
+    void RetintTexture();
 
     /**
      * @brief Sets the current fill's or stroke's opacity, for both kinds of paint it can mean
@@ -569,6 +586,13 @@ private:
      * needed.
      */
     int texture_tile_size = 48;
+
+    QWidget *colorize_row = nullptr;           ///< "Colorize" check + colour button, shown only for a texture fill
+    QCheckBox *colorize_check = nullptr;       ///< tints the fill texture with colorize_color (RetintTexture())
+    QPushButton *colorize_color_btn = nullptr; ///< picks colorize_color; its icon shows it
+    QColor colorize_color = Qt::red;           ///< the tint "Colorize" applies
+    QImage texture_source;                     ///< the fill tile as picked, before any tint
+    qint64 texture_tinted_key = 0;             ///< cacheKey() of the tinted tile RetintTexture() last set
 
     /**
      * @brief Raised while refresh_text_panel() is pushing a stick's properties into the
