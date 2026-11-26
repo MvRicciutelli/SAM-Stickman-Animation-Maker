@@ -1,5 +1,7 @@
 #include "imageexport.h"
+#ifdef Q_OS_WIN
 #include "mfvideo.h"
+#endif
 #include <frame.h>
 #include <QImage>
 #include <QPainter>
@@ -128,12 +130,18 @@ void ImageExport::run()
         QString item_path = export_path;
         item_path.insert(export_path.lastIndexOf("."),"_"+QString::number(frame_numbers[i]));
         frame.save(item_path, nullptr, render_option == NONE ? -1 : 80);
-        rendered_files.append(item_path); // l'encoder MFVIDEO li rilegge in quest'ordine
+        rendered_files.append(item_path); // the MFVIDEO encoder reads them back in this order
     }
-    // l'encoding va fatto qui e non in MyMainWindow::ImageRenderOver(): quello e' uno slot
-    // sul thread della UI, e encodare un'animazione intera la congelerebbe
-    if(render_option == MFVIDEO)
+    // encoding happens here and not in MyMainWindow::ImageRenderOver(): that is a slot on
+    // the UI thread, and encoding a whole animation would freeze it
+    if(render_option == MFVIDEO){
+#ifdef Q_OS_WIN
         WriteMp4WithMediaFoundation(video_file, rendered_files, video_fps, &video_error);
+#else
+        // the mp4 entries are hidden outside Windows (MyMainWindow's constructor)
+        video_error = "mp4 export is only available on Windows";
+#endif
+    }
     emit ImageExportFinished(render_option);
     quit();
     deleteLater();

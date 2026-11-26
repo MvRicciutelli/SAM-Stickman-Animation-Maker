@@ -133,7 +133,7 @@
       <item>
        <widget class="QLabel" name="folderLabel">
         <property name="text">
-         <string>C:/</string>
+         <string/>
         </property>
        </widget>
       </item>

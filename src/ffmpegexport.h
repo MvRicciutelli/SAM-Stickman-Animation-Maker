@@ -45,14 +45,9 @@ private:
     QPushButton *locate_ffmpeg_btn; ///< opens the file dialog that points at the user's ffmpeg
 
     /**
-     * @brief Asks the user for their own ffmpeg.exe, remembers it and re-enables the
-     *        formats that need it.
-     */
-    void LocateFfmpeg();
-
-    /**
-     * @brief Enables the three ffmpeg-only format radios per whether an ffmpeg is
-     *        currently available, and refreshes the locate button's tooltip.
+     * @brief Enables the ffmpeg-only format radios (and, outside Windows, the file picker)
+     *        per whether an ffmpeg is currently available, and refreshes the locate
+     *        button's tooltip.
      */
     void RefreshFfmpegAvailability();
 
@@ -80,6 +75,7 @@ private:
    *
    * Consumed by MyMainWindow::StartMediaFoundationRender(): the frames are rendered the
    * same way, then encoded by the Windows H.264 encoder (mfvideo.h) instead of ffmpeg.
+   * Windows only: elsewhere the mp4 radio is hidden and this is never emitted.
    */
   void  ExportVideoMF(QString file, int fps);
 };
@@ -95,11 +91,31 @@ void EmptyDirectory(QString path);
 
 /**
  * @brief Path of the ffmpeg executable the user pointed the app at.
- * @return that path when it still exists, otherwise an empty string.
+ * @return that path when it still exists; outside Windows, else an ffmpeg found on PATH;
+ *         otherwise an empty string.
  *
  * ffmpeg is not shipped with SAM (see NOTICE.md) - it is the optional, advanced
  * half of video export, located by the user through FfmpegExport's "Locate FFmpeg" button.
- * An empty return is not fatal: mp4 export goes through Windows' own encoder (mfvideo.h).
+ * On Windows an empty return is not fatal: mp4 export goes through Windows' own encoder
+ * (mfvideo.h). Elsewhere every video format needs it.
  */
 QString ResolveFfmpeg();
+
+/**
+ * @brief Asks the user for their own ffmpeg executable (ffmpeg.exe on Windows, ffmpeg
+ *        elsewhere) and remembers it in config.json.
+ * @param parent parent of the file dialog and of the warning on a wrong file.
+ * @return true when a valid executable was picked and recorded; false on cancel or a wrong file.
+ */
+bool LocateFfmpeg(QWidget *parent);
+
+/**
+ * @brief Makes sure an ffmpeg is available, prompting the user to install or locate one if not.
+ * @param parent parent of the prompt and of the locate dialog.
+ * @return true when ResolveFfmpeg() finds an ffmpeg afterwards (already there, or just located).
+ *
+ * Does nothing and returns true when an ffmpeg is already available. Otherwise shows how to
+ * install it plus a "Locate FFmpeg..." button that runs LocateFfmpeg().
+ */
+bool PromptForFfmpeg(QWidget *parent);
 #endif // FFMPEGEXPORT_H
