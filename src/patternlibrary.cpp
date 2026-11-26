@@ -111,6 +111,22 @@ PatternLibrary::PatternLibrary(const QString &patterns_path, QWidget *parent)
     size_row->addWidget(tile_size_spin, 1);
     rows->addLayout(size_row);
 
+    QHBoxLayout *angle_row = new QHBoxLayout();
+    angle_row->addWidget(new QLabel(tr("Rotation"), this));
+    angle_spin = new QSpinBox(this);
+    angle_spin->setRange(-180, 180);
+    angle_spin->setWrapping(true);
+    angle_spin->setSuffix(tr("°"));
+    angle_spin->setToolTip(tr("Rotates the pattern inside the shape."));
+    angle_row->addWidget(angle_spin, 1);
+    rows->addLayout(angle_row);
+
+    // the selected tile at its canvas size and rotation, as a stick would show it
+    preview_label = new QLabel(this);
+    preview_label->setFixedSize(PREVIEW_SIDE, PREVIEW_SIDE);
+    preview_label->setFrameShape(QFrame::Box);
+    rows->addWidget(preview_label, 0, Qt::AlignHCenter);
+
     // "applica" sta da solo e in evidenza: è il gesto che porta il pattern SULLO stick,
     // gemello del doppio click sull'anteprima
     QPushButton *apply_button = new QPushButton(tr("Apply to stick"), this);
@@ -125,11 +141,18 @@ PatternLibrary::PatternLibrary(const QString &patterns_path, QWidget *parent)
     button_row->addWidget(refresh_button);
     rows->addLayout(button_row);
 
+    // the choice is already live in the Style column: OK only closes the window
+    QPushButton *ok_button = new QPushButton(tr("OK"), this);
+    rows->addWidget(ok_button);
+    connect(ok_button, &QPushButton::clicked, this, &QDialog::accept);
+
     // clicked, not currentItemChanged: a click is the deliberate "preview this one" gesture,
     // while the current item also moves with the arrow keys and on a repopulate
     connect(tile_grid, &QListWidget::itemClicked, this,
             [this](QListWidgetItem *){ EmitCurrent(); });
     connect(tile_size_spin, QOverload<int>::of(&QSpinBox::valueChanged), this,
+            [this](int){ EmitCurrent(); });
+    connect(angle_spin, QOverload<int>::of(&QSpinBox::valueChanged), this,
             [this](int){ EmitCurrent(); });
     // doppio click e bottone fanno la stessa cosa: EmitCurrent() prima, così il ricevente
     // ha il brush aggiornato anche se il pattern non era ancora stato cliccato una volta
@@ -154,16 +177,27 @@ PatternLibrary::PatternLibrary(const QString &patterns_path, QWidget *parent)
     Populate(collection_combo->currentData().toString());
 }
 
-/// @details The current item is the one just clicked, so a size change re-applies the same
-/// tile at the new size. A tile-less item (the "no patterns" placeholder) emits nothing.
+/// @details The current item is the one just clicked, so a size or angle change re-applies
+/// the same tile. A tile-less item (the "no patterns" placeholder) emits nothing. The preview
+/// uses the same scale and rotation the receiver puts in the brush transform.
 void PatternLibrary::EmitCurrent()
 {
     QListWidgetItem *item = tile_grid->currentItem();
-    if(!item)
+    const QImage tile = item ? item->data(Qt::UserRole).value<QImage>() : QImage();
+    if(tile.isNull())
         return;
-    const QImage tile = item->data(Qt::UserRole).value<QImage>();
-    if(!tile.isNull())
-        emit patternChosen(tile, tile_size_spin->value());
+    QPixmap preview(PREVIEW_SIDE, PREVIEW_SIDE);
+    preview.fill(Qt::white);
+    QPainter painter(&preview);
+    QBrush brush(tile);
+    const qreal scale = qreal(tile_size_spin->value()) / qMax(tile.width(), tile.height());
+    // rotated about the preview's centre, so turning it does not slide the motif away
+    brush.setTransform(QTransform::fromScale(scale, scale) * QTransform().rotate(angle_spin->value())
+                       * QTransform::fromTranslate(PREVIEW_SIDE / 2.0, PREVIEW_SIDE / 2.0));
+    painter.fillRect(preview.rect(), brush);
+    painter.end();
+    preview_label->setPixmap(preview);
+    emit patternChosen(tile, tile_size_spin->value(), angle_spin->value());
 }
 
 /// @details See the header. The recursive walk (and the relative-path label) is what makes

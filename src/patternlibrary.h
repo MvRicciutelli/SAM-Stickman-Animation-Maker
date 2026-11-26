@@ -6,6 +6,7 @@
 #include <QString>
 
 class QComboBox;
+class QLabel;
 class QListWidget;
 class QSpinBox;
 
@@ -55,12 +56,13 @@ signals:
      * @param tile the ARGB32 tile, ready to be wrapped in a QBrush by the receiver.
      * @param tile_size how many pixels wide the tile should paint at — see tile_size_spin
      *        for why a raw tile is nearly always the wrong size on a stick.
+     * @param angle rotation of the tile in degrees (clockwise, as QTransform::rotate()).
      *
      * Re-emitting rather than emitting once is what lets the window stay open as a palette:
      * the receiver applies the tile as the current fill/stroke each time, so trying tiles
      * (or sizes) is a click each with no dialog round trip.
      */
-    void patternChosen(const QImage &tile, int tile_size);
+    void patternChosen(const QImage &tile, int tile_size, int angle);
 
     /**
      * @brief Emitted when the user asks for the chosen tile to be put ON the selection —
@@ -122,6 +124,10 @@ private:
      * serializes) instead of leaving the user to conclude patterns don't work.
      */
     QSpinBox *tile_size_spin;
+
+    QSpinBox *angle_spin;        ///< rotation of the tile in degrees, -180..180
+    QLabel *preview_label;       ///< the selected tile as it paints: size and rotation applied
+    static constexpr int PREVIEW_SIDE = 96; ///< side of preview_label, in pixels
 };
 
 #endif // PATTERNLIBRARY_H
