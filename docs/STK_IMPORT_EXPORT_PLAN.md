@@ -79,12 +79,12 @@ confirms the bits toggle independently.)
 | 2 (0x04) | RGB color present | 3 bytes |
 | 3 (0x08) | opacity byte present | 1 byte |
 | 4 (0x10) | polyfills used ⇒ **draw-order section present** (see 2.5/2.6) | — |
-| 5 (0x20) | *never observed cleared* | unknown |
+| 5 (0x20) | explicit segment ids (seen once: Pivot 5 `dino.stk`, flags `0x88`) | 2 bytes: u16 id after the parent field (segment 1: id only); parents and polyfill joints name ids, not file positions |
 | 6 (0x40) | **always cleared** in every sample (base data marker) | none extra |
 | 7 (0x80) | *never observed cleared* | unknown |
 
 **Defensive rule (mandatory)**: on import, if `flags` deviates from the observed
-envelope — i.e. bit 5 or bit 7 cleared, or bit 6 set — abort with "unsupported STK
+envelope — i.e. bit 7 cleared, or bit 6 set — abort with "unsupported STK
 variant" instead of guessing field sizes. Never try to parse past an unknown layout.
 
 ### 2.3 Segment records (`seg_count` of them)
@@ -295,6 +295,63 @@ u8, `attached_count` i32, then `attached_count` × i32 node draw-indices. If
 uncompressed branch — whether compressed files carry them is unverified; parse them
 tolerantly (any inconsistency ⇒ stop, warn "trailing data ignored", keep the
 figure).
+
+### 2.10 Pivot animation `.piv` (import only: figures of the first frame)
+
+Validated byte-exact on two samples (Pivot 4: 22 figure types, 33 instances; Pivot 5:
+3 types, 9 instances, polyfills, per-instance lengths and bends, joins). Background,
+sprite, image/text and multi-frame layouts come from the GPL-3.0 StykAnimate-App codec
+notes (filippocalippo/StykAnimate-App, `codecs/`, `engine/crates/styk-piv`), used as a
+reference only; no code was copied, and no sample exercised them.
+
+**Container**: first byte 1..5 ⇒ raw payload (Pivot 2/3); otherwise the whole file is a
+bare zlib stream (`78 DA`), no marker byte. All values little-endian.
+
+**Header**: `version` u8 (only 4 and 5 imported), canvas width u32, height u32,
+`bg_slots` (v4 u8, v5 u16). Slots 1..n-1 are stored: `kind` u8 — v4: 0 BMP (size from
+its own `BM` header), 1 JPEG; v5: 0/1 image; both images: u64 absolute end offset + the
+bytes; v5 2 solid (u32), 3/4 gradient (2×u32 + 4×f32) — then a u8-length name.
+
+**Figure table**: `slots` u16; slots 0 and 1 are built in, slots 2..n-1 are stored:
+- v4: `count` u8, then `count` × the 24-byte Pivot 2 record of §2.8 (`parent_id` u8,
+  `id` u8, u16 unused, length f32, angle f64, thickness f32, type u8, static u8, u16).
+  Type 2 (sprite) adds 2 bytes; if any, `sprite_count` u8 × (u32 transparent colour +
+  BMP). No colours: the instance colours the figure. Name (u8 length + cp1252).
+- v5: the §2.2 flag byte, `count` **u16**, then records as §2.3 except that the root
+  also has a `parent` u16 field and, with bit 5 cleared, an `id` u16; a secondary-colour
+  u8 (+4 bytes when non-zero) unless bit 7 is set; types 2/5 add u16+u8+u8 and side
+  tables (not imported: such files are refused). Then bends (u16 count × (u16 index +
+  f64)), polyfills (§2.5 layout, vertices are segment ids), draw order (§2.6, when
+  bit 4 cleared), outline style (8 bytes, when bit 6 set), name.
+
+Parents (and polyfill vertices) name segment ids; 0 is the origin.
+
+**Frames**: `frame_count` u32. Per frame: `duration` u16; v4: background u8; v5:
+`mix` u8, background u16 (+ a second u16 when `mix` ≠ 0). `object_count` u16. Per
+instance: unique id u32, figure slot u16, scale f32, colour u32 (bytes R,G,B,X),
+transparency u8, [image flags u8 when the figure has sprites], `count` × angle f64
+(absolute, like §2.3), origin x f32, y f32 (canvas coordinates), then
+- v4: lengths flag u8 [+ `count` × f32], join flag u8 [+ target object u16 + joint u8];
+- v5: lengths flag u16 [+ `count` × f32], bends flag u16 [+ `count` × f64], join flag
+  u8 [+ target object u16 + joint u16].
+
+After the instances: draw order (`object_count` × u16, entry k = object drawn k-th,
+same reading as §2.6), then (v5) camera and the next frames; the import stops here.
+
+**Joins** (checked on all 40 joins of the samples: the joined origin lies exactly on that
+joint): target object = index in the frame's object list, joint = a segment id of the
+target (0 = its origin; ids = index + 1 in both samples, so "id" vs "index" is untested).
+
+**Mapping**: each instance of frame 1 is posed as stored, lengths and thickness × scale.
+Instances joined to one another form ONE figure record (one layer): built parents first
+(breadth-first from the unjoined root), a joined instance's root segments hang from the
+target joint — a stick end, or the target's origin, which is the root's P1 (stepchildren)
+or another stick end. Unjoined instances, and joins whose target is missing or loops,
+stay separate records. z = global draw rank (§2.6 numbering continued across objects
+in draw order), so layering survives inside a merged figure; records are listed by their
+first-drawn object. Colour: v4 = the instance colour (top bit set ⇒ black); v5 = own
+colours mixed toward the instance colour by the X byte (guess: every sample has 0).
+Alpha × (255 − transparency)/255. Bends, sprites, later frames: warned, dropped.
 
 ---
 

@@ -38,11 +38,20 @@ public:
     qint32 I32()  { return Fixed<qint32>(); }
     float F32()   { quint32 u = Fixed<quint32>(); float f;  std::memcpy(&f, &u, 4); return f; }
     double F64()  { quint64 u = Fixed<quint64>(); double d; std::memcpy(&d, &u, 8); return d; }
+    quint64 U64() { return Fixed<quint64>(); }
     void Skip(qint64 count)
     {
         if (fail || count < 0 || pos + count > data.size()) { fail = true; return; }
         pos += count;
     }
+    QByteArray Bytes(qint64 count)
+    {
+        qint64 start = pos;
+        Skip(count);
+        return fail ? QByteArray() : data.mid(start, count);
+    }
+    void Fail() { fail = true; }
+    qint64 Pos() const { return pos; }
     bool Failed() const { return fail; }
     bool AtEnd() const { return pos >= data.size(); }
     qint64 Remaining() const { return data.size() - pos; }
@@ -194,6 +203,29 @@ StickData *MakePolygonStick(const QVector<QPointF> &verts, const QPointF &anchor
 }
 
 /**
+ * @brief Bounding box of every stick line of a figure (null rect for an empty figure).
+ */
+QRectF FigureBounds(const StickFigureData *figure)
+{
+    QRectF bounds;
+    for (StickData *stick : figure->stick_list) {
+        QRectF line_box = QRectF(stick->my_line.p1(), stick->my_line.p2()).normalized();
+        bounds = bounds.isNull() ? line_box : bounds.united(line_box);
+    }
+    return bounds;
+}
+
+/**
+ * @brief Moves every stick line of a figure by `delta` (polygon vertices are local to
+ *        the line, so they follow).
+ */
+void TranslateFigure(StickFigureData *figure, const QPointF &delta)
+{
+    for (StickData *stick : figure->stick_list)
+        stick->my_line.translate(delta);
+}
+
+/**
  * @brief Recenters every stick line so the figure's bounding box lands on
  *        `target_center` (foreign formats are origin-relative, plan §4).
  */
@@ -201,14 +233,7 @@ void RecenterFigure(StickFigureData *figure, const QPointF &target_center)
 {
     if (figure->stick_list.isEmpty())
         return;
-    QRectF bounds;
-    for (StickData *stick : figure->stick_list) {
-        QRectF line_box = QRectF(stick->my_line.p1(), stick->my_line.p2()).normalized();
-        bounds = bounds.isNull() ? line_box : bounds.united(line_box);
-    }
-    QPointF delta = target_center - bounds.center();
-    for (StickData *stick : figure->stick_list)
-        stick->my_line.translate(delta);
+    TranslateFigure(figure, target_center - FigureBounds(figure).center());
 }
 
 /**
@@ -355,8 +380,8 @@ bool ParseModernStk(const QByteArray &payload, QList<StkSegment> *segments,
 {
     ByteCursor cur(payload, false);
     quint8 flags = cur.U8();
-    // unknown-layout guard: bits 5/7 must be set (feature absent), bit 6 cleared
-    if ((flags & 0x20) == 0 || (flags & 0x80) == 0 || (flags & 0x40) != 0) {
+    // unknown-layout guard: bit 7 must be set (feature absent), bit 6 cleared
+    if ((flags & 0x80) == 0 || (flags & 0x40) != 0) {
         *error = QObject::tr("Unsupported STK variant (feature flags 0x%1).").arg(flags, 2, 16, QChar('0'));
         return false;
     }
@@ -365,20 +390,32 @@ bool ParseModernStk(const QByteArray &payload, QList<StkSegment> *segments,
     bool has_color   = !(flags & 0x04);
     bool has_opacity = !(flags & 0x08);
     bool has_poly    = !(flags & 0x10);
+    bool has_ids     = !(flags & 0x20); // each segment carries its own u16 id (plan §2.2)
 
     qint32 count = cur.I32();
     if (cur.Failed() || count < 1 || count > 65535) {
         *error = QObject::tr("Invalid STK segment count.");
         return false;
     }
+    QHash<int, int> joint_of_id; // explicit id -> joint (file index + 1); only with has_ids
     for (int i = 0; i < count; i++) {
         StkSegment seg;
-        if (i > 0) {
+        if (i > 0)
             seg.parent_joint = cur.U16();
-            if (seg.parent_joint > i) { // may only reference earlier segments (or 0 = origin)
-                *error = QObject::tr("Corrupt STK file: segment %1 references a later segment.").arg(i + 1);
+        if (has_ids) {
+            // parents name ids, not file positions: translate through the ids seen so far
+            int id = cur.U16();
+            if (seg.parent_joint != 0)
+                seg.parent_joint = joint_of_id.value(seg.parent_joint, count + 1); // unknown -> rejected below
+            if (id == 0 || joint_of_id.contains(id)) {
+                *error = QObject::tr("Corrupt STK file: segment %1 has an invalid or duplicate id.").arg(i + 1);
                 return false;
             }
+            joint_of_id.insert(id, i + 1);
+        }
+        if (seg.parent_joint > i) { // may only reference earlier segments (or 0 = origin)
+            *error = QObject::tr("Corrupt STK file: segment %1 references a later segment.").arg(i + 1);
+            return false;
         }
         seg.length = cur.F32();
         seg.angle = cur.F64();
@@ -418,6 +455,9 @@ bool ParseModernStk(const QByteArray &payload, QList<StkSegment> *segments,
         poly.color = QColor(r, g, b, transparency == 0 ? 255 : 255 - transparency);
         for (int v = 0; v < vert_count && !cur.Failed(); v++) {
             int joint = cur.U16();
+            // ponytail: assumes polyfill joints name segment ids too when has_ids (no sample has both)
+            if (has_ids && joint != 0)
+                joint = joint_of_id.value(joint, count + 1); // unknown id -> rejected below
             if (joint > count) {
                 *error = QObject::tr("Corrupt STK file: polygon fill %1 references a missing joint.").arg(p + 1);
                 return false;
@@ -433,6 +473,8 @@ bool ParseModernStk(const QByteArray &payload, QList<StkSegment> *segments,
     }
 
     // section C: draw order permutation, present only with the polyfill feature (plan §2.6)
+    // ponytail: with has_ids, entries read as file indices, not id-1; dino.stk can't tell
+    // them apart (ids mostly equal index+1). Render a sample with reordered ids if it matters.
     if (has_poly) {
         for (int k = 0; k < count + int(poly_count); k++) {
             int id = cur.U16();
@@ -489,6 +531,265 @@ bool ParseV2Stk(const QByteArray &raw, QList<StkSegment> *segments, QString *err
         segments->append(seg);
     }
     return true;
+}
+
+// ----------------------------------------------------------- .piv parsing ----
+
+/**
+ * @brief One entry of a .piv figure table (plan §2.10): the figure's definition in the
+ *        format-neutral intermediate, parents already resolved to joint indices.
+ */
+struct PivFigureType
+{
+    QList<StkSegment> segments;
+    QList<StkPolyfill> polyfills;
+    bool has_media = false;    ///< v4 sprite segments: every instance carries one extra byte
+    int bends = 0;             ///< non-zero bends of the definition (imported straight)
+    QString name;
+    QHash<int, int> joint_of_id; ///< segment id -> joint (index + 1), for join handles
+};
+
+/**
+ * @brief One figure instance of a .piv's first frame, posed and coloured (plan §2.10).
+ */
+struct PivInstance
+{
+    QList<StkSegment> segments;
+    QList<StkPolyfill> polyfills;
+    QPointF origin;            ///< canvas position of its joint 0
+    int type_index = 0;        ///< into the figure table (slot - 2)
+    int join_object = -1;      ///< object it hangs from (index in the frame), -1 = none
+    int join_handle = 0;       ///< that object's segment id it hangs from (0 = its origin)
+    int z_base = 0;            ///< draw positions taken by the objects drawn before it
+};
+
+/**
+ * @brief Reads a u8-length Latin-1 string (Pivot writes cp1252; close enough for names).
+ */
+QString ReadString8(ByteCursor &cur)
+{
+    return QString::fromLatin1(cur.Bytes(cur.U8()));
+}
+
+/**
+ * @brief Skips a Windows BMP blob, whose own header carries its total size.
+ */
+void SkipBmp(ByteCursor &cur)
+{
+    quint8 b = cur.U8(), m = cur.U8();
+    qint32 size = cur.I32();
+    if (b != 'B' || m != 'M' || size < 14) {
+        cur.Fail();
+        return;
+    }
+    cur.Skip(qint64(size) - 6);
+}
+
+/**
+ * @brief Skips a blob stored as "u64 absolute end offset, then the bytes up to it".
+ */
+void SkipToStoredEnd(ByteCursor &cur)
+{
+    quint64 end = cur.U64();
+    if (end > quint64(cur.Pos() + cur.Remaining())) {
+        cur.Fail();
+        return;
+    }
+    cur.Skip(qint64(end) - cur.Pos());
+}
+
+/**
+ * @brief Skips background slots 1..count-1 (slot 0 is the implicit white one; plan §2.10).
+ *        Only their name and size matter: backgrounds are not imported.
+ */
+void SkipPivBackgrounds(ByteCursor &cur, int version, int count)
+{
+    // ponytail: no sample has a background; layouts are from the StykAnimate codec notes
+    for (int i = 1; i < count && !cur.Failed(); i++) {
+        quint8 kind = cur.U8();
+        if (version == 4 && kind == 0)
+            SkipBmp(cur);
+        else if (kind <= 1)
+            SkipToStoredEnd(cur);   // v4 JPEG, v5 image
+        else if (version == 5 && kind == 2)
+            cur.Skip(4);            // solid colour
+        else if (version == 5 && kind <= 4)
+            cur.Skip(8 + 16);       // gradient: two colours, two points
+        else
+            cur.Fail();
+        ReadString8(cur);
+    }
+}
+
+/**
+ * @brief Translates a segment's parent id into a joint index (0 = origin) and records the
+ *        segment's own id. False for an id that is zero or repeated, or a parent not yet seen.
+ */
+bool LinkSegmentId(int parent_id, int id, int index, QHash<int, int> *joint_of_id, int *parent_joint)
+{
+    if ((parent_id != 0 && !joint_of_id->contains(parent_id)) || id == 0 || joint_of_id->contains(id))
+        return false;
+    *parent_joint = parent_id == 0 ? 0 : joint_of_id->value(parent_id);
+    joint_of_id->insert(id, index + 1);
+    return true;
+}
+
+/**
+ * @brief Reads one Pivot 4 figure definition (plan §2.10): u8 count, the 24-byte records
+ *        of the Pivot 2 .stk, optional sprites, name. Colours come from the instances.
+ */
+bool ReadPivFigureV4(ByteCursor &cur, PivFigureType *type, int *sprite_segments, QString *error)
+{
+    int count = cur.U8();
+    if (cur.Failed() || count < 1) {
+        *error = QObject::tr("Corrupt PIV file (figure table).");
+        return false;
+    }
+    QHash<int, int> joint_of_id;
+    for (int i = 0; i < count; i++) {
+        StkSegment seg;
+        int parent_id = cur.U8();
+        int id = cur.U8();
+        cur.Skip(2);
+        seg.length = cur.F32();
+        seg.angle = cur.F64();
+        seg.thickness = cur.F32();
+        seg.type = cur.U8();
+        seg.is_static = cur.U8() != 0;
+        cur.Skip(2);
+        if (seg.type == 2) {        // sprite segment: sprite index + flip, image dropped
+            cur.Skip(2);
+            type->has_media = true;
+            seg.type = 0;
+            (*sprite_segments)++;
+        }
+        seg.draw_position = i;
+        if (cur.Failed() || !LinkSegmentId(parent_id, id, i, &joint_of_id, &seg.parent_joint)) {
+            *error = QObject::tr("Corrupt PIV file (figure segment %1).").arg(i + 1);
+            return false;
+        }
+        type->segments.append(seg);
+    }
+    if (type->has_media) {
+        int sprites = cur.U8();
+        for (int s = 0; s < sprites && !cur.Failed(); s++) {
+            cur.Skip(4);            // transparent colour
+            SkipBmp(cur);
+        }
+    }
+    type->name = ReadString8(cur);
+    type->joint_of_id = joint_of_id;
+    return !cur.Failed();
+}
+
+/**
+ * @brief Reads one Pivot 5 figure definition (plan §2.10): the .stk flag byte and record
+ *        layout (with a parent field on the root too), bends, polyfills, draw order,
+ *        optional outline style, name.
+ */
+bool ReadPivFigureV5(ByteCursor &cur, PivFigureType *type, QString *error)
+{
+    quint8 flags = cur.U8();
+    int count = cur.U16();
+    if (cur.Failed() || count < 1) {
+        *error = QObject::tr("Corrupt PIV file (figure table).");
+        return false;
+    }
+    QHash<int, int> joint_of_id;
+    for (int i = 0; i < count; i++) {
+        StkSegment seg;
+        int parent_id = cur.U16();
+        int id = (flags & 0x20) ? i + 1 : cur.U16();
+        seg.length = cur.F32();
+        seg.angle = cur.F64();
+        seg.thickness = cur.F32();
+        seg.type = (flags & 0x01) ? 0 : cur.U8();
+        seg.is_static = (flags & 0x02) ? false : (cur.U8() & 1);
+        if (!(flags & 0x04)) {
+            int r = cur.U8(), g = cur.U8(), b = cur.U8();
+            seg.color = QColor(r, g, b);
+        }
+        if (!(flags & 0x08))
+            seg.color.setAlpha(255 - cur.U8());
+        if (!(flags & 0x80) && cur.U8() != 0)
+            cur.Skip(4);            // secondary (outline) colour: not imported
+        if (seg.type == 2 || seg.type == 5) {
+            // their side tables (bitmaps, glyph outlines) have no fixed size to skip safely
+            *error = QObject::tr("PIV figures with image or text segments are not supported.");
+            return false;
+        }
+        seg.draw_position = i;
+        if (cur.Failed() || !LinkSegmentId(parent_id, id, i, &joint_of_id, &seg.parent_joint)) {
+            *error = QObject::tr("Corrupt PIV file (figure segment %1).").arg(i + 1);
+            return false;
+        }
+        type->segments.append(seg);
+    }
+    int bend_count = cur.U16();
+    for (int b = 0; b < bend_count && !cur.Failed(); b++) {
+        cur.U16();
+        if (cur.F64() != 0.0)
+            type->bends++;
+    }
+    int poly_count = cur.U16();
+    for (int p = 0; p < poly_count && !cur.Failed(); p++) {
+        StkPolyfill poly;
+        int vert_count = cur.U16();
+        int r = cur.U8(), g = cur.U8(), b = cur.U8();
+        poly.color = QColor(r, g, b, 255 - cur.U8());
+        for (int v = 0; v < vert_count && !cur.Failed(); v++) {
+            int id = cur.U16();
+            if (id != 0 && !joint_of_id.contains(id)) {
+                *error = QObject::tr("Corrupt PIV file: polygon fill %1 references a missing segment.").arg(p + 1);
+                return false;
+            }
+            poly.joints.append(id == 0 ? 0 : joint_of_id.value(id));
+        }
+        poly.draw_position = count + p;
+        type->polyfills.append(poly);
+    }
+    if (!(flags & 0x10)) {          // draw order, same meaning as .stk section C (plan §2.6)
+        for (int k = 0; k < count + poly_count; k++) {
+            int id = cur.U16();
+            if (id < count)
+                type->segments[id].draw_position = k;
+            else if (id - count < type->polyfills.count())
+                type->polyfills[id - count].draw_position = k;
+        }
+    }
+    if (flags & 0x40)
+        cur.Skip(4 + 3 + 1);        // figure-wide outline style: not imported
+    type->name = ReadString8(cur);
+    type->joint_of_id = joint_of_id;
+    if (cur.Failed()) {
+        *error = QObject::tr("Corrupt or truncated PIV file (figure table).");
+        return false;
+    }
+    return true;
+}
+
+/**
+ * @brief Colour of a Pivot instance applied to one segment/fill colour (plan §2.10).
+ * @details Pivot 4 figures have no colours of their own: the instance colour is the colour
+ * (a value with the top bit set means black). Pivot 5 keeps the figure's colours and blends
+ * them towards the instance colour by the top byte (0 = untouched).
+ */
+QColor PivInstanceColor(const QColor &own, quint32 instance_color, int version, int transparency)
+{
+    QColor tint(instance_color & 0xFF, (instance_color >> 8) & 0xFF, (instance_color >> 16) & 0xFF);
+    QColor result = own;
+    if (version == 4) {
+        result = instance_color >= 0x80000000u ? QColor(Qt::black) : tint;
+        result.setAlpha(own.alpha());
+    } else {
+        // ponytail: linear mix by the top byte is a guess (every sample has 0)
+        double mix = (instance_color >> 24) / 255.0;
+        result.setRgbF(own.redF() + (tint.redF() - own.redF()) * mix,
+                       own.greenF() + (tint.greenF() - own.greenF()) * mix,
+                       own.blueF() + (tint.blueF() - own.blueF()) * mix, own.alphaF());
+    }
+    result.setAlpha(result.alpha() * (255 - transparency) / 255);
+    return result;
 }
 
 // ------------------------------------------------------------- .stk writing ----
@@ -1259,6 +1560,241 @@ StickFigureData *StkFormat::ImportStk(const QString &path, const QPointF &target
             return nullptr;
     }
     return BuildFigure(segments, polyfills, QFileInfo(path).completeBaseName(), target_center, warnings);
+}
+
+/**
+ * @details A .piv is a whole Pivot animation; a "figure" shared as .piv is usually several
+ * Pivot figures joined together. Only the first frame is read, every figure instance posed
+ * as there (its own angles, lengths, scale, colour). Instances joined to one another become
+ * ONE record: a joined instance's root segments hang from the joint it is joined to (a stick
+ * end, or the master's P1 as stepchildren), so the Pivot hierarchy survives as one tree.
+ * Unjoined instances stay separate records, kept at their places relative to each other,
+ * the group recentered as one. z follows Pivot's draw order across every instance; records
+ * come back in the order of their first-drawn instance.
+ */
+QList<StickFigureData *> StkFormat::ImportPiv(const QString &path, const QPointF &target_center,
+                                              QStringList *warnings, QString *error)
+{
+    QList<StickFigureData *> figures;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        *error = QObject::tr("Cannot open %1.").arg(path);
+        return figures;
+    }
+    QByteArray raw = file.readAll();
+    file.close();
+    if (raw.isEmpty()) {
+        *error = QObject::tr("File is empty or truncated.");
+        return figures;
+    }
+    // Pivot 2/3 wrote the payload raw; later versions zlib-compress it (plan §2.10)
+    QByteArray payload = quint8(raw.at(0)) <= 5 ? raw : DecompressZlib(raw);
+    if (payload.isEmpty()) {
+        *error = QObject::tr("Not a supported PIV file (corrupt compressed data).");
+        return figures;
+    }
+    ByteCursor cur(payload, false);
+    int version = cur.U8();
+    if (version != 4 && version != 5) {
+        *error = QObject::tr("Only Pivot 4 and Pivot 5 animations are supported (this file is version %1).").arg(version);
+        return figures;
+    }
+    cur.Skip(8);                                    // canvas width, height
+    SkipPivBackgrounds(cur, version, version == 4 ? cur.U8() : cur.U16());
+    int slot_count = cur.U16();                          // slots 0 and 1 are built in, not stored
+    if (cur.Failed() || slot_count < 2) {
+        *error = QObject::tr("Corrupt or truncated PIV file (header).");
+        return figures;
+    }
+    QList<PivFigureType> types;
+    int sprite_segments = 0;
+    for (int t = 2; t < slot_count; t++) {
+        PivFigureType type;
+        bool ok = version == 4 ? ReadPivFigureV4(cur, &type, &sprite_segments, error)
+                               : ReadPivFigureV5(cur, &type, error);
+        if (!ok)
+            return figures;
+        types.append(type);
+    }
+
+    // first frame: duration, background(s), then the instances (plan §2.10)
+    qint32 frame_count = cur.I32();
+    cur.Skip(2);
+    if (version == 4) {
+        cur.Skip(1);
+    } else {
+        bool mixed = cur.U8() != 0;
+        cur.Skip(mixed ? 4 : 2);
+    }
+    int object_count = cur.U16();
+    if (cur.Failed() || frame_count < 1 || object_count < 1) {
+        *error = QObject::tr("The PIV file has no figure in its first frame.");
+        return figures;
+    }
+    QList<PivInstance> objects;
+    int bent = 0;
+    for (int o = 0; o < object_count; o++) {
+        cur.Skip(4);                                // unique id
+        int slot = cur.U16();
+        if (cur.Failed() || slot < 2 || slot >= slot_count) {
+            *error = QObject::tr("Corrupt PIV file (figure %1 of the first frame).").arg(o + 1);
+            return figures;
+        }
+        const PivFigureType &type = types[slot - 2];
+        PivInstance object;
+        object.type_index = slot - 2;
+        QList<StkSegment> &segments = object.segments = type.segments;
+        QList<StkPolyfill> &polyfills = object.polyfills = type.polyfills;
+        int count = segments.count();
+        float scale = cur.F32();
+        quint32 color = quint32(cur.I32());
+        int transparency = cur.U8();
+        if (type.has_media)
+            cur.Skip(1);                            // image flags
+        for (StkSegment &seg : segments)
+            seg.angle = cur.F64();
+        float x = cur.F32(), y = cur.F32();
+        bool has_lengths = version == 4 ? cur.U8() != 0 : cur.U16() != 0;
+        if (has_lengths)
+            for (StkSegment &seg : segments)
+                seg.length = cur.F32();
+        int bends = type.bends;
+        if (version == 5 && cur.U16() != 0) {      // per-instance bends replace the definition's
+            bends = 0;
+            for (int i = 0; i < count; i++)
+                if (cur.F64() != 0.0)
+                    bends++;
+        }
+        bent += bends;
+        if (cur.U8() != 0) {                        // joined to another figure's joint
+            object.join_object = cur.U16();
+            object.join_handle = version == 4 ? cur.U8() : cur.U16();
+        }
+        bool sane = qIsFinite(scale) && qIsFinite(x) && qIsFinite(y);
+        for (StkSegment &seg : segments) {
+            seg.length *= scale;
+            seg.thickness *= scale;
+            seg.color = PivInstanceColor(seg.color, color, version, transparency);
+            sane = sane && SaneSegment(seg.length, seg.angle, seg.thickness);
+        }
+        for (StkPolyfill &poly : polyfills)
+            poly.color = PivInstanceColor(poly.color, color, version, transparency);
+        if (cur.Failed() || !sane) {
+            *error = QObject::tr("Corrupt or truncated PIV file (figure %1 of the first frame).").arg(o + 1);
+            return figures;
+        }
+        object.origin = QPointF(x, y);
+        objects.append(object);
+    }
+
+    // draw order: entry k = object drawn k-th (plan §2.10); invalid or repeated entries are
+    // skipped and the leftovers drawn last, in file order
+    QList<int> order;
+    QVector<bool> ranked(object_count, false);
+    for (int k = 0; k < object_count; k++) {
+        int index = cur.U16();
+        if (!cur.Failed() && index < object_count && !ranked[index]) {
+            order.append(index);
+            ranked[index] = true;
+        }
+    }
+    for (int o = 0; o < object_count; o++)
+        if (!ranked[o])
+            order.append(o);
+    int z_base = 0;
+    for (int o : order) {
+        objects[o].z_base = z_base;
+        z_base += objects[o].segments.count() + objects[o].polyfills.count();
+    }
+
+    // joins: the handle names a segment id of the target (0 = its origin). A bad target or
+    // a loop drops the join, leaving that object the root of its own figure.
+    int broken_joins = 0;
+    QVector<int> join_joint(object_count, 0);       // target joint, in the target's own numbering
+    for (int o = 0; o < object_count; o++) {
+        PivInstance &object = objects[o];
+        if (object.join_object < 0)
+            continue;
+        int target = object.join_object;
+        const QHash<int, int> *ids = target < object_count ? &types[objects[target].type_index].joint_of_id
+                                                           : nullptr;
+        bool valid = ids && target != o && (object.join_handle == 0 || ids->contains(object.join_handle));
+        // reaching itself again = a loop (a target not validated yet ends the walk: it is cut
+        // when its own turn comes)
+        for (int up = target, steps = 0; valid && up >= 0 && up < object_count;
+             up = objects[up].join_object, steps++)
+            valid = up != o && steps <= object_count;
+        if (!valid) {
+            object.join_object = -1;
+            broken_joins++;
+            continue;
+        }
+        join_joint[o] = object.join_handle == 0 ? 0 : ids->value(object.join_handle);
+    }
+
+    // one figure per join tree, assembled parents first so every parent_joint refers back;
+    // trees come in the order of their first-drawn object
+    QStringList build_warnings;
+    QVector<bool> placed(object_count, false);
+    for (int first : order) {
+        int root = first;
+        while (objects[root].join_object >= 0)
+            root = objects[root].join_object;
+        if (placed[root])
+            continue;
+        QList<StkSegment> segments;
+        QList<StkPolyfill> polyfills;
+        QVector<int> offset(object_count, 0);       // index of an object's first segment
+        QVector<int> origin_joint(object_count, 0); // its joint 0, in the merged numbering
+        QList<int> queue{root};
+        placed[root] = true;
+        for (int q = 0; q < queue.count(); q++) {
+            int o = queue[q];
+            const PivInstance &object = objects[o];
+            offset[o] = segments.count();
+            auto merged_joint = [&](int joint) { return joint == 0 ? origin_joint[o] : offset[o] + joint; };
+            for (StkSegment seg : object.segments) {
+                seg.parent_joint = merged_joint(seg.parent_joint);
+                seg.draw_position += object.z_base;
+                segments.append(seg);
+            }
+            for (StkPolyfill poly : object.polyfills) {
+                for (int &joint : poly.joints)
+                    joint = merged_joint(joint);
+                poly.draw_position += object.z_base;
+                polyfills.append(poly);
+            }
+            for (int child = 0; child < object_count; child++) {
+                if (objects[child].join_object == o) {
+                    origin_joint[child] = merged_joint(join_joint[child]);
+                    placed[child] = true;
+                    queue.append(child);
+                }
+            }
+        }
+        StickFigureData *figure = BuildFigure(segments, polyfills, types[objects[root].type_index].name,
+                                              QPointF(), &build_warnings);
+        TranslateFigure(figure, objects[root].origin - figure->master_stick->my_line.p1()); // root origin at its (x, y)
+        figures.append(figure);
+    }
+
+    QRectF bounds;
+    for (StickFigureData *figure : figures)
+        bounds = bounds.isNull() ? FigureBounds(figure) : bounds.united(FigureBounds(figure));
+    for (StickFigureData *figure : figures)
+        TranslateFigure(figure, target_center - bounds.center());
+
+    build_warnings.removeDuplicates();
+    warnings->append(build_warnings);
+    if (frame_count > 1)
+        warnings->append(QObject::tr("Only the first of the %1 frames was imported.").arg(frame_count));
+    if (broken_joins > 0)
+        warnings->append(QObject::tr("%1 join(s) between figures could not be resolved; those figures were imported as separate layers.").arg(broken_joins));
+    if (bent > 0)
+        warnings->append(QObject::tr("%1 bent segment(s) imported straight.").arg(bent));
+    if (sprite_segments > 0)
+        warnings->append(QObject::tr("%1 sprite segment(s) imported as plain sticks (sprites are not imported).").arg(sprite_segments));
+    return figures;
 }
 
 StickFigureData *StkFormat::ImportNodes(const QString &path, const QPointF &target_center,

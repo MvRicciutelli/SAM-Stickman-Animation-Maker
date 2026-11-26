@@ -1,5 +1,6 @@
 #ifndef STKFORMAT_H
 #define STKFORMAT_H
+#include <QList>
 #include <QPointF>
 #include <QString>
 #include <QStringList>
@@ -39,6 +40,20 @@ enum StkVariant {
  */
 StickFigureData *ImportStk(const QString &path, const QPointF &target_center,
                            QStringList *warnings, QString *error);
+
+/**
+ * @brief Reads the figures of a Pivot 4/5 animation (.piv): every figure instance of its
+ *        first frame, posed as in that frame; instances joined in Pivot are merged into one
+ *        figure keeping their hierarchy and draw order.
+ * @param path file to read.
+ * @param target_center scene point the bounding-box center of the whole group is moved to;
+ *        the figures keep their places relative to each other.
+ * @param warnings receives one line per degraded/skipped foreign feature; never null.
+ * @param error receives the failure reason when an empty list is returned; never null.
+ * @return heap-allocated figures (caller owns), bottom layer first; empty on failure.
+ */
+QList<StickFigureData *> ImportPiv(const QString &path, const QPointF &target_center,
+                                   QStringList *warnings, QString *error);
 
 /**
  * @brief Reads a Stick Nodes .nodes file (uncompressed big-endian or zlib little-endian,
