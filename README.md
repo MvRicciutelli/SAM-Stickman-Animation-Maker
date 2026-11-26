@@ -5,7 +5,7 @@
 <h1 align="center">SAM - Stickman Animation Maker</h1>
 
 <p align="center">
-  Frame-by-frame stick figure animation for Windows.<br>
+  Frame-by-frame stick figure animation for Windows and Linux.<br>
   Draw and rig a figure, pose it frame by frame, then export a video.
 </p>
 
@@ -13,21 +13,37 @@
   <a href="https://github.com/MvRicciutelli/SAM-Stickman-Animation-Maker/releases/latest/download/SAM-Setup.exe">
     <img src="https://img.shields.io/badge/Download%20SAM-for%20Windows-2ea44f?style=for-the-badge&logo=windows&logoColor=white" alt="Download SAM for Windows" height="48">
   </a>
+  <a href="https://github.com/MvRicciutelli/SAM-Stickman-Animation-Maker/releases/latest/download/SAM-x86_64.AppImage">
+    <img src="https://img.shields.io/badge/Download%20SAM-for%20Linux-2ea44f?style=for-the-badge&logo=linux&logoColor=white" alt="Download SAM for Linux" height="48">
+  </a>
 </p>
 
 <p align="center">
-  Free and open source · Windows 10 and 11 (64-bit) ·
+  Free to use · source-available · Windows 10 and 11 (64-bit) · Linux (64-bit, AppImage) ·
   <a href="https://github.com/MvRicciutelli/SAM-Stickman-Animation-Maker/releases">all versions and what's new</a>
 </p>
 
 ## How to install
 
-1. Click the green **Download SAM** button above. Your browser saves `SAM-Setup.exe`.
+### Windows
+
+1. Click the green **Download SAM for Windows** button above. Your browser saves `SAM-Setup.exe`.
 2. Open the downloaded file. You don't need administrator rights.
 3. If Windows shows **"Windows protected your PC"**, click **More info**, then
    **Run anyway**. Windows shows this for any program that isn't code-signed by a paid
    certificate, not because something is wrong with it.
 4. Follow the installer, then start SAM from the Start menu.
+
+### Linux
+
+1. Click the **Download SAM for Linux** button above. Your browser saves `SAM-x86_64.AppImage`.
+2. Make it executable: `chmod +x SAM-x86_64.AppImage`.
+3. Run it: `./SAM-x86_64.AppImage`.
+
+The AppImage needs a `fusermount` or `fusermount3` program (package `fuse3` or `fuse`),
+which most desktop distributions already have. It does not need `libfuse2`. Without FUSE,
+start it with `./SAM-x86_64.AppImage --appimage-extract-and-run`. SAM runs on Wayland
+through XWayland.
 
 SAM checks for new versions when it starts and offers to open the download page when one
 is out.
@@ -64,20 +80,24 @@ is out.
 - Imports and exports Pivot Animator `.stk` figures (Pivot 2 and Pivot 5) and Stick Nodes
   `.nodes` figures. Those formats have no gradients or textures, so exported fills become
   flat colours.
-- Exports a PNG image sequence, or an MP4 or AVI video out of the box.
-- Point the export dialog at your own FFmpeg install to also get WMV and animated GIF.
+- Exports a PNG image sequence. On Windows it also exports an MP4 or AVI video out of the box.
+- Point the export dialog at your own FFmpeg install to also get WMV and animated GIF
+  (on Linux, FFmpeg is how you export video at all: WMV, AVI and GIF, not MP4 for now).
 
 ## Requirements
 
-- Windows 10 or 11, 64-bit.
-- FFmpeg is optional and is never bundled. It is only needed for WMV and GIF export.
+- Windows 10 or 11, 64-bit; or 64-bit x86 Linux with a glibc as recent as Ubuntu 22.04's.
+- FFmpeg is optional and is never bundled. On Windows it is only needed for WMV and GIF
+  export. On Linux it is needed for all video export: install it from your package
+  manager (for example `sudo apt install ffmpeg`) and SAM finds it on the `PATH`.
 
 ## Installing
 
-The installer (see [How to install](#how-to-install)) works for the current user only,
+On Windows, the installer (see [How to install](#how-to-install)) works for the current user only,
 so it needs no administrator rights, and puts the program in `%LOCALAPPDATA%\Programs\SAM`.
+On Linux there is nothing to install: the AppImage is a single file you can keep anywhere.
 
-On first launch SAM creates its working folder in `Documents\SAM`:
+On first launch SAM creates its working folder in `Documents\SAM` (`~/Documents/SAM` on Linux):
 
 | Folder              | Contents                                   |
 |---------------------|--------------------------------------------|
@@ -88,6 +108,8 @@ On first launch SAM creates its working folder in `Documents\SAM`:
 | `myPatterns`        | pattern packs (`.pat`, folders of images)  |
 | `myExportedVideos`  | default destination for video export       |
 
+The bundled brushes, patterns and libraries are copied there too, without replacing files
+you already have. On Linux this happens once per SAM version, at startup.
 Uninstalling leaves this folder alone.
 
 ## File formats
@@ -108,7 +130,8 @@ Uninstalling leaves this folder alone.
 ## Building from source
 
 SAM is a qmake project. It is built with **Qt 6.6.1, MinGW 64-bit** (the kit Qt's
-online installer calls *Desktop Qt 6.6.1 MinGW 64-bit*).
+online installer calls *Desktop Qt 6.6.1 MinGW 64-bit*). On Linux use the **Desktop gcc 64-bit**
+kit of the same Qt 6.6.1 (`~/Qt/6.6.1/gcc_64`).
 
 **Qt Creator:** open `SAM.pro`, pick the MinGW 64-bit kit and build.
 
@@ -139,6 +162,24 @@ folder. Anything placed in `installer\content\` (brushes, patterns, libraries,
 figures) is copied into the user's `Documents\SAM` on install, without overwriting
 files already there.
 
+### AppImage (Linux)
+
+```bash
+bash installer/build-appimage.sh [--qt-dir ~/Qt/6.6.1/gcc_64] [--skip-appimage]
+```
+
+This is the Linux counterpart of the installer script. It builds Release, stages
+`installer/out/AppDir` with `make install`, bundles Qt with linuxdeploy and writes
+`installer/out/SAM-<version>-x86_64.AppImage`, plus an identical `SAM-x86_64.AppImage`
+that is the one to attach to a GitHub release (the Linux Download button links to
+`releases/latest/download/SAM-x86_64.AppImage`). It also writes
+`SAM-x86_64-LGPL-sources.tar`, the source of the bundled LGPL-2.1 libraries, which goes on
+the same release. `--skip-appimage` stops after staging, before the AppImage and the sources
+archive. The packaging tools (linuxdeploy, its Qt plugin, appimagetool and the AppImage
+runtime) are pinned releases checked by SHA-256, so the script needs network access to
+download them. The sources archive needs `dpkg` and `apt` with `deb-src` entries (the CI
+workflow adds them). Content in `installer/content/` is bundled the same way as on Windows.
+
 The version number comes from `VERSION` in `SAM.pro`, and that is the only place to change
 it: the window title, the About box, the update check and the installer all read it from there.
 
@@ -157,7 +198,8 @@ $env:QT_QPA_PLATFORM = "offscreen"; .\release\tst_characterization.exe
 
 Run the `compiler_moc_source_make_all` step whenever a test is added. Without it the
 new test is silently left out. Under the `offscreen` platform no fonts are available,
-so the text-rendering test is skipped.
+so the text-rendering test is skipped. On Linux the steps are the same with `make` in place
+of `mingw32-make` and `./release/tst_characterization` as the program.
 
 Architecture and design notes are in [CLAUDE.md](CLAUDE.md).
 

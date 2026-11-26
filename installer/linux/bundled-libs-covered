@@ -1,0 +1,79 @@
+# Every shared object the AppImage may carry, each with the notice that covers it.
+# build-appimage.sh refuses to package a file under AppDir/usr/lib or AppDir/usr/plugins that
+# matches no line here, the Linux counterpart of build-installer.ps1 refusing to build without a
+# notice file. Names are explicit on purpose: some Qt add-ons (Virtual Keyboard, Charts, ...)
+# are GPL-only, and a wildcard would let one of their libraries or plugins through unnoticed.
+# Never add a GPL-only library: SAM is not GPL software. For a new library, find its license,
+# add its text to LICENSES/ and a row in NOTICE.md, then a line here.
+#
+# The list matches linuxdeploy 1-alpha-20251107-1 + linuxdeploy-plugin-qt 1-alpha-20250213-1
+# on ubuntu-22.04 (Qt 6.6.1 gcc_64): bumping either tool can change it.
+#
+# <path glob, relative to AppDir/usr>   <notice file, relative to the repository root>   [source]
+# "source": an LGPL-2.1 library; LGPL-2.1 section 4 wants its source offered from the same
+# place as the binary, so the script packs its Ubuntu source package into
+# SAM-x86_64-LGPL-sources.tar, attached to the release next to the AppImage.
+
+# Qt 6.6.1 (LGPLv3) and the plugins linuxdeploy-plugin-qt deploys for SAM
+lib/libQt6Core.so*                      LICENSES/LGPLv3.txt
+lib/libQt6Gui.so*                       LICENSES/LGPLv3.txt
+lib/libQt6Widgets.so*                   LICENSES/LGPLv3.txt
+lib/libQt6Network.so*                   LICENSES/LGPLv3.txt
+lib/libQt6DBus.so*                      LICENSES/LGPLv3.txt
+lib/libQt6XcbQpa.so*                    LICENSES/LGPLv3.txt
+lib/libQt6OpenGL.so*                    LICENSES/LGPLv3.txt
+lib/libQt6Svg.so*                       LICENSES/LGPLv3.txt
+plugins/platforms/libqxcb.so            LICENSES/LGPLv3.txt
+plugins/platforms/libqoffscreen.so      LICENSES/LGPLv3.txt
+plugins/platforminputcontexts/libcomposeplatforminputcontextplugin.so LICENSES/LGPLv3.txt
+plugins/platforminputcontexts/libibusplatforminputcontextplugin.so    LICENSES/LGPLv3.txt
+plugins/platformthemes/libqxdgdesktopportal.so LICENSES/LGPLv3.txt
+plugins/xcbglintegrations/libqxcb-egl-integration.so LICENSES/LGPLv3.txt
+plugins/xcbglintegrations/libqxcb-glx-integration.so LICENSES/LGPLv3.txt
+plugins/imageformats/libqgif.so         LICENSES/LGPLv3.txt
+plugins/imageformats/libqico.so         LICENSES/LGPLv3.txt
+plugins/imageformats/libqjpeg.so        LICENSES/LGPLv3.txt
+plugins/imageformats/libqsvg.so         LICENSES/LGPLv3.txt
+plugins/iconengines/libqsvgicon.so      LICENSES/LGPLv3.txt
+plugins/tls/libqcertonlybackend.so      LICENSES/LGPLv3.txt
+plugins/tls/libqopensslbackend.so       LICENSES/LGPLv3.txt
+
+# ICU 56.1, shipped with Qt
+lib/libicudata.so.56*                   LICENSES/Linux-bundled-libraries.txt
+lib/libicui18n.so.56*                   LICENSES/Linux-bundled-libraries.txt
+lib/libicuuc.so.56*                     LICENSES/Linux-bundled-libraries.txt
+
+# LGPL-2.1-or-later system libraries
+lib/libglib-2.0.so.0*                   LICENSES/LGPLv2.1.txt   source
+lib/libgthread-2.0.so.0*                LICENSES/LGPLv2.1.txt   source
+lib/libsystemd.so.0*                    LICENSES/LGPLv2.1.txt   source
+lib/libgcrypt.so.20*                    LICENSES/LGPLv2.1.txt   source
+lib/libkeyutils.so.1*                   LICENSES/LGPLv2.1.txt   source
+
+# permissive system libraries (texts in Linux-bundled-libraries.txt)
+lib/libpcre.so.3*                       LICENSES/Linux-bundled-libraries.txt
+lib/libdbus-1.so.3*                     LICENSES/Linux-bundled-libraries.txt
+lib/libcap.so.2*                        LICENSES/Linux-bundled-libraries.txt
+lib/liblz4.so.1*                        LICENSES/Linux-bundled-libraries.txt
+lib/liblzma.so.5*                       LICENSES/Linux-bundled-libraries.txt
+lib/libzstd.so.1*                       LICENSES/Linux-bundled-libraries.txt
+lib/libgssapi_krb5.so.2*                LICENSES/Linux-bundled-libraries.txt
+lib/libkrb5.so.3*                       LICENSES/Linux-bundled-libraries.txt
+lib/libk5crypto.so.3*                   LICENSES/Linux-bundled-libraries.txt
+lib/libkrb5support.so.0*                LICENSES/Linux-bundled-libraries.txt
+lib/libxcb-cursor.so.0*                 LICENSES/Linux-bundled-libraries.txt
+lib/libxcb-glx.so.0*                    LICENSES/Linux-bundled-libraries.txt
+lib/libxcb-icccm.so.4*                  LICENSES/Linux-bundled-libraries.txt
+lib/libxcb-image.so.0*                  LICENSES/Linux-bundled-libraries.txt
+lib/libxcb-keysyms.so.1*                LICENSES/Linux-bundled-libraries.txt
+lib/libxcb-randr.so.0*                  LICENSES/Linux-bundled-libraries.txt
+lib/libxcb-render-util.so.0*            LICENSES/Linux-bundled-libraries.txt
+lib/libxcb-render.so.0*                 LICENSES/Linux-bundled-libraries.txt
+lib/libxcb-shape.so.0*                  LICENSES/Linux-bundled-libraries.txt
+lib/libxcb-shm.so.0*                    LICENSES/Linux-bundled-libraries.txt
+lib/libxcb-sync.so.1*                   LICENSES/Linux-bundled-libraries.txt
+lib/libxcb-util.so.1*                   LICENSES/Linux-bundled-libraries.txt
+lib/libxcb-xfixes.so.0*                 LICENSES/Linux-bundled-libraries.txt
+lib/libxcb-xkb.so.1*                    LICENSES/Linux-bundled-libraries.txt
+lib/libxkbcommon.so.0*                  LICENSES/Linux-bundled-libraries.txt
+lib/libxkbcommon-x11.so.0*              LICENSES/Linux-bundled-libraries.txt

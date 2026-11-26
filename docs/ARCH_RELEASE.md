@@ -69,3 +69,100 @@ These notices ship in three places:
   plain `ignoreversion` rather than `onlyifdoesntexist`, so they always describe the packs as
   shipped.
 
+## Linux build and AppImage
+
+A release is now: bump `VERSION`, build both packages, publish the GitHub release with
+`SAM-Setup.exe`, `SAM-x86_64.AppImage` and `SAM-x86_64-LGPL-sources.tar` attached.
+
+**Build script.** `bash installer/build-appimage.sh [--qt-dir ~/Qt/6.6.1/gcc_64] [--skip-appimage]`
+is the counterpart of `build-installer.ps1`. It builds Release in a sibling `build-SAM-appimage`,
+stages `installer/out/AppDir` with `make install`, downloads the packaging tools into
+`installer/out/tools`, bundles Qt with linuxdeploy and linuxdeploy-plugin-qt, packs the AppDir with
+appimagetool (`--runtime-file`, not `linuxdeploy --output appimage`) and writes
+`installer/out/SAM-<version>-x86_64.AppImage` plus the fixed-name copy `SAM-x86_64.AppImage`.
+**The fixed name is the release asset name**: README's Linux button links to
+`releases/latest/download/SAM-x86_64.AppImage`, so any other name breaks it. The tools are pinned
+releases checked by SHA-256, no "continuous" builds: linuxdeploy 1-alpha-20251107-1,
+linuxdeploy-plugin-qt 1-alpha-20250213-1, appimagetool 1.9.1 and type2-runtime 20251108. All are
+build tools except the runtime, which ships inside the AppImage (a separate program at the start of
+the file, not linked into SAM; NOTICE.md has its rows). Same refusals as the Windows script: Qt must
+be 6.6.1 (`qmake -query QT_VERSION`), and the required notice files must exist.
+`.gitattributes` forces LF for `*.sh` and `installer/linux/*`.
+
+**Gate.** Every file linuxdeploy puts in `AppDir/usr/lib` and `AppDir/usr/plugins` must match a line
+of `installer/linux/bundled-libs-covered`, format `<path glob relative to AppDir/usr> <notice file>
+[source]`; otherwise the script lists the strays and refuses. The list names every allowed file
+explicitly, with no `libQt6*` wildcard: some Qt add-ons (Virtual Keyboard, Charts, ...) are GPL-only
+and a wildcard would let them through. A bundled GPL-only component therefore cannot reach a release
+unnoticed. A `source` marker means an LGPL-2.1 library whose Ubuntu source package goes into the
+sources archive (next paragraph).
+
+**LGPL-2.1 source archive.** LGPL-2.1 §4 requires the source to be offered from the same place as
+the binary, so the script also writes `SAM-x86_64-LGPL-sources.tar`, attached to the same release:
+the Ubuntu source packages (`apt-get source`) of every `source` library (GLib, libsystemd, Libgcrypt,
+keyutils), plus `fuse-3.15.0.tar.xz` and the type2-runtime 20251108 source tree, which holds the
+libfuse patch (`mount.c`). It needs `dpkg`/`apt` and `deb-src` entries (the CI workflow adds them);
+`--skip-appimage` stops before it. Qt's source stays on download.qt.io. LICENSE §3 (relink, replace,
+reverse engineer) covers these LGPL-2.1 libraries as well as Qt. In an AppImage a user relinks with
+`./SAM-x86_64.AppImage --appimage-extract`, replaces the libraries under `squashfs-root/usr/lib` and
+starts `squashfs-root/AppRun`.
+
+**Bumping a tool.** Update its SHA-256 in `build-appimage.sh`, then re-check
+`installer/linux/bundled-libs-covered` and the runtime rows in NOTICE.md: a new linuxdeploy, plugin or
+runtime can change the bundled set.
+
+**The bundled set is settled, not measured yet.** It comes from an analysis of the Qt 6.6.1 gcc_64
+binaries' dependencies against the AppImage excludelist and the Ubuntu 22.04 packages, and NOTICE.md
+("Linux AppImage") and `LICENSES/Linux-bundled-libraries.txt` follow it. The first CI run on
+`ubuntu-22.04` is the confirmation: any difference between the analysis and what linuxdeploy bundles
+fails the gate, and the fix is a notice and an allowlist line (plus a `source` marker if the library is
+LGPL-2.1). A test checks that every `LICENSES/*.txt` is in exactly one qrc and linked from NOTICE.md,
+and that every notice named in `bundled-libs-covered` exists.
+
+**Install layout.** `SAM.pro` has a `unix:!macx:!android` block (`make install INSTALL_ROOT=<dir>`,
+`PREFIX` default `/usr`): `bin/SAM`, `share/applications/sam.desktop`,
+`share/icons/hicolor/256x256/apps/sam.png`, `share/sam/content` (= `installer/content`) and
+`share/doc/sam` (LICENSE, NOTICE.md, `LICENSES/`).
+
+**Bundled content.** A package cannot write into the user's home at install time, so on
+non-Windows builds `Widget::CreatePaths()` calls `SeedBundledContent()` (`contentseed.h/.cpp`) at
+startup. It copies `<prefix>/share/sam/content` into `~/Documents/SAM` (`DocumentsLocation`) with
+`SAM.iss`'s rules: never replaces a file the user already has, except `*.txt` credits and license
+files, which are always refreshed; skips `.gitkeep`; makes copies owner-writable. It runs once per
+app version (marker `Documents/SAM/.content-version`), so a deleted pack stays deleted until the
+next upgrade, like a reinstall on Windows. Pinned by `BundledContentSeedsLikeTheWindowsInstaller`.
+
+**Windows-only code.** Behind `#ifdef Q_OS_WIN` and `win32:` in `SAM.pro`: the "Export video as AVI
+file" menu entry (runs the bundled `image2Avi.exe`, now in `resources/windows.qrc`, compiled only
+on win32) and the "Export video as MP4 file" entry plus the export dialog's MP4 option
+(Media Foundation, `src/mfvideo.cpp`). Linux has no mp4 export for now.
+
+**Video export on Linux.** File > "Export video using FFMPEG" offers wmv, avi (the default there)
+and gif through the user's own ffmpeg. `ResolveFfmpeg()` uses the remembered path, else an `ffmpeg`
+found on `PATH` (Linux only), so a distro ffmpeg (`sudo apt install ffmpeg`) is picked up
+automatically. "Locate FFmpeg..." accepts a file named `ffmpeg` (Windows: `ffmpeg.exe`). Without
+ffmpeg the dialog's formats and file picker are disabled. FFmpeg is still never bundled.
+At startup outside Windows, a remembered path that no longer exists is replaced by the `PATH`
+ffmpeg and saved to `config.json`. If there is none on the first run (no `config.json` yet),
+`PromptForFfmpeg()` asks the user to install one or locate it. Later runs stay quiet. The same
+prompt runs before the export dialog opens on Linux, and on Export when ffmpeg has gone
+missing; the dialog opens only once an ffmpeg exists.
+
+**CI.** `.github/workflows/linux.yml` (push, PR, manual) runs on `ubuntu-22.04`, the oldest glibc
+baseline on purpose. It installs Qt 6.6.1 with `jurplel/install-qt-action`, runs the
+characterization tests with `QT_QPA_PLATFORM=offscreen`, builds the AppImage and uploads
+`SAM-x86_64.AppImage` and `SAM-x86_64-LGPL-sources.tar` as one artifact (it adds deb-src
+entries for the sources step). The Windows build and installer stay manual.
+
+**In-app notices per platform.** Each build compiles in only the license texts of what it ships:
+the MinGW, winpthreads and GCC-runtime texts in `resources/windows.qrc`,
+`Linux-bundled-libraries.txt` and `LGPLv2.1.txt` in `resources/linux.qrc` (everything common
+stays in `myres.qrc`), and `MyMainWindow::ShowNotices()` shows the matching tabs. NOTICE.md stays
+one file for both. `EveryLicenseTextIsCompiledInAndLinked` pins it.
+
+**Not done.**
+- The update check works unchanged on Linux: it opens the GitHub release page.
+- No file associations or MIME types on either platform (the app does not open a file passed on
+  the command line), and no AppStream metainfo yet.
+- Only the xcb platform plugin is bundled, so Wayland sessions run through XWayland.
+

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SAM
+GenericName=Stickman Animation Maker
+Comment=Frame-by-frame stick figure animation
+Exec=SAM
+Icon=sam
+Terminal=false
+Categories=Graphics;2DGraphics;

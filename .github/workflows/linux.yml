@@ -1,0 +1,67 @@
+# Linux build: characterization tests, then the AppImage (installer/build-appimage.sh).
+# The Windows build and installer stay manual (installer/build-installer.ps1).
+name: Linux
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  appimage:
+    # the oldest runner on purpose: an AppImage runs on distributions with this glibc or newer
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # same Qt as the Windows build: the third-party notices and kritabundle.cpp's private-API
+      # use are tied to 6.6.1 (docs/ARCH_RELEASE.md)
+      - name: Install Qt 6.6.1
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.6.1'
+          host: linux
+          target: desktop
+          arch: gcc_64
+          cache: true
+
+      # GL headers for QtGui; the xcb libraries the xcb platform plugin links against, which
+      # linuxdeploy must resolve to bundle the plugin
+      # deb-src: build-appimage.sh fetches the Ubuntu source packages of the bundled LGPL-2.1
+      # libraries (apt-get source) for SAM-x86_64-LGPL-sources.tar
+      - name: Install system packages
+        run: |
+          grep -h '^deb ' /etc/apt/sources.list | sed 's/^deb /deb-src /' | sudo tee /etc/apt/sources.list.d/deb-src.list
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libegl1 libxkbcommon-x11-0 libxcb-cursor0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+
+      - name: Characterization tests
+        run: |
+          mkdir -p ../build-tests-linux
+          cd ../build-tests-linux
+          qmake "$GITHUB_WORKSPACE/tests/tests.pro"
+          make -j"$(nproc)"
+          QT_QPA_PLATFORM=offscreen ./tst_characterization
+
+      - name: AppImage
+        run: bash installer/build-appimage.sh --qt-dir "$QT_ROOT_DIR"
+
+      # samctl drives a headless SAM from inside the AppImage: no display on the runner
+      - name: samctl smoke test
+        run: |
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE/installer/out/SAM-x86_64.AppImage" samctl --headless \
+            -c "click addFrameBtn" -c "click drawBtn" -c "mouse click 100 100" \
+            -c "mouse click 100 200" -c "save smoke.sam" -c state
+          test -s smoke.sam
+
+      # a release attaches both: the LGPL-2.1 sources must be offered from the same place
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SAM-x86_64.AppImage
+          path: |
+            installer/out/SAM-x86_64.AppImage
+            installer/out/SAM-x86_64-LGPL-sources.tar

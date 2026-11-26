@@ -1,0 +1,13 @@
+#!/bin/sh
+# AppImage entry point (build-appimage.sh passes it to linuxdeploy as --custom-apprun).
+# `SAM-x86_64.AppImage samctl ...`, or the AppImage started through a link named samctl, runs
+# the command-line client (docs/ARCH_CLI.md); anything else starts SAM itself.
+here="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+case "$(basename "${ARGV0:-$0}")" in
+    samctl*) exec "$here/usr/bin/samctl" "$@" ;;
+esac
+if [ "${1:-}" = samctl ]; then
+    shift
+    exec "$here/usr/bin/samctl" "$@"
+fi
+exec "$here/usr/bin/SAM" "$@"
