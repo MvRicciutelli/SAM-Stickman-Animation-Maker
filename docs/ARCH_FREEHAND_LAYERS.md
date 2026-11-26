@@ -174,7 +174,61 @@ the active one shows the mask as of the last undo step until the stroke ends; th
 `Frame::Refresh()` in draw mode, so a new depth item tying another stick's depth stacks last until the
 next frame refresh.
 
+### Smudge, blur and magnet
+
+`DT_SMUDGE`, `DT_BLUR`, `DT_MAGNET` (appended after `DT_WAND`; buttons `drawSmudgeBtn`, `drawBlurBtn`,
+`drawMagnetBtn`) are stroke tools like brush/eraser: `SetDrawTool()` discards the pixel selection, they
+paint the ACTIVE layer's canvas, and one stroke = one draw-local undo step (`PushDrawUndo()` at release).
+Each has an option row shown only while it is the tool (`drawSmudgeOptions`/`drawSmudgeForce` 0..100,
+`drawBlurOptions`/`drawBlurStrength` 0..100, `drawMagnetOptions`/`drawMagnetStrength` -100..100;
+`draw_smudge_force`, `draw_blur_strength`, `draw_magnet_strength`, all default 50). The rows are synced on
+the tool group's `idClicked` AND on `DrawModeChanged`, so any exit hides them.
+
+They run through `PaintStrokeSegment()` (the brush's spacing/interpolation), which for them calls
+`MyView::FilterDab(canvas_px)` per dab instead of `StampBrush()` and **opens no `QPainter` on the canvas**:
+`FilterDab()` reads the canvas under the dab and writes it back with its own painter. The brush is the
+footprint (`BrushDab(DrawBrush(), ...)`: size, tip, hardness, opacity, pen pressure apply). Each pixel is
+pulled toward a target by coverage x opacity x strength (file static `PullTowards()`, premultiplied linear):
+- Smudge: target = the paint the brush carries, `draw_smudge_carry` (result of its previous dab; reset at
+  each press, the first dab only picks up; resized when pressure/jitter change the dab size).
+- Blur: target = the area through `BlurImage()` (the Blur layer option's blur, declared in
+  `layeroptions.h`), reach 1/8 of the dab, source padded so the rim does not fade.
+- Magnet: target = `MagnetWarp()`, pinch (attract) or bloat (repel) about the dab centre: a pixel at offset
+  d shows what lay at `d*(1 + pull*(1 - (|d|/R)^2)^2)` (`SampleBilinear()`), `|pull| <= MAGNET_PULL`
+  (0.15), so it never folds and has no seam at the rim.
+
+The magnet does NOT dab on mouse moves: `MyView::magnet_timer` (40 ms) repeats a dab at `coord` while the
+button is held (start at press, stop at release). `MagnetTick()` also stops it when no magnet gesture is
+running, so every exit path is covered. ponytail: dabs sit on whole pixels; the smudge near the canvas edge
+carries transparent pixels in; no brush-outline cursor (as for the brush).
+`SmudgeBlurAndMagnetReworkPaintedPixels` pins it.
+
+### Pattern mode (brush and bucket)
+
+The Style column's Fill type combo (`fill_type_combo`) picks it: a `Qt::TexturePattern` brush ("Pattern" from
+`PatternLibrary`, or "Image") makes the brush dab a stencil and the pixels come from the texture; "Color"
+paints one colour as before. A gradient still tints with its first stop (`FillColor()`). Eraser, smudge, blur
+and magnet ignore the pattern. `Animation::UpdateSliders()` and `MyView::EnterDrawMode()` enable the combo for
+FREEHAND (a stick just turned FREEHAND by `DrawCmd()` was last synced as a LINE).
+
+`MyView::CanvasPaint(origin)` (next to `FillColor()`) returns the texture placed on the canvas. The pattern
+sits in the SCENE like a stick fill that does not follow the stick (the brush transform maps the tile to scene
+units, then `draw_disp_inv` maps that into canvas pixels), so dabs, strokes, sessions and neighbouring sticks
+line up on one pattern. `StampBrush()` fills a dab-sized image with it and keeps it only where the dab is
+(`DestinationIn`), without smooth transform so pixel-art tiles stay crisp. `BucketFill()` fills its runs with
+it at the texture's opacity (`ReadPaintOpacity()`: a texture keeps opacity in its brush colour). The brush's
+own opacity/size/pressure still apply; the texture colour's alpha is ignored by the brush, as a solid fill's is.
+The bundled `Pixel screentones` pack (8x8 designs stored as 64x64 PNGs, so the default 48 px tile gives 6 px per
+design pixel) is SAM's own work (`NOTICE.md`).
+`BrushAndBucketPaintThePatternInPatternMode` pins it. ponytail: the pattern is nearest-sampled (a downscaled
+photo texture aliases); the bundled tiles are black only (colour comes from the tile); a gradient is not a
+stencil source.
+
 ### Panel
+
+The wand, smudge, blur and magnet buttons and option rows are created at the END of the tab through the
+shared `add_tool` lambda (`AddOptionSpin()` for spin boxes, `NewToolButton()` for buttons, both also used by
+the vector panel), so samctl `Class[i]` addresses of older unnamed widgets do not shift.
 
 `LayerPanelOps<Layer>` and `BuildLayerSection<Layer>()` (anonymous namespace, `widget.cpp`) build the
 layer section: the list (top first, row `r` = layer `count-1-r`), New (freehand only), Up / Down /
@@ -195,7 +249,9 @@ load, the v13 cropped/no-composite write, a v12 record, the load-time repair),
 `FreehandLayerOpsInDrawMode` (the ops and their undo/redo pixel equality, one full canvas per session),
 `FreehandLayerMasksAndDepthRender` (mask cut, inversion, depth interleaving),
 `FreehandLayerOriginsRenderInPlace`, `FreehandCropKeepsPixelsInPlace`,
-`FlushDrawSessionKeepsCompositeCurrent`, `MaskCachesDropStaleEntries`. No counterproof was done for
+`FlushDrawSessionKeepsCompositeCurrent`, `MaskCachesDropStaleEntries`,
+`BrushAndBucketPaintThePatternInPatternMode` (red/blue checker, canvas rotated -90 deg: each painted pixel
+takes its cell's colour, for a dab and a bucket fill). No counterproof was done for
 any of them.
 
 ### Memory

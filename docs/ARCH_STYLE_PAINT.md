@@ -20,8 +20,13 @@ in "Border" (`ui->verticalLayout_15`), both built in code by
 for `LINE`/`MULTILINE`/`TEXT`, neither does for `IMAGE`/`FREEHAND`). The
 entries are `Widget::StyleKind`; `Widget::ChooseStyle()` opens the matching
 chooser and `ApplyStyleBrush()` adopts the result, re-syncing the combo and
-the 20x20 swatch button (now a painted **icon**, since a stylesheet
-`background-color` cannot show a gradient or a tile). Picking a style only
+the swatch: the Fill/Border eyedropper buttons (`selectBrushColorBtn`,
+`chooseColorBtn`) are themselves the swatches, painted as an **icon** by
+`Widget::RefreshStyleSwatch()` at the button's current size (a stylesheet
+`background-color` cannot show a gradient or a tile; `Widget::eventFilter()`
+repaints on resize). Fill is a full square, Border a square with a transparent
+square hole (thickness = a quarter of the side), "None" an empty box with a
+diagonal. Picking a style only
 sets the *current* `my_brush`/`my_pen`, exactly like the historical colour
 buttons — the Apply buttons still push it onto the selection.
 
@@ -178,6 +183,12 @@ modal step, it needs an explicit commit: a single click only *previews* into
 the Style column, while **double-clicking a thumbnail or "Apply to stick"**
 emits `patternApplied` and Widget routes that through the ordinary
 `SetGraphics()` path — same undo, same code, as the Apply buttons.
+A "Rotation" spin box (-180..180 degrees, wraps) and a 96x96 preview of the
+tile at its tile size and rotation sit beside the grid; "OK" only closes the
+window (choices are already live). The signal is
+`patternChosen(const QImage &tile, int tile_size, int angle)`, and Widget
+multiplies `QTransform().rotate(angle)` into the brush transform after
+`TextureBrush()`'s scale.
 `GradientDialog`
 (`gradientdialog.h/cpp`) edits stops/spread/angle/offset/radius/focus and
 always builds a `QGradient::ObjectMode` gradient — coordinates in the painted

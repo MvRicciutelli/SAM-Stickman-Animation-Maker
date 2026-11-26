@@ -224,7 +224,7 @@ mask and the undo of that delete. No counterproof was done for it.
 ### Interaction (`myview.cpp`, end of file)
 
 `MyView::vector_tool` (`VectorTool`: `VT_NONE`, `VT_PEN`, `VT_LASSO`, `VT_FILL`,
-`VT_STROKE`, `VT_TRANSFORM`, `VT_FILL_STROKE` (both buckets in one click), `VT_RECT`/`VT_ELLIPSE`
+`VT_STROKE`, `VT_TRANSFORM`, `VT_MAGNET`, `VT_SMUDGE`, `VT_FILL_STROKE` (both buckets in one click), `VT_RECT`/`VT_ELLIPSE`
 (drag a box: `VG_SHAPE` adds a closed shape at the drag threshold, one undo step, with
 `NewVectorShape()`'s Style paint, and rebuilds its anchors from the box on every move); `VT_PEN` is "vector draw mode") is modal like draw mode:
 `VectorMousePress/Move/Release/KeyPress` run before the tool switch. **No
@@ -305,6 +305,31 @@ as everywhere here. Since the box lives in the foreground, `VectorEdited()`, the
 the moves, the release and `undo_stack` `indexChanged` repaint the viewport while the tool
 is active. `VectorTransformToolSelectsMovesScalesAndTurns` pins it.
 
+**The Magnet tool** (`VT_MAGNET`, gesture `VG_MAGNET`; appended after `VT_RECT_SELECT`) pulls anchors
+toward the cursor. `MyView::VectorMagnetStep(scene)` affects only the CURRENT shape
+(`CurrentVectorShape()`, visible): an anchor at distance d < R moves `d*pull*(1 - (d/R)^2)^2` toward the
+cursor (away when the intensity is negative), never past it; handles are offsets so they ride along; the
+work is in scene space through `PolygonTransform()`. Press = one step, then one per `magnet_timer` tick
+(40 ms) while held; mouse moves only move the cursor. Undo: `vec_needs_undo` is set at press and the first
+step that really moves an anchor takes the one `StoreUndo()`, so a press with nothing in reach leaves no
+empty step; release ends with `VectorEdited()` when something moved. Ctrl+press still edits anchors.
+`MyView::vector_magnet_strength` (-100..100 %, default 50) and `vector_magnet_radius` (5..500, default 60)
+are in SCREEN pixels, converted like the pick radius. ponytail: handles keep their length, so anchors pulled
+together can loop the curve; no reach circle is drawn. `VectorMagnetPullsAndPushesTheCurrentShapesAnchors`
+pins it. The step itself is `MyView::MoveCurrentShapeNodes(centre, radius_px, core, move)`, shared with the
+smudge: current visible shape, screen-pixel radius, weight `(1 - t^2)^2` beyond the `core` fraction (the
+magnet passes 0), lazy undo, scene space through `PolygonTransform()`.
+
+**The Smudge tool** (`VT_SMUDGE`, after `VT_MAGNET`; gesture `VG_SMUDGE`) uses the FREEHAND brush: size =
+diameter in SCREEN pixels (radius = size/2, converted like the pick radius), hardness = the full-weight core
+of the radius, then the weight falls as `(1 - t^2)^2` to 0 at the rim; opacity = the intensity (100 % = an
+anchor in the core follows the cursor exactly). Tip shape, spacing, jitter and pressure are not used. Every
+mouse move of the drag is a step, `MyView::VectorSmudgeStep(from, to)`: anchors of the CURRENT visible shape,
+weighted around `from` (the segment start), move by `(to - from) * opacity * weight`; handles ride along.
+Undo as the magnet: `vec_needs_undo` at press, the first step that moves an anchor takes the one
+`StoreUndo()`, a drag that moves nothing leaves no step. Ctrl+press still edits anchors.
+`VectorSmudgeDragsAnchorsUnderTheBrush` pins it (no counterproof).
+
 The selection (`selected_vector_nodes`, a `QSet<QPair<shape,node>>`) lives on the
 view and is cleared by `Animation::SwitchVectorStick()` whenever the current stick
 changes (all three `UpdateSelection` overloads), by `DeselectAllVertices()` (tool
@@ -346,7 +371,18 @@ QUEUED**: a rename or visibility edit fires from inside the list's own
 `itemChanged`, and rebuilding there deletes the item being reported.
 Both tool rows (vector and freehand draw panel) use 36x36 `:/resources/36_*.png`
 icons shown 1:1 in 42x42 buttons; `ToolButtonStyle` (a shared file-level static)
-draws the hover/pressed/checked look, so each tool needs one image only.
+draws the hover/pressed/checked look, so each tool needs one image only. The magnet button
+(`vectorMagnetBtn`, the tenth in the 4-wide grid) is created at the END of the panel so samctl `Class[i]`
+addresses do not shift. Its option row `vectorMagnetOptions` ("Intensity" `vectorMagnetStrength`, "Radius"
+`vectorMagnetRadius`) shows only while `vector_tool == VT_MAGNET`, synced on `VectorToolChanged`, so every
+exit (Esc, Enter, its button, another tool, a real frame change, `ExitDrawMode()`) hides it.
+The smudge button (`vectorSmudgeBtn`, `36_smudge` icon, the eleventh cell) and its row `vectorSmudgeOptions`
+("Size" `vectorSmudgeSize`, 1..500 px; "Opacity" `vectorSmudgeOpacity`, 0..100 %) work the same way, on the
+same `VectorToolChanged` connection. The spin boxes write the FREEHAND brush's own state
+(`draw_brush_size`, `draw_brush_opacity`), so both panels share one brush: the vector row re-reads them on
+every `VectorToolChanged`, the draw panel re-syncs its controls on `DrawModeChanged`. Both vector tools and
+the freehand wand/smudge/blur/magnet are built by the file-static `AddToolWithOptions()` in `widget.cpp`
+(button + hidden option row, created last for the samctl addresses).
 
 Below the layer buttons, before the depth controls, is the mask row: a "Mask" label,
 a `QComboBox` and an "Invert" check box. The combo lists "None" then the stick's

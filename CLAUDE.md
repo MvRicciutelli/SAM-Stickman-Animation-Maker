@@ -1,14 +1,16 @@
 # SAM - Stickman Animation Maker
 
 Qt5/C++ desktop app (qmake project) for drawing and frame-by-frame animating
-stick figures, with video export via ffmpeg. Windows/MinGW 6.6.1 Qt kit.
+stick figures, with video export via ffmpeg. Windows/MinGW 6.6.1 Qt kit; Linux builds with Qt 6.6.1 gcc_64 too.
 Build directories (`build-SAM-*-Debug/Release`) live as siblings
 of this folder, not inside it (qmake shadow build).
 
 Layout: C++ sources and headers in `src/` (on the include path, so `<myview.h>` works),
 Designer forms in `ui/`, design documents (`REFACTOR_PLAN.md`, `STK_IMPORT_EXPORT_PLAN.md`,
 `FOREIGN_FORMATS_MANIFEST.md`) in `docs/`, and icons plus `image2Avi.exe` in `resources/`
-(that one through a qrc alias, so it is still `:/image2Avi.exe`). `SAM.pro`, `myres.qrc` and
+(that one through a qrc alias, so it is still `:/image2Avi.exe`), the `samctl` command-line client in `tools/samctl/`,
+the end-user manual in `manual/` (plain HTML + `images/`, opened in the browser by Help > User manual; both
+installer scripts ship it: `<app>/manual` on Windows, `share/sam/manual` on Linux). `SAM.pro`, `myres.qrc` and
 the license files stay at the root, so the root listing stays short and the README sits
 near the top of the GitHub page. Generated files (moc/uic output, `SAM.pro.user*`) are not
 tracked.
@@ -149,11 +151,13 @@ void Widget::on_someBtn_clicked(){
 - `MyView::draw_canvas` points at the MyView-owned `draw_layer_canvas`, NEVER into `freehand_layers` (shared with undo snapshots and render clones: leaks or dangles). `SyncDrawCanvas()`/`LoadDrawCanvas()` move pixels in and out.
 - `stick_img` of a FREEHAND stick is a DERIVED composite: change a layer, then `RebuildFreehandComposite()`; never edit it directly.
 - One grid per stick (`freehand_grid`), each layer its own rectangle on it (`FreehandLayer::origin` + image size); masks are pixel-wise on the grid, offset by the two origins. An empty layer is a NULL image.
+- Pattern mode: a texture Style fill turns the brush dab and bucket into stencils over the texture placed in the SCENE (`CanvasPaint()`); raster tools never read `my_brush` for a texture except through it.
 - A draw session keeps ONE full canvas (the active layer); `LoadDrawCanvas()` enforces it. Never allocate a canvas per layer.
 - `CropFreehandLayers()`/`CroppedFreehand()` is the only crop rule (exit draw mode, file writer, library add). `OpaqueBounds()` is a free function in `stickdata.h`.
 - A save or library add during a session goes through `MyView::FlushDrawSession()` first (autosave skips draw mode). v13 writes a FREEHAND record cropped and without its composite; the reader rebuilds it.
 - Mask removal/reorder/copy/load go through the shared templates in `vectorshape.h` (`RemoveVectorShape`, `ReorderVectorShape`, `MaskChainReaches`, `MaskChangeAllowed`, `KeepCopiedMasks`, `BreakBadMasks`), same as VECTOR.
 - Layer edits need draw mode and are `BeginLayerEdit()` -> mutate -> `EndLayerEdit()`; the panel is `BuildLayerSection<Layer>()`, shared with the vector panel.
+- Smudge/blur/magnet dab through `FilterDab()`, which opens its own painter: `PaintStrokeSegment()` must not hold one open on the canvas for them. Both magnets (draw and vector) run on `MyView::magnet_timer` ticks, not mouse moves: a new held tool must clear its gesture state on every exit so `MagnetTick()` stops the timer.
 
 **Fill, stroke, texture, opacity, brush border, layout** (`docs/ARCH_STYLE_PAINT.md`)
 - `pen`/`brush` are whole `QPen`/`QBrush`: patterns, images and gradients need no new fields.
@@ -173,6 +177,7 @@ void Widget::on_someBtn_clicked(){
 - Options live per figure per frame in the `StickFigureData` v2 trailer; `StickFigure::version` must default to `CURRENT_VERSION` or a save drops them.
 - A figure with active options renders as ONE block at its top stick's z (`LayerGroupItem` + `LayerEffect`).
 - Only `StickFigure::SyncLayerGroup()` manages the live group (sync via `Frame::Refresh`/`MoveToFrame`/`MyView::QueueLayerSync`). Never connect `QGraphicsScene::changed`. `~StickFigure` deletes the group after the views.
+- A group leaves a scene only through `StickFigure::DropLayerGroup()` (delete), never `removeItem()`: its children-derived bounding rect goes stale in the BSP index and a removed group stays in stale leaves (crash on repaint after a frame change).
 - `ImageExport` rebuilds the groups in its render scene; thumbnails and onion skins ignore options.
 - `LayerEffect::draw()` renders the source itself with `drawSource()` into a `QImage` covering only the part on the paint device plus `(Reach()+2) * zoom` px; never use `sourcePixmap()` (renders the whole layer at view zoom, even off-screen, and pads in device px, which cuts effects off when zoomed in). It reuses its result while the source pixels (`QImage::operator==`), transform (`SameTransform`), options and image size are unchanged; only a real difference recomposes.
 - A live effect (`LayerEffect::live`, set only by `SyncLayerGroup()`) only partly exposed (`MyView::paintEvent()` records `exposed_region`; Qt culls children outside it) reuses its cached image, or with none draws the layer plain once and requests a full repaint (`retried` stops a loop).
@@ -190,9 +195,21 @@ void Widget::on_someBtn_clicked(){
 - Per-mouse-move repaints of the foreground go through `UpdateOverlay()`, never `viewport()->update()` (a full repaint re-renders every `LayerEffect`). A new `drawForeground()` overlay must add its geometry to `OverlayBounds()`.
 - `MoveToFrame()` does not call `Frame::Refresh(0)`; thumbnails come from the queued `QueueFrameIcons()`. `PaintStrokeSegment()` repaints only the dabs' dirty rect and never calls `Refresh()`. `taper_key` must list every input of the TAPER outline.
 
+**Command line (samctl)** (`docs/ARCH_CLI.md`; `src/controlserver.*`, client in `tools/samctl/`)
+- `ControlServer` drives the UI by `objectName` (unnamed ones get fragile `Class[i]` addresses), and a modal must be a `QDialog` so `dialog`/`answer` reach it. Every Designer handler runs unchanged: no per-feature code.
+- The recorder hooks user-only signals (`clicked`, `triggered`, `sliderReleased`, `activated`, `editingFinished`, ...). Designer handlers run before its slots, so `Echo()`/`FlushDeferred()` defer lines to keep an opener before its dialog: read the doc before reordering them.
+- Commands run from `ProcessPending()`, outside `readyRead`, so a nested dialog loop can run the `dialog ...` that closes it; replies are therefore last-in first-out around a `modal` notice.
+- Headless = offscreen QPA, plus `QT_QPA_FONTDIR` on Windows (`main.cpp`), and `qoffscreen` shipped by both installer scripts (`bundled-libs-covered` line on Linux).
+
 **Release** (`docs/ARCH_RELEASE.md`): `VERSION` in `SAM.pro` is the single source; it reaches the code
 only through the generated `version.h` (`APP_VERSION`), never a `-D` define or a literal in a `.ui`.
 The installer is per-user on purpose. Attach the installer to the GitHub release as `SAM-Setup.exe`.
+Linux: `installer/build-appimage.sh` makes the AppImage, attached as `SAM-x86_64.AppImage`. Windows-only code
+(`mfvideo`, `image2Avi.exe` via `resources/windows.qrc`, the AVI/MP4 menu entries) stays behind `Q_OS_WIN`/`win32:`.
+A non-Windows start copies `share/sam/content` into `Documents/SAM` with `SeedBundledContent()`. The script refuses to
+build when a file in `AppDir/usr/lib` or `usr/plugins` matches no line of `installer/linux/bundled-libs-covered`: explicit paths,
+never a wildcard (some Qt add-ons are GPL-only); a `source` line is an LGPL-2.1 library whose source goes into
+`SAM-x86_64-LGPL-sources.tar`, a second release asset. Packaging tools are SHA-256-pinned: bumping one means re-checking the allowlist.
 Bundled brush and pattern packs are third-party CC0/CC BY and stay outside SAM's license (verify a
 license and add a NOTICE.md row before adding a pack).
 
@@ -281,7 +298,7 @@ release/tst_characterization.exe
 - `ShapeAt()` ignores masks (a masked-away area is still clickable).
 - VECTOR is not a "Convert to" target.
 - `.stk`/`.nodes` export a vector stick as a plain segment.
-- Layer/frame thumbnails and onion skins ignore layer options; a drag inside a layer with effects, and zoom, recompose the layer per change (idle repaints and scroll are cached), bounded by the viewport size; "Fast move" avoids it during drags. Zoomed in, a stick wholly outside the viewport is culled, so its shadow/glow does not reach into the viewport edge; scrolling over a layer larger than the viewport shows the new strip without effects for one repaint.
+- Layer/frame thumbnails and onion skins ignore layer options; a drag inside a layer with effects, and zoom, recompose the layer per change (idle repaints and scroll are cached), bounded by the viewport size; "Fast move" avoids it during drags. Zoomed in, a stick wholly outside the viewport is culled, so its shadow/glow does not reach into the viewport edge; scrolling over a layer larger than the viewport shows the new strip without effects for one repaint. A group's BSP rect stays stale while it is on screen, so a partial repaint can miss it where the layer moved to.
 
 - `StickGraphicsItem::onion_render` is a static shared with the `ImageExport` worker thread: an export running while onion skins render can paint a frame grey. `static thread_local` segfaulted the MinGW 11.2 test build; fix = a per-view flag on the onion render views.
 - Measured perf follow-ups not done: `UpdateBr()` mode 1 unions old+new rect so a bounding rect grows during a drag (and vector pen hover); parallel PREVIEW render in `ImageExport`. `QGraphicsScene::NoIndex` on the throwaway render scenes was measured at 6.6% and not applied.
