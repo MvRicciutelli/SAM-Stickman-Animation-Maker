@@ -51,7 +51,6 @@ QListWidget *my_stick_figure_widget_list = nullptr;
 QListWidget *my_frame_widget_list = nullptr;
 QListWidget *my_library_list_widget = nullptr;
 QListWidget *my_current_library_widget = nullptr;
-QListWidget *img_list_widget = nullptr;
 QLabel *dbg_lbl = nullptr;
 QSlider *img_h_offset_slider = nullptr;
 QSlider *img_v_offset_slider = nullptr;
@@ -77,6 +76,7 @@ std::function<void(StickData *)> refresh_vector_panel; // empty: UpdateSliders()
 std::function<void(StickData *)> refresh_freehand_panel; // empty: UpdateSliders() skips it
 QWidget *advanced_ik_tab = nullptr;      // il tab IK non è esercitato dai test (UpdateSliders lo salta se null)
 QCheckBox *ik_active_check = nullptr;
+QWidget *variations_tab = nullptr;       // null in the tests, like library_tab
 QWidget *library_tab = nullptr;          // nullo nei test: la guardia in UpdateTab() confronta puntatori e non trova mai match, comportamento invariato
 QWidget *vertex_width_row = nullptr;
 QSlider *vertex_width_slider = nullptr;

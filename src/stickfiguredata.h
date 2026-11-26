@@ -36,15 +36,35 @@ public:
      */
     StickFigureData *Clone() const;
 
-    static constexpr qint32 CURRENT_VERSION = 2; ///< newest figure record format this build reads (operator>> refuses newer); 2 = layer_options trailer
+    static constexpr qint32 CURRENT_VERSION = 3; ///< newest figure record format this build reads (operator>> refuses newer); 2 = layer_options trailer, 3 = variations trailer
     qint32 version = CURRENT_VERSION;    ///< serialization format version of this record
     QString name;                       ///< user-visible layer name
     QList<StickData*> stick_list;        ///< owned sticks forming the figure
     StickData *master_stick = nullptr;   ///< tree root; points into stick_list
     StickData *current_stick = nullptr;  ///< remembered selection; points into stick_list
     LayerOptions layer_options;          ///< layer effects (format v2+), see layeroptions.h
+    /**
+     * @brief The layer's variations (the "Variations" tab): each is a whole stick tree, stored with
+     *        its master's P1 at (0,0) and its z relative to its lowest stick (CaptureVariation()).
+     *        The name and the layer options are the layer's, shared by every variation. Format v3.
+     */
+    VariationList<StickFigureData> variations;
 };
 Q_DECLARE_METATYPE(StickFigureData*)
+
+/**
+ * @brief A snapshot of @p live's stick tree for its variation list: a Clone() without name and
+ *        layer options, moved so the master's P1 is (0,0), its z made relative to the lowest one.
+ * @return the snapshot; the caller owns it.
+ */
+StickFigureData *CaptureVariation(const StickFigureData &live);
+
+/**
+ * @brief Replaces @p live's sticks with a copy of @p snapshot's, placed on @p live's master P1 and
+ *        z base. The old sticks are freed: whoever holds pointers to them (FrameData::total_sticks)
+ *        must drop them first (EditFigureInFrame()).
+ */
+void RestoreVariation(StickFigureData &live, const StickFigureData &snapshot);
 
 /**
  * @brief Serializes a figure record (same byte layout as the pre-refactor operator).

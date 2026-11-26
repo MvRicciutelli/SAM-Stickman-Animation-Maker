@@ -357,6 +357,109 @@ void StickData::CopyFrom(const StickData &source)
         if (image == source.stick_img)
             stick_img = copy;
     }
+    variations.CopyFrom(source.variations);
+}
+
+/// @details The one way an IMAGE gets its picture since variations replaced the image list
+/// (DrawCmd(), ConvertStick(), the Variations tab's Add).
+void StickData::SetSingleImage(const QImage &image, const QString &name)
+{
+    qDeleteAll(stick_img_list);
+    stick_img_list = { new QImage(image) };
+    img_name_list = { name };
+    stick_img = stick_img_list[0];
+}
+
+/// @brief The direction the stick's line is measured from in a variation: the parent's line
+///        (QLineF::angle(), degrees counter-clockwise), or 0 for the master.
+static qreal VariationReferenceAngle(const StickData &stick)
+{
+    return stick.parent ? stick.parent->my_line.angle() : 0;
+}
+
+/// @details Clone() copies the image list as copy-on-write QImages, so a snapshot costs no pixels.
+StickData *CaptureVariation(const StickData &live)
+{
+    StickData *snapshot = live.Clone();
+    QLineF relative(QPointF(0, 0), live.my_line.p2() - live.my_line.p1());
+    relative.setAngle(relative.angle() - VariationReferenceAngle(live));
+    snapshot->my_line = relative;
+    return snapshot;
+}
+
+/// @details The kept fields are the ones that place the stick in its figure and frame rather than
+/// describe it; CopyFrom() overwrites everything, so they are saved and put back. The descendant
+/// rule is Manipulate()'s rigid one, decided per branch: a descendant moves unless the child of
+/// @p live it hangs through is a stepchild (that one hangs from P1, which does not move).
+void RestoreVariation(StickData &live, const StickData &snapshot)
+{
+    const QLineF old_line = live.my_line;
+    const qreal z = live.z;
+    const bool stepchild = live.stepchild;
+    const bool is_linker = live.is_linker;
+    const qint32 parent_idx = live.parent_idx;
+    const qint32 order = live.order;
+    const qint32 ik_role = live.ik_role;
+    const qint32 ik_start_idx = live.ik_start_idx;
+    const qint32 ik_target_idx = live.ik_target_idx;
+    StickData *const ik_start = live.ik_start;
+    StickData *const ik_target = live.ik_target;
+
+    live.CopyFrom(snapshot); // parent, children and view are not touched by CopyFrom()
+
+    live.z = z;
+    live.stepchild = stepchild;
+    live.is_linker = is_linker;
+    live.parent_idx = parent_idx;
+    live.order = order;
+    live.ik_role = ik_role;
+    live.ik_start_idx = ik_start_idx;
+    live.ik_target_idx = ik_target_idx;
+    live.ik_start = ik_start;
+    live.ik_target = ik_target;
+
+    QLineF relative = snapshot.my_line;
+    relative.setAngle(relative.angle() + VariationReferenceAngle(live));
+    const QPointF p2 = old_line.p1() + (relative.p2() - relative.p1());
+    live.my_line = QLineF(old_line.p1(), p2);
+    live.img_angle = float(-qAtan2(live.my_line.dx(), live.my_line.dy()) * 180.0 / M_PI);
+    const QPointF moved_by = p2 - old_line.p2();
+    for (StickData *descendant : live.children) {
+        const StickData *branch = descendant;
+        while (branch->parent != nullptr && branch->parent != &live)
+            branch = branch->parent;
+        if (!branch->stepchild)
+            descendant->my_line.translate(moved_by);
+    }
+}
+
+/// @details Each snapshot is captured from the stick itself showing that image, so it is exactly
+/// what Apply would have stored.
+void MigrateImageVariants(StickData &stick)
+{
+    if (stick.stick_type != StickData::IMAGE || stick.stick_img_list.size() < 2)
+        return;
+    QList<QImage> images;
+    for (QImage *image : stick.stick_img_list)
+        images << *image;
+    QStringList names;
+    for (int i = 0; i < images.size(); i++)
+        names << stick.img_name_list.value(i, VariationList<StickData>::DefaultName(i));
+    const int shown = qMax(0, int(stick.stick_img_list.indexOf(stick.stick_img)));
+    stick.variations.Clear();
+    QList<StickData*> snapshots;
+    for (int i = 0; i < images.size(); i++) {
+        if (i == shown) {
+            snapshots << nullptr;
+            continue;
+        }
+        stick.SetSingleImage(images[i], names[i]);
+        snapshots << CaptureVariation(stick);
+    }
+    stick.SetSingleImage(images[shown], names[shown]);
+    stick.variations.names = names;
+    stick.variations.snapshots = snapshots;
+    stick.variations.active = shown;
 }
 
 StickData::PaintRef StickData::Paint(int shape_index)
@@ -882,6 +985,7 @@ QList<StickData*> CloneForRender(const QList<StickData*> &sticks)
     QList<StickData*> clones;
     for (StickData *s : sticks) {
         StickData *clone = s->Clone();
+        clone->variations.Clear(); // a render draws the shown variation only
         clone_of.insert(s, clone);
         clones.append(clone);
     }
@@ -1578,6 +1682,8 @@ QDataStream &operator<<(QDataStream &stream, const StickData &stick_data)
             WriteFreehandLayers(stream, freehand_v13 ? crop.layers : stick_data.freehand_layers,
                                 stick_data.vector_depth_enabled);
     }
+    if (stick_data.version >= 15)
+        WriteVariations(stream, stick_data.variations); // trailer, every type
 
     return stream;
 }
@@ -1760,6 +1866,8 @@ QDataStream &operator>>(QDataStream &stream, StickData &stick_data)
         if (stick_data.stick_type == StickData::FREEHAND && stick_data.version >= 12)
             ReadFreehandLayers(stream, stick_data);
     }
+    if (stick_data.version >= 15)
+        ReadVariations(stream, stick_data.variations);
     // a FREEHAND older than v12 (or saved with no layers yet) is its one image: one layer. From
     // v13 on the composite is not stored: rebuilt from the layers here
     if (stick_data.stick_type == StickData::FREEHAND) {

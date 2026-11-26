@@ -117,7 +117,6 @@ QListWidget * my_stick_figure_widget_list;
 QListWidget * my_frame_widget_list;
 QListWidget * my_library_list_widget ;
 QListWidget * my_current_library_widget;
-QListWidget * img_list_widget;
 QLabel * dbg_lbl;
 QSlider* img_h_offset_slider;
 QSlider* img_v_offset_slider;
@@ -144,6 +143,7 @@ std::function<void(StickData *)> refresh_freehand_panel; ///< see uiItems.h
 QWidget * advanced_ik_tab;
 QCheckBox * ik_active_check;
 QWidget * library_tab;
+QWidget * variations_tab;
 QWidget * vertex_width_row;
 QSlider * vertex_width_slider;
 QSlider * vertex_curve_slider;
@@ -545,6 +545,7 @@ Widget::Widget(QWidget *parent)
     advanced_taper_tab = new AdvancedTaperWidget();
     my_tab_widget = ui->toolsTabWidget;
     library_tab = ui->libraryTab;
+    variations_tab = ui->variationsTab;
     ui->toolsTabWidget->setCurrentWidget(ui->drawingTab);
     my_stick_figure_widget_list = ui->stickLayerView;
     my_library_list_widget = ui->libraryList;
@@ -577,7 +578,6 @@ Widget::Widget(QWidget *parent)
     stick_figure_rotation_spinbox = ui->stickFigureRotationSpinbox;
     depth_spinbox = ui->depthSpinbox;
     depth_slider = ui->depthSlider;
-    img_list_widget = ui->imgListWidget;
     advanced_rect_tab = new AdvancedTab();
 
     // ---- "Stick Transform" panel (every stick type): offset, scale and rotation used to be the --
@@ -1492,6 +1492,19 @@ Widget::Widget(QWidget *parent)
         if(menu.exec(ui->stickLayerView->viewport()->mapToGlobal(pos)) == options_action)
             ShowLayerOptions(figure);
     });
+    // the Variations tab follows the selection: queued, so a burst of signals from one edit (undo
+    // index, restore, frame change) rebuilds the lists after the edit is complete
+    connect(ui->toolsTabWidget, &QTabWidget::currentChanged, this, &Widget::RefreshVariationPanel);
+    connect(view, &MyView::SelectionChanged, this, &Widget::RefreshVariationPanel, Qt::QueuedConnection);
+    connect(&view->undo_stack, &QUndoStack::indexChanged, this, &Widget::RefreshVariationPanel, Qt::QueuedConnection);
+    connect(ui->stickLayerView, &QListWidget::currentItemChanged, this, &Widget::RefreshVariationPanel, Qt::QueuedConnection);
+    // each name field shows the selected row's name, ready to be edited and renamed
+    connect(ui->stickVariationList, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item){
+        ui->stickVariationNameEdit->setText(item ? item->text() : QString());
+    });
+    connect(ui->figureVariationList, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item){
+        ui->figureVariationNameEdit->setText(item ? item->text() : QString());
+    });
     // "Fast move": layer effects are hidden while the mouse drags and come back on release
     connect(ui->fastMoveCheckBox, &QCheckBox::toggled, this, [this](bool on){
         view->fast_move_effects = on;
@@ -1725,10 +1738,9 @@ void Widget::DetectLibraries(){
 }
 /**
  * @details undoFlag (removed in Phase 4) used to be raised here before `delete view`.
- * It's no longer needed: `~StickFigure()`'s cleanup (scene removal, img_list_widget
- * entries, the sticks themselves) is safe to run unconditionally now, and every
- * object it touches — `scene`, `img_list_widget` (owned by `ui`) — is still alive at
- * this point, since `delete ui` runs after `delete view` below.
+ * It's no longer needed: `~StickFigure()`'s cleanup (scene removal, the sticks
+ * themselves) is safe to run unconditionally now, and the `scene` it touches is still
+ * alive at this point, since `delete ui` runs after `delete view` below.
  */
 Widget::~Widget()
 {
@@ -2169,53 +2181,222 @@ void Widget::on_drawImageBtn_clicked()
     }
 
 }
-/// @details Appends another image variant to the current IMAGE stick's image list.
-void Widget::on_addImgBtn_clicked()
+/**
+ * @details A copy of the shown variation becomes the shown one. An IMAGE stick asks for the new
+ * variation's picture first (what "add image" did before variations); Cancel keeps a plain copy.
+ */
+void Widget::on_addStickVariationBtn_clicked()
 {
-    StickData* cs = view->my_animation->CurrentFrame()->CurrentStick();
-    if(cs == nullptr) // nessuno stick corrente: cs->view sotto dereferenziava un nullo
+    StickData *stick = view->SingleSelectedStick();
+    if(stick == nullptr)
         return;
-    QString file_name = QFileDialog::getOpenFileName(this,tr("Load Image"),
-                       QString(), tr("Images (*.png *.bmp *.jpg)"));
-    if(file_name.length()>0 && cs->view){
-        //image_draw_buffer = new QImage("C:/Users/riccim3/Pictures/immagine.jpg" );
-        QImage* myImg = new QImage(file_name);
-        view->StoreUndo();
-        cs->view->AddImage(myImg,
-                                                                                    QFileInfo(QFile(file_name)).fileName());
+    QImage image;
+    QString image_name;
+    if(stick->stick_type == StickData::IMAGE){
+        const QString file_name = QFileDialog::getOpenFileName(this, tr("Load Image"), QString(),
+                                                               tr("Images (*.png *.bmp *.jpg)"));
+        if(!file_name.isEmpty() && image.load(file_name))
+            image_name = QFileInfo(file_name).fileName();
+    }
+    view->EditStickVariations([&](StickData &data){
+        AddVariation(data, image_name);
+        if(!image.isNull())
+            data.SetSingleImage(image, image_name);
+    });
+}
+
+/// @details Applying the shown variation would be an empty undo step: skipped.
+void Widget::on_applyStickVariationBtn_clicked()
+{
+    StickData *stick = view->SingleSelectedStick();
+    const int row = ui->stickVariationList->currentRow();
+    if(stick == nullptr || row < 0 || row == stick->variations.Active())
+        return;
+    view->EditStickVariations([row](StickData &data){ ApplyVariation(data, row); });
+}
+
+/// @details The last variation takes the stick along (MyView::DeleteStickVariation()).
+void Widget::on_deleteStickVariationBtn_clicked()
+{
+    const int row = ui->stickVariationList->currentRow();
+    if(row >= 0)
+        view->DeleteStickVariation(row);
+}
+
+/// @details Same as the stick's Add, for the current layer's whole stick tree.
+void Widget::on_addFigureVariationBtn_clicked()
+{
+    StickFigure *figure = view->my_animation->CurrentFrame()->CurrentStickFigure();
+    if(figure != nullptr && !figure->stick_list.isEmpty())
+        view->EditVariations(figure, [](StickFigureData &data){ AddVariation(data); });
+}
+
+void Widget::on_applyFigureVariationBtn_clicked()
+{
+    StickFigure *figure = view->my_animation->CurrentFrame()->CurrentStickFigure();
+    const int row = ui->figureVariationList->currentRow();
+    if(figure == nullptr || row < 0 || row == figure->variations.Active())
+        return;
+    view->EditVariations(figure, [row](StickFigureData &data){ ApplyVariation(data, row); });
+}
+
+/// @details The last variation takes the layer along (MyView::DeleteFigureVariation()).
+void Widget::on_deleteFigureVariationBtn_clicked()
+{
+    const int row = ui->figureVariationList->currentRow();
+    if(row >= 0)
+        view->DeleteFigureVariation(row);
+}
+
+/// @details Duplicating the selected row inserts its copy right after it and shows the copy.
+void Widget::on_duplicateStickVariationBtn_clicked()
+{
+    const int row = ui->stickVariationList->currentRow();
+    if(row >= 0)
+        view->EditStickVariations([row](StickData &data){ DuplicateVariation(data, row); });
+}
+
+/// @details Renames the selected row with the name field's text; an empty name is refused.
+void Widget::on_renameStickVariationBtn_clicked()
+{
+    const int row = ui->stickVariationList->currentRow();
+    const QString name = ui->stickVariationNameEdit->text().trimmed();
+    if(row < 0 || name.isEmpty())
+        return;
+    view->EditStickVariations([row, name](StickData &data){ RenameVariation(data, row, name); });
+}
+
+void Widget::on_duplicateFigureVariationBtn_clicked()
+{
+    StickFigure *figure = view->my_animation->CurrentFrame()->CurrentStickFigure();
+    const int row = ui->figureVariationList->currentRow();
+    if(figure != nullptr && row >= 0)
+        view->EditVariations(figure, [row](StickFigureData &data){ DuplicateVariation(data, row); });
+}
+
+void Widget::on_renameFigureVariationBtn_clicked()
+{
+    StickFigure *figure = view->my_animation->CurrentFrame()->CurrentStickFigure();
+    const int row = ui->figureVariationList->currentRow();
+    const QString name = ui->figureVariationNameEdit->text().trimmed();
+    if(figure == nullptr || row < 0 || name.isEmpty())
+        return;
+    view->EditVariations(figure, [row, name](StickFigureData &data){ RenameVariation(data, row, name); });
+}
+
+/// @details A double click applies the row, like the Apply button.
+void Widget::on_stickVariationList_itemDoubleClicked(QListWidgetItem *item)
+{
+    ui->stickVariationList->setCurrentItem(item);
+    on_applyStickVariationBtn_clicked();
+}
+
+void Widget::on_figureVariationList_itemDoubleClicked(QListWidgetItem *item)
+{
+    ui->figureVariationList->setCurrentItem(item);
+    on_applyFigureVariationBtn_clicked();
+}
+
+void Widget::on_stickVariationList_customContextMenuRequested(const QPoint &pos)
+{
+    ShowVariationMenu(ui->stickVariationList, pos);
+}
+
+void Widget::on_figureVariationList_customContextMenuRequested(const QPoint &pos)
+{
+    ShowVariationMenu(ui->figureVariationList, pos);
+}
+
+/// @details Every action selects the clicked row and runs the matching button's slot; Rename asks
+/// for the name first and puts it in the section's name field.
+void Widget::ShowVariationMenu(QListWidget *list, const QPoint &pos)
+{
+    QListWidgetItem *row = list->itemAt(pos);
+    if(row == nullptr)
+        return;
+    const int index = list->row(row);
+    const bool figure_list = list == ui->figureVariationList;
+    QMenu menu(this);
+    QAction *apply_action = menu.addAction(tr("Apply"));
+    QAction *duplicate_action = menu.addAction(tr("Duplicate"));
+    QAction *rename_action = menu.addAction(tr("Rename..."));
+    QAction *delete_action = menu.addAction(tr("Delete"));
+    QAction *chosen = menu.exec(list->viewport()->mapToGlobal(pos));
+    if(chosen == nullptr)
+        return;
+    list->setCurrentRow(index);
+    if(chosen == rename_action){
+        bool confirmed = false;
+        const QString name = QInputDialog::getText(this, tr("Rename variation"), tr("Variation name"),
+                                                   QLineEdit::Normal, row->text(), &confirmed);
+        if(!confirmed)
+            return;
+        (figure_list ? ui->figureVariationNameEdit : ui->stickVariationNameEdit)->setText(name);
+    }
+    if(figure_list){
+        if(chosen == apply_action) on_applyFigureVariationBtn_clicked();
+        else if(chosen == duplicate_action) on_duplicateFigureVariationBtn_clicked();
+        else if(chosen == rename_action) on_renameFigureVariationBtn_clicked();
+        else if(chosen == delete_action) on_deleteFigureVariationBtn_clicked();
+    }
+    else{
+        if(chosen == apply_action) on_applyStickVariationBtn_clicked();
+        else if(chosen == duplicate_action) on_duplicateStickVariationBtn_clicked();
+        else if(chosen == rename_action) on_renameStickVariationBtn_clicked();
+        else if(chosen == delete_action) on_deleteStickVariationBtn_clicked();
     }
 }
 
-/// @details Removes the image list's currently-selected variant; refuses to remove the last one, since an IMAGE stick must always have at least one variant.
-void Widget::on_removeImgBtn_clicked()
+/**
+ * @details Each preview is a throwaway copy of the figure showing that variation, rendered by
+ * RenderSticksIcon(): the figure at the canvas framing (like its layer icon), the stick fitted to
+ * its own bounds. ponytail: one figure copy per row per refresh; cache by content_version if long
+ * variation lists ever make the tab slow.
+ */
+void Widget::RefreshVariationPanel()
 {
-    if(view->my_animation->CurrentFrame()->CurrentStickFigure()== nullptr)
+    if(ui->toolsTabWidget->currentWidget() != ui->variationsTab)
         return;
-    if(view->my_animation->CurrentFrame()->CurrentStick() != nullptr){
-        if(view->my_animation->CurrentFrame()->CurrentStick()->stick_type == StickData::IMAGE && view->my_animation->CurrentFrame()->CurrentStick()->stick_img_list.length()>1
-                && view->my_animation->CurrentFrame()->CurrentStick()->view){
-            int idx = img_list_widget->currentRow(); // indice immagine correntmente selezionata
-            view->StoreUndo();
-            view->my_animation->CurrentFrame()->CurrentStick()->view->RemoveImgFromList(idx);
-            view->my_animation->CurrentFrame()->CurrentStickFigure()->Refresh(0);
+    ui->stickVariationList->clear();
+    ui->figureVariationList->clear();
+    Frame *frame = view->my_animation->current_frame;
+    StickFigure *figure = frame ? frame->CurrentStickFigure() : nullptr;
+    if(view->MultiSelectionActive() || figure == nullptr || figure->stick_list.isEmpty())
+        figure = nullptr;
+    StickData *stick = figure ? view->SingleSelectedStick() : nullptr;
+    ui->figureVariationsBox->setEnabled(figure != nullptr);
+    ui->stickVariationsBox->setEnabled(stick != nullptr);
+    if(figure == nullptr)
+        return;
+    StickFigureData *data = ExtractStickFigureData(*figure);
+    const int stick_index = figure->stick_list.indexOf(stick);
+    auto add_row = [](QListWidget *list, const QIcon &icon, const QString &name, bool shown){
+        QListWidgetItem *item = new QListWidgetItem(icon, name);
+        QFont font = item->font();
+        font.setBold(shown);
+        item->setFont(font);
+        list->addItem(item);
+        if(shown)
+            list->setCurrentItem(item);
+    };
+    for(int i = 0; i < data->variations.Count(); i++){
+        StickFigureData *shown = data->Clone();
+        ApplyVariation(*shown, i);
+        add_row(ui->figureVariationList, RenderSticksIcon(shown->stick_list, view->scene()->sceneRect()),
+                data->variations.Name(i), i == data->variations.Active());
+        delete shown;
+    }
+    if(stick_index >= 0){
+        const VariationList<StickData> &list = data->stick_list[stick_index]->variations;
+        for(int i = 0; i < list.Count(); i++){
+            StickFigureData *shown = data->Clone();
+            StickData *shown_stick = shown->stick_list[stick_index];
+            ApplyVariation(*shown_stick, i);
+            add_row(ui->stickVariationList, RenderSticksIcon({shown_stick}), list.Name(i), i == list.Active());
+            delete shown;
         }
     }
-}
-
-/// @details Sets the stick's displayed image to whichever variant is selected in the image list.
-void Widget::on_setImgBtn_clicked()
-{
-    int idx = img_list_widget->currentRow(); // indice immagine correntmente selezionata
-    if(view->my_animation->CurrentFrame()->CurrentStick() != nullptr){
-        // idx viene dal widget: senza selezione è -1, e la lista immagini dello stick può
-        // essere più corta delle righe mostrate — indicizzarla senza controllo legge fuori dai limiti
-        if(view->my_animation->CurrentFrame()->CurrentStick()->stick_type == StickData::IMAGE
-                && idx >= 0 && idx < view->my_animation->CurrentFrame()->CurrentStick()->stick_img_list.count()){
-            view->StoreUndo();
-            view->my_animation->CurrentFrame()->CurrentStick()->stick_img = view->my_animation->CurrentFrame()->CurrentStick()->stick_img_list[idx];
-            view->my_animation->CurrentFrame()->CurrentStickFigure()->Refresh(0);
-        }
-    }
+    delete data;
 }
 
 /**

@@ -14,6 +14,7 @@
 #include <QStringList>
 #include <QTransform>
 #include <vectorshape.h> // VectorShape: the shape layers of a VECTOR stick
+#include <variations.h>  // VariationList: the stick's named alternatives
 
 class StickGraphicsItem; // defined in stick.h; forward-declared to avoid a header cycle
 
@@ -114,8 +115,8 @@ public:
                         ///< vertex_curvatures
         FREEHAND = 24,  ///< raster paint stick: a stack of raster layers (freehand_layers)
                         ///< painted in draw mode (myview.cpp). Placed/transformed like IMAGE
-                        ///< (see IsImageType()); its one stick_img is the layers' composite and
-                        ///< never enters the image-variant list widget (23 is the DRAW_IK tool id)
+                        ///< (see IsImageType()); its one stick_img is the layers' composite
+                        ///< (23 is the DRAW_IK tool id)
         TEXT = 25,      ///< paragraph of text laid out along the stick; the skeleton is
                         ///< invisible (drawn only while `text` is empty, i.e. during the
                         ///< 2-click drawing preview). Content/font/layout live in the
@@ -130,8 +131,8 @@ public:
      * @brief True for the raster-image-backed types (IMAGE and its freehand-paint
      *        variant FREEHAND), which share the same paint/transform/serialize path.
      *
-     * The distinction that remains IMAGE-only is the multi-image-variant list widget:
-     * a FREEHAND stick holds exactly one image and never populates it.
+     * Both hold exactly one image in stick_img_list: an IMAGE's alternatives are variations
+     * (see `variations`), a FREEHAND's image is its layers' composite.
      */
     bool IsImageType() const { return stick_type == IMAGE || stick_type == FREEHAND; }
 
@@ -253,7 +254,7 @@ public:
     /// The newest record format this build reads AND writes; operator>> refuses anything above
     /// it (RejectNewerVersion()), because a newer record's extra fields would be read as the
     /// start of the next record and desync the whole stream.
-    static constexpr qint32 CURRENT_VERSION = 14;
+    static constexpr qint32 CURRENT_VERSION = 15;
     /// The formats of a VECTOR stick's shape list, each named after the fields it added: the read
     /// and write gates compare against these, never against a bare number.
     enum VectorShapesFormat : qint32 {
@@ -280,7 +281,9 @@ public:
                                      ///< global_xf, 11 the VECTOR type (vector_shapes), 12 a FREEHAND's
                                      ///< freehand_layers, 13 a FREEHAND written cropped and without its
                                      ///< composite (rebuilt on load; the image block's size is the
-                                     ///< grid), 14 adds frozen — all gated in operator<</operator>> so files saved before
+                                     ///< grid), 14 adds frozen, 15 the variations trailer (an IMAGE's
+                                     ///< extra images become variations on load) — all gated in
+                                     ///< operator<</operator>> so files saved before
                                      ///< those fields existed still load (and operator>> then
                                      ///< raises the record to CURRENT_VERSION)
     qint32 stick_type = StickType::LINE;///< StickType value; drives painting and serialization
@@ -385,9 +388,28 @@ public:
     bool hard_top = false;           ///< TAPER: draw the far end flat instead of rounded
     bool hard_bottom = false;        ///< TAPER: draw the near end flat instead of rounded
     QImage *stick_img = nullptr;     ///< currently displayed image; points into stick_img_list, not separately owned
-    QList<QImage*> stick_img_list;    ///< owned image variants of an IMAGE stick; for a FREEHAND, one image:
-                                      ///< the composite of freehand_layers (RebuildFreehandComposite())
+    QList<QImage*> stick_img_list;    ///< owned; ONE image: an IMAGE's picture (set through SetSingleImage();
+                                      ///< files before v15 could hold several, MigrateImageVariants() turns
+                                      ///< them into variations) or a FREEHAND's composite of freehand_layers
+                                      ///< (RebuildFreehandComposite())
     QList<QString> img_name_list;     ///< display names of stick_img_list entries, parallel by index
+
+    /**
+     * @brief Makes an IMAGE stick show @p image: stick_img_list becomes that one image (an owned
+     *        copy, pixels shared copy-on-write) and stick_img points at it.
+     * @param image the picture.
+     * @param name its file name, kept in img_name_list.
+     */
+    void SetSingleImage(const QImage &image, const QString &name);
+
+    /**
+     * @brief The stick's variations (the "Variations" tab): this record's own fields are the
+     *        active one, the others are snapshots made by CaptureVariation(). Everything but the
+     *        tree links, stepchild, is_linker, the IK links, z and order differs per variation,
+     *        the line included (stored relative to the parent, see CaptureVariation()).
+     *        Copied by CopyFrom(), so undo, copy/paste and the library carry it. Record v15.
+     */
+    VariationList<StickData> variations;
     /**
      * @brief Extra vertices of a POLYGON or MULTILINE stick, in normalized
      *        stick-local coordinates.
@@ -730,6 +752,31 @@ public:
      */
     StickData *ik_start = nullptr;
 };
+
+/**
+ * @brief A snapshot of @p live for its variation list: a Clone() whose my_line is stored relative
+ *        to the parent's direction, as (0,0)->(p2-p1) turned by minus the parent's angle (the
+ *        master's absolute), so it can be re-applied whatever pose the figure has by then.
+ * @return the snapshot; the caller owns it. Its variation list is whatever @p live had: callers go
+ *         through CaptureWithoutVariations() (variations.h).
+ */
+StickData *CaptureVariation(const StickData &live);
+
+/**
+ * @brief Puts snapshot @p snapshot on @p live: every field but parent/children, parent_idx,
+ *        stepchild, is_linker, the IK fields, z and order. P1 stays (it is where the stick hangs);
+ *        P2 comes from the snapshot's relative line, and the descendants hanging from P2 move with
+ *        it, rigidly (the stepchild chains hang from P1 and stay).
+ */
+void RestoreVariation(StickData &live, const StickData &snapshot);
+
+/**
+ * @brief Turns the several images an IMAGE record could hold before v15 into variations: the
+ *        displayed one stays live, each other becomes a snapshot with only that image, named after
+ *        its file; the displayed one stays active. Needs the tree (the snapshots' lines are
+ *        relative to the parent), so StickFigureData's operator>> calls it once the tree is built.
+ */
+void MigrateImageVariants(StickData &stick);
 
 /**
  * @brief Families of TEXT sticks that a load found missing on this system and replaced

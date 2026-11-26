@@ -67,16 +67,6 @@ public:
 
     StickData *data = nullptr; ///< non-owning; the persistent record this view presents
 
-    /**
-     * @brief Empties this stick's rows from the image list widget.
-     *
-     * Must be called by whoever detaches a LIVE (on-screen) IMAGE stick, right before
-     * destroying its view; scratch/buffer deletions must not call it (they have no
-     * view to call it on). Replaces the flag-guarded cleanup the destructor performed
-     * before Phase 1b.
-     */
-    void RemoveImagesFromListWidget();
-
     // GetP2() è stato eliminato nel safety sweep: nessun chiamante rimasto, e passava
     // gradi (QLineF::angle()) a cos()/sin() che si aspettano radianti
 
@@ -696,24 +686,6 @@ public:
      * @param scale_factor multiplier relative to scale_buffer/width_buffer.
      */
     void Scale(float scale_factor);
-
-    /**
-     * @brief Appends an image variant to an IMAGE stick and shows it in the list widget.
-     * @param img_to_add image to take ownership of.
-     * @param name display name for the list widget.
-     */
-    void AddImage(QImage *img_to_add, QString name);
-
-    /**
-     * @brief Rebuilds the image list widget from this stick's image variants.
-     */
-    void PopulateImageListWidget();
-
-    /**
-     * @brief Removes one image variant (and its list widget entry).
-     * @param idx index into stick_img_list/img_name_list.
-     */
-    void RemoveImgFromList(int idx);
 
     /**
      * @brief Distance metric used to pick the stick closest to a click.

@@ -92,8 +92,8 @@ void Widget::on_someBtn_clicked(){
   `operator<<`/`>>` and `Clone()`. Live `StickFigure`/`Frame` delegate through bridge functions
   `Extract*Data()`/`PopulateLive*()`.
 - New serialized fields: use `qint32` and explicit `double`, never `int`/`qreal`.
-- Raising a format means raising its `CURRENT_VERSION` (`Animation` 3, `StickFigureData` 2,
-  `StickData` 14). `operator<<` gates newer fields on the record's version; `operator>>` raises an
+- Raising a format means raising its `CURRENT_VERSION` (`Animation` 3, `StickFigureData` 3,
+  `StickData` 15). `operator<<` gates newer fields on the record's version; `operator>>` raises an
   older record to current at its end.
 - Newer-than-supported files are refused (`RejectNewerVersion()` + `file_load_error`, shown through
   `MyView::ReportRejectedFile()`). A refused load must change nothing: parse into pure data first, and
@@ -158,6 +158,14 @@ void Widget::on_someBtn_clicked(){
 - Mask removal/reorder/copy/load go through the shared templates in `vectorshape.h` (`RemoveVectorShape`, `ReorderVectorShape`, `MaskChainReaches`, `MaskChangeAllowed`, `KeepCopiedMasks`, `BreakBadMasks`), same as VECTOR.
 - Layer edits need draw mode and are `BeginLayerEdit()` -> mutate -> `EndLayerEdit()`; the panel is `BuildLayerSection<Layer>()`, shared with the vector panel.
 - Smudge/blur/magnet dab through `FilterDab()`, which opens its own painter: `PaintStrokeSegment()` must not hold one open on the canvas for them. Both magnets (draw and vector) run on `MyView::magnet_timer` ticks, not mouse moves: a new held tool must clear its gesture state on every exit so `MagnetTick()` stops the timer.
+
+**Variations (stick and layer)** (`docs/ARCH_VARIATIONS.md`)
+- The live record IS the shown variation: the snapshot at `active` is `nullptr`, and empty `names` = one implicit variation (no creation site sets anything up). `VariationList` is non-copyable; copy through `CopyFrom()`.
+- Edit variations ONLY through `MyView::EditVariations()`/`EditStickVariations()` (edit on pure data, then `RestoreFrameSnapshot()` rebuilds the frame, one undo step). Never mutate a variation list on a live `StickFigure`/stick.
+- Figure variation ops go through `EditFigureInFrame()`: it pulls the figure's sticks out of `total_sticks` before the edit can free them and renumbers `order`/`num_of_items`.
+- A stick variation keeps the fields that place the stick (tree links, stepchild, `is_linker`, IK, `z`, `order`) and stores `my_line` relative to the parent's angle. A new `StickData` field travels in variations through `CopyFrom()` by itself; a field that PLACES the stick must be added to `RestoreVariation()`'s kept list.
+- Chop and Split StickFigures copy variations to both parts; Weld keeps the first stick's; Merge keeps the host layer's and drops the merged-in layer's.
+- IMAGE holds exactly one image (`SetSingleImage()`); `MigrateImageVariants()` turns a pre-v15 multi-image stick into variations and runs in `StickFigureData::operator>>` AFTER the tree is rebuilt.
 
 **Fill, stroke, texture, opacity, brush border, layout** (`docs/ARCH_STYLE_PAINT.md`)
 - `pen`/`brush` are whole `QPen`/`QBrush`: patterns, images and gradients need no new fields.

@@ -113,6 +113,7 @@ HEADERS += \
     src/textureoptionsdialog.h \
     src/updatecheck.h \
     src/uiItems.h \
+    src/variations.h \
     src/vectorshape.h \
     src/widget.h
 

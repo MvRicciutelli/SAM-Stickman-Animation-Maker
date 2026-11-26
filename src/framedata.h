@@ -2,6 +2,7 @@
 #define FRAMEDATA_H
 #include <QDataStream>
 #include <QList>
+#include <functional>
 #include "stickfiguredata.h"
 
 /**
@@ -64,5 +65,16 @@ QDataStream &operator<<(QDataStream &stream, const FrameData &frame_data);
  * @return the stream, for chaining.
  */
 QDataStream &operator>>(QDataStream &stream, FrameData &frame_data);
+
+/**
+ * @brief Runs @p edit on figure @p figure_index of @p frame, keeping the frame-wide lists right
+ *        even if the edit replaces the figure's sticks (a stickfigure variation does): the
+ *        figure's sticks leave total_sticks before the edit, its sticks after the edit take their
+ *        place (where the first of the old ones was), and every stick's order is renumbered, which
+ *        is what PopulateLiveFrame() places them by.
+ * @return false when there is no such figure (nothing runs).
+ */
+bool EditFigureInFrame(FrameData &frame, int figure_index,
+                       const std::function<void(StickFigureData &)> &edit);
 
 #endif // FRAMEDATA_H

@@ -331,11 +331,33 @@ private slots:
 
     void on_drawTrapezoidBtn_clicked();
 
-    void on_addImgBtn_clicked();
+    void on_addStickVariationBtn_clicked();
 
-    void on_removeImgBtn_clicked();
+    void on_applyStickVariationBtn_clicked();
 
-    void on_setImgBtn_clicked();
+    void on_deleteStickVariationBtn_clicked();
+
+    void on_addFigureVariationBtn_clicked();
+
+    void on_applyFigureVariationBtn_clicked();
+
+    void on_deleteFigureVariationBtn_clicked();
+
+    void on_duplicateStickVariationBtn_clicked();
+
+    void on_renameStickVariationBtn_clicked();
+
+    void on_duplicateFigureVariationBtn_clicked();
+
+    void on_renameFigureVariationBtn_clicked();
+
+    void on_stickVariationList_itemDoubleClicked(QListWidgetItem *item);
+
+    void on_figureVariationList_itemDoubleClicked(QListWidgetItem *item);
+
+    void on_stickVariationList_customContextMenuRequested(const QPoint &pos);
+
+    void on_figureVariationList_customContextMenuRequested(const QPoint &pos);
 
     void on_moveStickFigureToCenterBtn_clicked();
 
@@ -456,6 +478,20 @@ private:
      * @param figure a figure of the current frame (the right-clicked layer row).
      */
     void ShowLayerOptions(StickFigure *figure);
+
+    /**
+     * @brief Rebuilds the Variations tab's two lists (selected stick, current figure): one row
+     *        per variation with its preview, the shown one bold and current. Does nothing while
+     *        the tab is hidden (switching to it refreshes it).
+     */
+    void RefreshVariationPanel();
+
+    /**
+     * @brief The right-click menu of a variation row: Apply, Duplicate, Rename, Delete.
+     * @param list stickVariationList or figureVariationList.
+     * @param pos the click, in @p list's coordinates.
+     */
+    void ShowVariationMenu(QListWidget *list, const QPoint &pos);
 
     /**
      * @brief Opens the chooser for one StyleKind and makes the result the current fill or

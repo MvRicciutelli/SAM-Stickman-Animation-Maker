@@ -68,6 +68,7 @@ HEADERS += \
     ../src/stkformat.h \
     ../src/style.h \
     ../src/uiItems.h \
+    ../src/variations.h \
     ../src/vectorshape.h
 
 # Media Foundation: the Windows H.264 encoder used by mfvideo.cpp (Windows builds only)

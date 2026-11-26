@@ -1262,8 +1262,8 @@ void MyView::mouseDoubleClickEvent(QMouseEvent *event)
 /**
  * @details Picking routine behind the NOTOOL/CLAMP/ELONGATE/MANIPULATE tools: asks the
  * Animation which stick is under `coord` (Animation::UpdateSelection()), then mirrors
- * that choice into the layer list widget and repopulates the image list from the picked
- * stick's view. Bails out on an empty frame so the CurrentStickFigure()/CurrentStick()
+ * that choice into the layer list widget and announces it (SelectionChanged(), which the
+ * Variations tab follows). Bails out on an empty frame so the CurrentStickFigure()
  * dereferences below are always safe.
  */
 void MyView::ArrowSelection(float frozen_penalty){
@@ -1275,9 +1275,7 @@ void MyView::ArrowSelection(float frozen_penalty){
     my_stick_figure_widget_list->clearSelection();
     my_animation->CurrentFrame()->CurrentStickFigure()->linked_item->setSelected(true);
     my_stick_figure_widget_list->setCurrentRow(my_stick_figure_widget_list->row(my_animation->CurrentFrame()->CurrentStickFigure()->linked_item));
-    if(my_animation->CurrentFrame()->CurrentStick()!=nullptr && my_animation->CurrentFrame()->CurrentStickFigure()->stick_list.count()>0
-            && my_animation->CurrentFrame()->CurrentStick()->view)
-        my_animation->CurrentFrame()->CurrentStick()->view->PopulateImageListWidget();
+    emit SelectionChanged();
     //dbg_lbl->setText(QString::number(my_animation->CurrentFrame()->CurrentStick()->order));
 }
 /**
@@ -1335,9 +1333,7 @@ void MyView::DrawCmd(QPointF* point, int mode)
             }
             else if(mode == DRAWIMG){
                 new_stick->stick_type = StickData::IMAGE;
-                QImage* img = new QImage(*image_draw_buffer);
-
-                new_stick->view->AddImage(img, image_name_buffer);
+                new_stick->SetSingleImage(*image_draw_buffer, image_name_buffer);
 
             }
             else if(mode == DRAWPOLY){
@@ -3214,6 +3210,90 @@ StickData *MyView::PolySessionStick(qint32 wanted_type)
     return nullptr;
 }
 
+/// @details The figure being edited is made the snapshot's current figure, so the restore leaves
+/// it current: its rows are the ones the Variations tab shows.
+bool MyView::EditVariations(StickFigure *figure, const std::function<void(StickFigureData &)> &edit)
+{
+    Frame *frame = my_animation->current_frame;
+    const int figure_index = frame ? frame->stick_figures.indexOf(figure) : -1;
+    if(figure_index < 0)
+        return false;
+    if(draw_mode)
+        ExitDrawMode(); // finalize the canvas before the snapshot (as ConvertStick())
+    ExitVectorMode();
+    StoreUndo();
+    FrameData *snapshot = ExtractFrameData(*frame);
+    snapshot->current_stick_figure = snapshot->stick_figures[figure_index];
+    EditFigureInFrame(*snapshot, figure_index, edit);
+    RestoreFrameSnapshot(CMD_SIMPLE, MODE_REDO, snapshot); // the plain branch: rebuild the current frame
+    delete snapshot;
+    return true;
+}
+
+bool MyView::EditStickVariations(const std::function<void(StickData &)> &edit)
+{
+    StickData *stick = SingleSelectedStick();
+    if(stick == nullptr)
+        return false;
+    StickFigure *figure = my_animation->CurrentFrame()->CurrentStickFigure();
+    const int stick_index = figure->stick_list.indexOf(stick);
+    return EditVariations(figure, [&](StickFigureData &data){
+        StickData *copy = data.stick_list[stick_index];
+        edit(*copy);
+        data.current_stick = copy;
+    });
+}
+
+/// @details Mirrors the Delete key for the last variation, snapshot included.
+void MyView::DeleteStickVariation(int index)
+{
+    StickData *stick = SingleSelectedStick();
+    if(stick == nullptr)
+        return;
+    if(stick->variations.Count() > 1){
+        EditStickVariations([index](StickData &data){ RemoveVariation(data, index); });
+        return;
+    }
+    StickFigure *figure = my_animation->CurrentFrame()->CurrentStickFigure();
+    if(draw_mode)
+        ExitDrawMode();
+    ExitVectorMode();
+    StoreUndo();
+    if(stick == figure->master_stick && my_animation->current_frame->stick_figures.count() > 1){
+        // the master takes its layer along, as with the Delete key
+        my_stick_figure_widget_list->clearSelection();
+        if(figure->linked_item)
+            figure->linked_item->setSelected(true);
+        DeleteStickFigure();
+        return;
+    }
+    DeleteWholeStick(stick);
+}
+
+void MyView::DeleteFigureVariation(int index)
+{
+    Frame *frame = my_animation->current_frame;
+    StickFigure *figure = frame ? frame->CurrentStickFigure() : nullptr;
+    if(figure == nullptr)
+        return;
+    if(figure->variations.Count() > 1){
+        EditVariations(figure, [index](StickFigureData &data){ RemoveVariation(data, index); });
+        return;
+    }
+    if(frame->stick_figures.count() < 2){ // checked here so a refusal leaves no undo step behind
+        QMessageBox::about(this, "error", "There must be at least one stickfigure layer in the scene");
+        return;
+    }
+    if(draw_mode)
+        ExitDrawMode();
+    ExitVectorMode();
+    StoreUndo();
+    my_stick_figure_widget_list->clearSelection();
+    if(figure->linked_item)
+        figure->linked_item->setSelected(true); // DeleteStickFigure() deletes the selected row
+    DeleteStickFigure();
+}
+
 /**
  * @details Replicates the single-stick half of the Delete-key handler (keyPressEvent):
  * StickFigure::DeleteStick() plus pruning the removed sticks from total_sticks and
@@ -3353,7 +3433,6 @@ void MyView::ConvertStick(StickData *stick, int new_type, const QImage &image,
 
     // --- whatever only the source type can read is lost ---
     if(stick->view){
-        stick->view->RemoveImagesFromListWidget(); // acts only if it is STILL an IMAGE
         stick->view->selected_vertices.clear();
         stick->view->ClearPolygonPreview();
         stick->view->selected_vector_nodes.clear();
@@ -3399,10 +3478,9 @@ void MyView::ConvertStick(StickData *stick, int new_type, const QImage &image,
         stick->vertex_curvatures << 0.0f << 0.0f;
         break;
     case StickData::IMAGE:
-        if(stick->view){
-            stick->view->AddImage(new QImage(image), image_name);
+        stick->SetSingleImage(image, image_name);
+        if(stick->view)
             stick->view->img_rect = CalcImgRect(stick->my_line, image.size());
-        }
         break;
     case StickData::TEXT:
         stick->text = text;
@@ -6000,6 +6078,7 @@ void MyView::MoveToFrame(Frame* frame){
     frame->SyncLayerEffects();
     UpdateIkOverlay(); // the new frame may have its own IK chains to mark
     entered_serial = edit_serial; // the refreshes above are no edit
+    emit SelectionChanged();
 }
 
 /// @details Called where a frame changes: at frame leave when edit_serial moved since it was
@@ -6567,27 +6646,31 @@ void MyView::ClearUndo(){
     undo_stack.clear();
 }
 /**
- * @details Renders the 50x50 preview icon of a library entry from its data record:
- * temporary stick view objects are built from the StickData, rendered on a throwaway
- * scene, then freed by that scene's destructor. This mirrors StickFigure::UpdateIcon()
- * for figures that no longer have a live view (the library holds pure data now).
+ * @details Temporary stick view objects are built from the StickData, rendered on a throwaway
+ * scene, then freed by that scene's destructor (the data outlives it: it is the caller's).
+ * This mirrors StickFigure::UpdateIcon() for data with no live view: library entries and the
+ * Variations tab's previews.
  */
-static QIcon RenderLibraryIcon(const StickFigureData &figure_data){
+QIcon RenderSticksIcon(const QList<StickData*> &sticks, const QRectF &source){
     QGraphicsScene icon_scene;
     QPixmap icon_pixmap(50,50);
     icon_pixmap.fill(Qt::white);
-    icon_scene.setSceneRect(my_rect->rect());
     icon_scene.setBackgroundBrush(QBrush(QColor(Qt::white)));
-    for(StickData *stick_data : figure_data.stick_list){
-        // the library is never "live": stick_data has no other view and never will,
-        // so wrapping it directly (without cloning it) steals the back-pointer from no one
+    for(StickData *stick_data : sticks){
+        // the caller's sticks have no other view and never will (see the header), so wrapping
+        // them directly (without cloning them) steals the back-pointer from no one
         StickGraphicsItem *render_view = new StickGraphicsItem(stick_data);
         render_view->setZValue(stick_data->z);
         render_view->br = render_view->UpdateBr(0);
         icon_scene.addItem(render_view); // the scene becomes the view's owner
     }
+    if(source.isEmpty())
+        icon_scene.setSceneRect(icon_scene.itemsBoundingRect().adjusted(-4, -4, 4, 4));
+    else
+        icon_scene.setSceneRect(source);
     QPainter painter(&icon_pixmap);
-    icon_scene.render(&painter);
+    icon_scene.render(&painter); // keeps the aspect ratio
+    painter.end();
     return QIcon(icon_pixmap);
 }
 /**
@@ -6716,7 +6799,7 @@ bool MyView::LoadLibrary(QString file_name, int mode){
         QListWidgetItem * added_item = new QListWidgetItem();
         added_item->setData(Qt::UserRole,QVariant::fromValue(figure_data));
         added_item->setData(Qt::DisplayRole,figure_data->name);
-        added_item->setIcon(RenderLibraryIcon(*figure_data));
+        added_item->setIcon(RenderSticksIcon(figure_data->stick_list, my_rect->rect()));
         my_current_library_widget->addItem(added_item);
     }
     return true;
@@ -6753,7 +6836,7 @@ StickFigure* MyView::AddStickFigureToLibrary(const QString &name){
             QListWidgetItem *added_item = new QListWidgetItem();
             added_item->setData(Qt::UserRole,QVariant::fromValue(figure_data));
             added_item->setData(Qt::DisplayRole,figure_data->name);
-            added_item->setIcon(RenderLibraryIcon(*figure_data));
+            added_item->setIcon(RenderSticksIcon(figure_data->stick_list, my_rect->rect()));
             my_current_library_widget->addItem(added_item);
             last_added = S;
         }
@@ -6771,7 +6854,7 @@ StickFigure* MyView::AddStickFigureToLibrary(const QString &name){
         QListWidgetItem * added_item = new QListWidgetItem();
         added_item->setData(Qt::UserRole,QVariant::fromValue(figure_data));
         added_item->setData(Qt::DisplayRole,figure_data->name);
-        added_item->setIcon(RenderLibraryIcon(*figure_data));
+        added_item->setIcon(RenderSticksIcon(figure_data->stick_list, my_rect->rect()));
         int new_idx = my_current_library_widget->currentRow()+1;
         my_current_library_widget->insertItem(new_idx,added_item);
         my_current_library_widget->clearSelection();

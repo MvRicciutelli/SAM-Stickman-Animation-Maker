@@ -183,7 +183,7 @@ void Animation::UpdateTab(int t){
     // e salta esplicitamente library_tab ovunque sia finito: un blind "removeTab(1)" ripetuto
     // la cancellava a sua volta appena veniva spinta in posizione 1 da un altro insertTab(1,...).
     for(int i = my_tab_widget->count() - 1; i >= 1; i--){
-        if(my_tab_widget->widget(i) == library_tab)
+        if(my_tab_widget->widget(i) == library_tab || my_tab_widget->widget(i) == variations_tab)
             continue;
         my_tab_widget->removeTab(i);
     }

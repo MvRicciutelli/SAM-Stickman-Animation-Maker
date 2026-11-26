@@ -183,6 +183,45 @@ public:
      */
     void DeleteStickFigure();
 
+    /**
+     * @brief The one way a variation is edited (the Variations tab): runs @p edit on figure
+     *        @p figure of the current frame AS DATA, then rebuilds the frame from that data through
+     *        the undo-restore path (RestoreFrameSnapshot()), as one undo step.
+     *
+     * Rebuilding instead of patching the live figure is what keeps every pointer honest: a
+     * variation can replace a stick's type or a whole figure's sticks, and the restore path is the
+     * one that already rebuilds views, handles, layer groups, total_sticks and the selection after
+     * every undo. Draw mode and vector mode are left first, as ConvertStick() does.
+     * @return false when @p figure is not in the current frame (nothing happens).
+     */
+    bool EditVariations(StickFigure *figure, const std::function<void(StickFigureData &)> &edit);
+
+    /**
+     * @brief EditVariations() on the selected stick (SingleSelectedStick()): @p edit gets that
+     *        stick's data copy, which stays the current stick.
+     * @return false with no single selected stick.
+     */
+    bool EditStickVariations(const std::function<void(StickData &)> &edit);
+
+    /**
+     * @brief The one stick "Copy sticks"/"Paste sticks" and the Variations tab act on.
+     * @return the current stick, or nullptr when there is none, a multi-selection is active, or
+     *         it is still being drawn (it joins stick_list only at the second click).
+     */
+    StickData *SingleSelectedStick() const;
+
+    /**
+     * @brief Deletes variation @p index of the selected stick; the last one deletes the stick
+     *        itself, as the Delete key does (a master: its whole layer when there are others).
+     */
+    void DeleteStickVariation(int index);
+
+    /**
+     * @brief Deletes variation @p index of the current figure; the last one deletes the layer
+     *        (DeleteStickFigure(), which keeps the frame's last layer).
+     */
+    void DeleteFigureVariation(int index);
+
     QPen    my_pen;   ///< current pen pushed onto newly drawn sticks and applied by SetGraphics()
     QBrush  my_brush; ///< current brush, same role as my_pen; both edited from widget.cpp's panels
     qint32  my_vertex_cap = StickData::CAP_ROUND; ///< StickData::VertexCap given to the vertices DRAWMULTI draws (branch vertices are always round)
@@ -1225,6 +1264,10 @@ signals:
     ///        active), and after every draw-local undo step; the draw panel rebuilds its layer rows.
     void FreehandLayersChanged();
 
+    /// @brief Fired when the current stick or figure may have changed (a canvas pick, a frame
+    ///        change, an undo/redo restore); the Variations tab rebuilds its lists from it.
+    void SelectionChanged();
+
 
     // QWidget interface
 protected:
@@ -1696,13 +1739,6 @@ private:
     StickData *PolySessionStick(qint32 wanted_type);
 
     /**
-     * @brief The one stick "Copy sticks"/"Paste sticks" act on.
-     * @return the current stick, or nullptr when there is none, a multi-selection is active, or
-     *         it is still being drawn (it joins stick_list only at the second click).
-     */
-    StickData *SingleSelectedStick() const;
-
-    /**
      * @brief Removes one stick (and its subtree) from the model, the scene and the
      *        frame's z-order list — the Delete-key path for a stick the code (not the
      *        user) picked: DRAWMULTI's Esc-cancel and the delete-last-vertex rule.
@@ -1922,5 +1958,14 @@ protected:
      */
     virtual void wheelEvent(QWheelEvent *event) override;
 };
+
+/**
+ * @brief Renders @p sticks into a 50x50 white icon (the layer, library and variation thumbnails).
+ * @param sticks pure-data sticks with no view of their own: each is wrapped in a throwaway view
+ *        (a live stick would have its view back-pointer stolen: pass CloneForRender() copies).
+ * @param source the scene rect to show; empty = the sticks' own bounds plus a margin, which is
+ *        what a single stick's thumbnail wants.
+ */
+QIcon RenderSticksIcon(const QList<StickData*> &sticks, const QRectF &source = QRectF());
 
 #endif // MYVIEW_H

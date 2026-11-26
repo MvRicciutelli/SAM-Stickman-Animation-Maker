@@ -47,8 +47,7 @@ control; `Widget::EditedXf()` picks the set they write. The flips are two check 
 one undo step (`SetTransformFlip()`). `refresh_transform_panel` (a `std::function` hook in
 `uiItems.h`, like `refresh_text_panel`) echoes the shown set under `QSignalBlocker` from
 `UpdateSliders()`. It also runs on a Local/Global switch. `Animation::UpdateTab()` inserts the tab
-after the type's own tabs. The image panel keeps only the image variants list and its
-swap/add/remove buttons. POLYGON has no "Polygon Editing" tab and TEXT no "Text Placement": every
+after the type's own tabs. The image panel keeps only the picture controls (variations live in the Variations tab). POLYGON has no "Polygon Editing" tab and TEXT no "Text Placement": every
 control in them was the transform.
 
 **The `img_*` fields are internal placement, not the user's.** Before v9, IMAGE, POLYGON and
@@ -154,7 +153,7 @@ were each checked to fail when reverted.
 `StoreUndo()`. It keeps `my_line`, the IK role/chain, the tree links, `pen` (colour,
 thickness, border brush) and `brush`, and is **destructive by spec**: it first drops
 everything only the old type reads (POLYGON/MULTILINE vertices, IMAGE/FREEHAND images —
-IMAGE's `img_list_widget` rows too — TEXT's `text`, and the internal `img_offset`/
+TEXT's `text`, and the internal `img_offset`/
 `img_angle_offset`/`img_*_scale` placement), then seeds the new type the way `DrawCmd()`
 seeds a fresh one (RECT/TAPER/TRAPEZOID widths from their sliders, MULTILINE's two endpoint
 widths from the pen). Two seeds are this function's own: a POLYGON starts as a **diamond

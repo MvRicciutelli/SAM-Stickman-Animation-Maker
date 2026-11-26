@@ -30,6 +30,7 @@ StickFigureData *StickFigureData::Clone() const
     copy->version = version;
     copy->name = name;
     copy->layer_options = layer_options;
+    copy->variations.CopyFrom(variations);
     for (StickData *source_stick : stick_list)
         copy->stick_list.append(source_stick->Clone());
     for (int i = 0; i < stick_list.count(); i++) {
@@ -93,6 +94,8 @@ QDataStream &operator<<(QDataStream &stream, const StickFigureData &figure_data)
     }
     if (figure_data.version >= 2)
         stream << figure_data.layer_options; // trailer: older records end with the sticks
+    if (figure_data.version >= 3)
+        WriteVariations(stream, figure_data.variations);
     return stream;
 }
 
@@ -162,6 +165,53 @@ QDataStream &operator>>(QDataStream &stream, StickFigureData &figure_data)
         stream >> figure_data.layer_options;
     else
         figure_data.layer_options = LayerOptions(); // v1: no options, all off
+    if (figure_data.version >= 3)
+        ReadVariations(stream, figure_data.variations);
+    // an IMAGE saved before v15 can hold several images: they become variations, which needs the
+    // tree rebuilt above (a variation's line is relative to its parent)
+    for (StickData *stick_data : figure_data.stick_list)
+        MigrateImageVariants(*stick_data);
     figure_data.version = StickFigureData::CURRENT_VERSION; // raised: the next save writes the trailer
     return stream;
+}
+
+/// @brief The lowest z among @p figure's sticks (0 for none): a variation's depths are relative to it.
+static double LowestZ(const StickFigureData &figure)
+{
+    double lowest = 0;
+    for (int i = 0; i < figure.stick_list.count(); i++)
+        lowest = i == 0 ? figure.stick_list[i]->z : qMin(lowest, double(figure.stick_list[i]->z));
+    return lowest;
+}
+
+/// @details Every type keeps its shape in coordinates relative to its line (normalized vertices,
+/// image placement, Stick Transforms), so moving the lines moves the whole drawing.
+StickFigureData *CaptureVariation(const StickFigureData &live)
+{
+    StickFigureData *snapshot = live.Clone();
+    snapshot->name.clear();
+    snapshot->layer_options = LayerOptions();
+    const QPointF origin = live.master_stick ? live.master_stick->my_line.p1() : QPointF();
+    const double base = LowestZ(live);
+    for (StickData *stick : snapshot->stick_list) {
+        stick->my_line.translate(-origin);
+        stick->z -= base;
+    }
+    return snapshot;
+}
+
+/// @details The sticks are swapped in from a clone, which then frees the old ones as it is deleted.
+void RestoreVariation(StickFigureData &live, const StickFigureData &snapshot)
+{
+    const QPointF origin = live.master_stick ? live.master_stick->my_line.p1() : QPointF();
+    const double base = LowestZ(live);
+    StickFigureData *incoming = snapshot.Clone();
+    for (StickData *stick : incoming->stick_list) {
+        stick->my_line.translate(origin);
+        stick->z += base;
+    }
+    live.stick_list.swap(incoming->stick_list);
+    qSwap(live.master_stick, incoming->master_stick);
+    qSwap(live.current_stick, incoming->current_stick);
+    delete incoming;
 }

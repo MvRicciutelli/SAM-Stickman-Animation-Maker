@@ -17,8 +17,7 @@ longer wrapped any call that reads it). `undoFlag` (Phase 4 follow-up) was
 the last: it guarded a double-free between `Frame::ClearFrame()` and
 `StickFigure::~StickFigure()`, both of which thought they owned stick
 cleanup. Fixed at the root instead of guarded: `~StickFigure()` now
-unconditionally owns cleanup (removes each stick from the scene, calls
-`RemoveImagesFromListWidget()`, deletes it — no flag needed since every
+unconditionally owns cleanup (removes each stick from the scene, deletes it — no flag needed since every
 remaining `StickFigure` is guaranteed live post-Phase-2b), and
 `ClearFrame()` no longer duplicates that work — it's a plain
 `qDeleteAll(stick_figures)`. Fixing this also closed a real, pre-existing
@@ -28,14 +27,9 @@ during `Animation::DeleteFrame()`'s teardown. See "Serialization" below
 for the data classes and their bridge functions.
 
 `stick.cpp` itself has been flag-free since Phase 1b: `~StickGraphicsItem`
-never touches `img_list_widget`; the code paths that delete a LIVE stick
-(`DeleteStick`, `Weld`, `CancelDrawing`, `~StickFigure`'s live branch) call
-`StickGraphicsItem::RemoveImagesFromListWidget()` explicitly instead — on
-the stick's own view, not just its children's (a real bug this refactor's
-retype surfaced and fixed: `DeleteStick()` called it for every child being
-swept away but not for the selected stick itself, leaking rows in
-`img_list_widget`; caught by the pre-existing
-`DeleteImageStickClearsImageListWidget` characterization test).
+never touches UI widgets. (The old image-variants list widget and its
+`RemoveImagesFromListWidget()` cleanup are gone; image sticks hold one image and
+variations are a data list, see `docs/ARCH_VARIATIONS.md`.)
 
 ### The second wave: dangling app-level globals (post-refactor safety sweep)
 

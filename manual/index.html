@@ -136,7 +136,7 @@ th { background:var(--panel); }
 <figure class="ba"><img src="images/shots/trapezoid-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/trapezoid-after.png" alt="After"><figcaption>Trapezoid with a narrow base and a wide top.</figcaption></figure>
 
 <h3>Image</h3>
-<p><img class="icon" src="images/drawimg.png" alt=""> <b>Image</b>: pick a picture file. SAM embeds it in the animation.</p>
+<p><img class="icon" src="images/drawimg.png" alt=""> <b>Image</b>: pick a picture file. SAM embeds it in the animation. To use more pictures for the same stick, add them as variations (see the Variations chapter).</p>
 
 <h3>Polygon</h3>
 <p><img class="icon" src="images/add_poly.png" alt=""> <b>Polygon</b>: click twice for the base stick. Then each click adds a vertex.</p>
@@ -432,6 +432,32 @@ th { background:var(--panel); }
 <li><b>Colorize</b>, <b>Blur</b> and <b>Pixelate</b>.</li>
 </ul>
 <p>Options belong to one frame. Inbetweens blend them. Check <b>Fast move</b> to hide the effects while you drag. This makes dragging faster.</p>
+
+<h2>Variations</h2>
+
+<h3>What a variation is</h3>
+<p>A variation is another version of the same stick or the same layer. You keep all versions in one place and show one at a time. Use them for different faces, hands, poses or pictures.</p>
+<p>Open the <b>Variations</b> tab. It is the last tab of the tools panel. It has two lists. The <b>Selected stick</b> list is on top. The <b>Selected stickfigure</b> list is below it.</p>
+<p>Each row shows a small preview and a name. The variation that is shown now is in bold.</p>
+
+<h3>Stick variations</h3>
+<p>Select one stick. Its variations appear in the top list. A variation can have a different type, style, picture, text or length. What hangs from the end of the stick moves with it.</p>
+<p>Image sticks use variations for their pictures. Older files that gave one image stick several pictures open with those pictures as variations.</p>
+
+<h3>Layer variations</h3>
+<p>Select a layer. Its variations appear in the bottom list. A layer variation is a whole set of sticks. SAM places it on the master stick of the layer. The layer name and the layer options stay the same for all variations.</p>
+
+<h3>Add, apply, delete</h3>
+<ul>
+<li><img class="icon" src="images/duplicate.png" alt=""> <b>Add</b> makes a copy of the shown variation. The copy becomes the shown one. On an image stick, SAM asks for a new picture. If you cancel, you get a plain copy.</li>
+<li><img class="icon" src="images/copystickfigure.png" alt=""> <b>Duplicate</b> copies the selected row. The copy goes after it and becomes the shown one.</li>
+<li><b>Apply</b> shows the selected row. You can also double-click a row.</li>
+<li><b>Rename</b>: select a row, type the new name in the name box, and click <b>Rename</b>. The name cannot be empty.</li>
+<li><b>Delete</b> removes the selected row. For a layer, the button is <img class="icon" src="images/removestickfigure.png" alt="">. If you delete the last variation, you delete the stick or the layer. A frame always keeps at least one layer.</li>
+<li>Right-click a row for <b>Apply</b>, <b>Duplicate</b>, <b>Rename...</b> and <b>Delete</b>.</li>
+</ul>
+<p>When you chop a stick or split a figure, both parts get a copy of the variations. When you weld two sticks, the first stick keeps its variations. When you link two layers, the first layer keeps its variations.</p>
+<p>Variations belong to one frame. A new frame gets a copy of them. You can undo everything you do here.</p>
 
 <h2>Animating</h2>
 

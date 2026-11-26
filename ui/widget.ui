@@ -3436,7 +3436,7 @@ QPushButton:pressed{
                   </widget>
                   <widget class="QWidget" name="advancedTab">
                    <property name="toolTip">
-                    <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;The images an image stick can switch between&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                    <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;The Stick Transform of the selected stick&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
                    </property>
                    <attribute name="title">
                     <string>Edit</string>
@@ -4246,169 +4246,6 @@ QPushButton:pressed{
                          </widget>
                         </item>
                         <item>
-                         <widget class="QListWidget" name="imgListWidget">
-                          <property name="sizePolicy">
-                           <sizepolicy hsizetype="Ignored" vsizetype="Expanding">
-                            <horstretch>0</horstretch>
-                            <verstretch>0</verstretch>
-                           </sizepolicy>
-                          </property>
-                          <property name="toolTip">
-                           <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;&lt;span style=&quot; font-weight:600;&quot;&gt;Stick Images List:&lt;/span&gt;&lt;/p&gt;&lt;p&gt;&lt;br/&gt;&lt;/p&gt;&lt;p&gt;Displays the images that can be loaded into the current stick node&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-                          </property>
-                          <property name="frameShape">
-                           <enum>QFrame::Panel</enum>
-                          </property>
-                          <property name="frameShadow">
-                           <enum>QFrame::Raised</enum>
-                          </property>
-                          <property name="midLineWidth">
-                           <number>1</number>
-                          </property>
-                         </widget>
-                        </item>
-                        <item>
-                         <widget class="QFrame" name="frame_44">
-                          <property name="frameShape">
-                           <enum>QFrame::StyledPanel</enum>
-                          </property>
-                          <property name="frameShadow">
-                           <enum>QFrame::Raised</enum>
-                          </property>
-                          <layout class="QHBoxLayout" name="horizontalLayout_50">
-                           <item>
-                            <widget class="QPushButton" name="setImgBtn">
-                             <property name="minimumSize">
-                              <size>
-                               <width>25</width>
-                               <height>25</height>
-                              </size>
-                             </property>
-                             <property name="maximumSize">
-                              <size>
-                               <width>50</width>
-                               <height>50</height>
-                              </size>
-                             </property>
-                             <property name="toolTip">
-                              <string>Change the displayed image with the one selected</string>
-                             </property>
-                             <property name="styleSheet">
-                              <string notr="true">QPushButton {
-        qproperty-icon: url(&quot; &quot;); /* empty image */
-        qproperty-iconSize: 16px 16px; /* space for the background image */
-        image: url(:/resources/switchimg_00001.png);
-        width: 50px;
-        height: 50px;
-        background-repeat: no-repeat;
-    	border: 0px solid #5A5A5A;
-    }
-    QPushButton:hover{
-        image: url(:/resources/switchimg_00002.png);
-        background-repeat: no-repeat;
-    	background-color: rgb(25, 25, 25)
-    }
-    QPushButton:pressed{
-        image: url(:/resources/switchimg_00003.png);
-        background-repeat: no-repeat;
-    }
-    </string>
-                             </property>
-                             <property name="text">
-                              <string/>
-                             </property>
-                            </widget>
-                           </item>
-                           <item>
-                            <widget class="QPushButton" name="addImgBtn">
-                             <property name="minimumSize">
-                              <size>
-                               <width>25</width>
-                               <height>25</height>
-                              </size>
-                             </property>
-                             <property name="maximumSize">
-                              <size>
-                               <width>50</width>
-                               <height>50</height>
-                              </size>
-                             </property>
-                             <property name="toolTip">
-                              <string>Add an image file to the list</string>
-                             </property>
-                             <property name="styleSheet">
-                              <string notr="true">QPushButton {
-        qproperty-icon: url(&quot; &quot;); /* empty image */
-        qproperty-iconSize: 16px 16px; /* space for the background image */
-        image: url(:/resources/openimg_00001.png);
-        width: 50px;
-        height: 50px;
-        background-repeat: no-repeat;
-    	border: 0px solid #5A5A5A;
-    }
-    QPushButton:hover{
-        image: url(:/resources/openimg_00002.png);
-        background-repeat: no-repeat;
-    	background-color: rgb(25, 25, 25)
-    }
-    QPushButton:pressed{
-        image: url(:/resources/openimg_00003.png);
-        background-repeat: no-repeat;
-    }
-    </string>
-                             </property>
-                             <property name="text">
-                              <string/>
-                             </property>
-                            </widget>
-                           </item>
-                           <item>
-                            <widget class="QPushButton" name="removeImgBtn">
-                             <property name="minimumSize">
-                              <size>
-                               <width>25</width>
-                               <height>25</height>
-                              </size>
-                             </property>
-                             <property name="maximumSize">
-                              <size>
-                               <width>50</width>
-                               <height>50</height>
-                              </size>
-                             </property>
-                             <property name="toolTip">
-                              <string>Remove selected image from the list</string>
-                             </property>
-                             <property name="styleSheet">
-                              <string notr="true">QPushButton {
-        qproperty-icon: url(&quot; &quot;); /* empty image */
-        qproperty-iconSize: 16px 16px; /* space for the background image */
-        image: url(:/resources/removeimg_00001.png);
-        width: 50px;
-        height: 50px;
-        background-repeat: no-repeat;
-    	border: 0px solid #5A5A5A;
-    }
-    QPushButton:hover{
-        image: url(:/resources/removeimg_00002.png);
-        background-repeat: no-repeat;
-    	background-color: rgb(25, 25, 25)
-    }
-    QPushButton:pressed{
-        image: url(:/resources/removeimg_00003.png);
-        background-repeat: no-repeat;
-    }
-    </string>
-                             </property>
-                             <property name="text">
-                              <string/>
-                             </property>
-                            </widget>
-                           </item>
-                          </layout>
-                         </widget>
-                        </item>
-                        <item>
                          <spacer name="verticalSpacer_4">
                           <property name="orientation">
                            <enum>Qt::Vertical</enum>
@@ -4924,6 +4761,519 @@ QPushButton:pressed{
                         </widget>
                        </item>
                       </layout>
+                     </widget>
+                    </item>
+                   </layout>
+                  </widget>
+                  <widget class="QWidget" name="variationsTab">
+                   <property name="toolTip">
+                    <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Alternative looks of the selected stick and of the selected stickfigure layer&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                   </property>
+                   <attribute name="title">
+                    <string>Variations</string>
+                   </attribute>
+                   <layout class="QVBoxLayout" name="variationsTabLayout">
+                    <item>
+                     <widget class="QSplitter" name="variationsSplitter">
+                      <property name="orientation">
+                       <enum>Qt::Vertical</enum>
+                      </property>
+                      <widget class="QGroupBox" name="stickVariationsBox">
+                       <property name="title">
+                        <string>Selected stick</string>
+                       </property>
+                       <layout class="QVBoxLayout" name="stickVariationsLayout">
+                        <item>
+                         <widget class="QListWidget" name="stickVariationList">
+                          <property name="contextMenuPolicy">
+                           <enum>Qt::CustomContextMenu</enum>
+                          </property>
+                          <property name="toolTip">
+                           <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;&lt;span style=&quot; font-weight:600;&quot;&gt;Stick variations&lt;/span&gt;&lt;/p&gt;&lt;p&gt;The alternative looks of the selected stick (shape, style, image, text, length...). The shown one is in bold. Right click a row to apply, duplicate, rename or delete it.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                          </property>
+                          <property name="alternatingRowColors">
+                           <bool>true</bool>
+                          </property>
+                          <property name="iconSize">
+                           <size>
+                            <width>50</width>
+                            <height>50</height>
+                           </size>
+                          </property>
+                         </widget>
+                        </item>
+                        <item>
+                         <widget class="QFrame" name="stickVariationButtons">
+                          <property name="frameShape">
+                           <enum>QFrame::StyledPanel</enum>
+                          </property>
+                          <property name="frameShadow">
+                           <enum>QFrame::Raised</enum>
+                          </property>
+                          <layout class="QHBoxLayout" name="stickVariationButtonsLayout">
+                           <item>
+                            <widget class="QPushButton" name="addStickVariationBtn">
+                             <property name="minimumSize">
+                              <size>
+                               <width>25</width>
+                               <height>25</height>
+                              </size>
+                             </property>
+                             <property name="maximumSize">
+                              <size>
+                               <width>50</width>
+                               <height>50</height>
+                              </size>
+                             </property>
+                             <property name="toolTip">
+                              <string>Add stick variation: a copy of the shown one, which becomes the shown one (an image stick also asks for a new picture)</string>
+                             </property>
+                             <property name="styleSheet">
+                              <string notr="true">QPushButton {
+                                   qproperty-icon: url(&quot; &quot;); /* empty image */
+                                   qproperty-iconSize: 16px 16px; /* space for the background image */
+                                   image: url(:/resources/duplicate_00001.png);
+                                   width: 50px;
+                                   height: 50px;
+                                   background-repeat: no-repeat;
+                               	border: 0px solid #5A5A5A;
+                               }
+                               QPushButton:hover{
+                                   image: url(:/resources/duplicate_00002.png);
+                                   background-repeat: no-repeat;
+                               	background-color: rgb(25, 25, 25)
+                               }
+                               QPushButton:pressed{
+                                   image: url(:/resources/duplicate_00003.png);
+                                   background-repeat: no-repeat;
+                               }
+                               </string>
+                             </property>
+                             <property name="text">
+                              <string/>
+                             </property>
+                            </widget>
+                           </item>
+                           <item>
+                            <widget class="QPushButton" name="applyStickVariationBtn">
+                             <property name="minimumSize">
+                              <size>
+                               <width>25</width>
+                               <height>25</height>
+                              </size>
+                             </property>
+                             <property name="maximumSize">
+                              <size>
+                               <width>50</width>
+                               <height>50</height>
+                              </size>
+                             </property>
+                             <property name="toolTip">
+                              <string>Apply stick variation: show the selected one</string>
+                             </property>
+                             <property name="styleSheet">
+                              <string notr="true">QPushButton {
+                                   qproperty-icon: url(&quot; &quot;); /* empty image */
+                                   qproperty-iconSize: 16px 16px; /* space for the background image */
+                                   image: url(:/resources/switchimg_00001.png);
+                                   width: 50px;
+                                   height: 50px;
+                                   background-repeat: no-repeat;
+                               	border: 0px solid #5A5A5A;
+                               }
+                               QPushButton:hover{
+                                   image: url(:/resources/switchimg_00002.png);
+                                   background-repeat: no-repeat;
+                               	background-color: rgb(25, 25, 25)
+                               }
+                               QPushButton:pressed{
+                                   image: url(:/resources/switchimg_00003.png);
+                                   background-repeat: no-repeat;
+                               }
+                               </string>
+                             </property>
+                             <property name="text">
+                              <string/>
+                             </property>
+                            </widget>
+                           </item>
+                           <item>
+                            <widget class="QPushButton" name="duplicateStickVariationBtn">
+                             <property name="minimumSize">
+                              <size>
+                               <width>25</width>
+                               <height>25</height>
+                              </size>
+                             </property>
+                             <property name="maximumSize">
+                              <size>
+                               <width>50</width>
+                               <height>50</height>
+                              </size>
+                             </property>
+                             <property name="toolTip">
+                              <string>Duplicate stick variation: a copy of the selected one, inserted after it and shown</string>
+                             </property>
+                             <property name="styleSheet">
+                              <string notr="true">QPushButton {
+                                   qproperty-icon: url(&quot; &quot;); /* empty image */
+                                   qproperty-iconSize: 16px 16px; /* space for the background image */
+                                   image: url(:/resources/copystickfigure_00001.png);
+                                   width: 50px;
+                                   height: 50px;
+                                   background-repeat: no-repeat;
+                               	border: 0px solid #5A5A5A;
+                               }
+                               QPushButton:hover{
+                                   image: url(:/resources/copystickfigure_00002.png);
+                                   background-repeat: no-repeat;
+                               	background-color: rgb(25, 25, 25)
+                               }
+                               QPushButton:pressed{
+                                   image: url(:/resources/copystickfigure_00003.png);
+                                   background-repeat: no-repeat;
+                               }
+                               </string>
+                             </property>
+                             <property name="text">
+                              <string/>
+                             </property>
+                            </widget>
+                           </item>
+                           <item>
+                            <widget class="QPushButton" name="deleteStickVariationBtn">
+                             <property name="minimumSize">
+                              <size>
+                               <width>25</width>
+                               <height>25</height>
+                              </size>
+                             </property>
+                             <property name="maximumSize">
+                              <size>
+                               <width>50</width>
+                               <height>50</height>
+                              </size>
+                             </property>
+                             <property name="toolTip">
+                              <string>Delete stick variation: deleting the last one deletes the stick</string>
+                             </property>
+                             <property name="styleSheet">
+                              <string notr="true">QPushButton {
+                                   qproperty-icon: url(&quot; &quot;); /* empty image */
+                                   qproperty-iconSize: 16px 16px; /* space for the background image */
+                                   image: url(:/resources/removeimg_00001.png);
+                                   width: 50px;
+                                   height: 50px;
+                                   background-repeat: no-repeat;
+                               	border: 0px solid #5A5A5A;
+                               }
+                               QPushButton:hover{
+                                   image: url(:/resources/removeimg_00002.png);
+                                   background-repeat: no-repeat;
+                               	background-color: rgb(25, 25, 25)
+                               }
+                               QPushButton:pressed{
+                                   image: url(:/resources/removeimg_00003.png);
+                                   background-repeat: no-repeat;
+                               }
+                               </string>
+                             </property>
+                             <property name="text">
+                              <string/>
+                             </property>
+                            </widget>
+                           </item>
+                          </layout>
+                         </widget>
+                        </item>
+                        <item>
+                         <widget class="QFrame" name="stickVariationRename">
+                          <layout class="QHBoxLayout" name="stickVariationRenameLayout">
+                           <property name="leftMargin">
+                            <number>0</number>
+                           </property>
+                           <property name="topMargin">
+                            <number>0</number>
+                           </property>
+                           <property name="rightMargin">
+                            <number>0</number>
+                           </property>
+                           <property name="bottomMargin">
+                            <number>0</number>
+                           </property>
+                           <item>
+                            <widget class="QLineEdit" name="stickVariationNameEdit">
+                             <property name="toolTip">
+                              <string>New name for the selected variation</string>
+                             </property>
+                             <property name="placeholderText">
+                              <string>variation name...</string>
+                             </property>
+                            </widget>
+                           </item>
+                           <item>
+                            <widget class="QPushButton" name="renameStickVariationBtn">
+                             <property name="toolTip">
+                              <string>Rename the selected variation with the name typed beside</string>
+                             </property>
+                             <property name="text">
+                              <string>Rename</string>
+                             </property>
+                            </widget>
+                           </item>
+                          </layout>
+                         </widget>
+                        </item>
+                       </layout>
+                      </widget>
+                      <widget class="QGroupBox" name="figureVariationsBox">
+                       <property name="title">
+                        <string>Selected stickfigure</string>
+                       </property>
+                       <layout class="QVBoxLayout" name="figureVariationsLayout">
+                        <item>
+                         <widget class="QListWidget" name="figureVariationList">
+                          <property name="contextMenuPolicy">
+                           <enum>Qt::CustomContextMenu</enum>
+                          </property>
+                          <property name="toolTip">
+                           <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;&lt;span style=&quot; font-weight:600;&quot;&gt;Stickfigure variations&lt;/span&gt;&lt;/p&gt;&lt;p&gt;The alternative stick trees of the selected layer, placed on its master stick. The shown one is in bold. Right click a row to apply, duplicate, rename or delete it.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                          </property>
+                          <property name="alternatingRowColors">
+                           <bool>true</bool>
+                          </property>
+                          <property name="iconSize">
+                           <size>
+                            <width>50</width>
+                            <height>50</height>
+                           </size>
+                          </property>
+                         </widget>
+                        </item>
+                        <item>
+                         <widget class="QFrame" name="figureVariationButtons">
+                          <property name="frameShape">
+                           <enum>QFrame::StyledPanel</enum>
+                          </property>
+                          <property name="frameShadow">
+                           <enum>QFrame::Raised</enum>
+                          </property>
+                          <layout class="QHBoxLayout" name="figureVariationButtonsLayout">
+                           <item>
+                            <widget class="QPushButton" name="addFigureVariationBtn">
+                             <property name="minimumSize">
+                              <size>
+                               <width>25</width>
+                               <height>25</height>
+                              </size>
+                             </property>
+                             <property name="maximumSize">
+                              <size>
+                               <width>50</width>
+                               <height>50</height>
+                              </size>
+                             </property>
+                             <property name="toolTip">
+                              <string>Add stickfigure variation: a copy of the shown one, which becomes the shown one</string>
+                             </property>
+                             <property name="styleSheet">
+                              <string notr="true">QPushButton {
+                                   qproperty-icon: url(&quot; &quot;); /* empty image */
+                                   qproperty-iconSize: 16px 16px; /* space for the background image */
+                                   image: url(:/resources/duplicate_00001.png);
+                                   width: 50px;
+                                   height: 50px;
+                                   background-repeat: no-repeat;
+                               	border: 0px solid #5A5A5A;
+                               }
+                               QPushButton:hover{
+                                   image: url(:/resources/duplicate_00002.png);
+                                   background-repeat: no-repeat;
+                               	background-color: rgb(25, 25, 25)
+                               }
+                               QPushButton:pressed{
+                                   image: url(:/resources/duplicate_00003.png);
+                                   background-repeat: no-repeat;
+                               }
+                               </string>
+                             </property>
+                             <property name="text">
+                              <string/>
+                             </property>
+                            </widget>
+                           </item>
+                           <item>
+                            <widget class="QPushButton" name="applyFigureVariationBtn">
+                             <property name="minimumSize">
+                              <size>
+                               <width>25</width>
+                               <height>25</height>
+                              </size>
+                             </property>
+                             <property name="maximumSize">
+                              <size>
+                               <width>50</width>
+                               <height>50</height>
+                              </size>
+                             </property>
+                             <property name="toolTip">
+                              <string>Apply stickfigure variation: show the selected one</string>
+                             </property>
+                             <property name="styleSheet">
+                              <string notr="true">QPushButton {
+                                   qproperty-icon: url(&quot; &quot;); /* empty image */
+                                   qproperty-iconSize: 16px 16px; /* space for the background image */
+                                   image: url(:/resources/switchimg_00001.png);
+                                   width: 50px;
+                                   height: 50px;
+                                   background-repeat: no-repeat;
+                               	border: 0px solid #5A5A5A;
+                               }
+                               QPushButton:hover{
+                                   image: url(:/resources/switchimg_00002.png);
+                                   background-repeat: no-repeat;
+                               	background-color: rgb(25, 25, 25)
+                               }
+                               QPushButton:pressed{
+                                   image: url(:/resources/switchimg_00003.png);
+                                   background-repeat: no-repeat;
+                               }
+                               </string>
+                             </property>
+                             <property name="text">
+                              <string/>
+                             </property>
+                            </widget>
+                           </item>
+                           <item>
+                            <widget class="QPushButton" name="duplicateFigureVariationBtn">
+                             <property name="minimumSize">
+                              <size>
+                               <width>25</width>
+                               <height>25</height>
+                              </size>
+                             </property>
+                             <property name="maximumSize">
+                              <size>
+                               <width>50</width>
+                               <height>50</height>
+                              </size>
+                             </property>
+                             <property name="toolTip">
+                              <string>Duplicate stickfigure variation: a copy of the selected one, inserted after it and shown</string>
+                             </property>
+                             <property name="styleSheet">
+                              <string notr="true">QPushButton {
+                                   qproperty-icon: url(&quot; &quot;); /* empty image */
+                                   qproperty-iconSize: 16px 16px; /* space for the background image */
+                                   image: url(:/resources/copystickfigure_00001.png);
+                                   width: 50px;
+                                   height: 50px;
+                                   background-repeat: no-repeat;
+                               	border: 0px solid #5A5A5A;
+                               }
+                               QPushButton:hover{
+                                   image: url(:/resources/copystickfigure_00002.png);
+                                   background-repeat: no-repeat;
+                               	background-color: rgb(25, 25, 25)
+                               }
+                               QPushButton:pressed{
+                                   image: url(:/resources/copystickfigure_00003.png);
+                                   background-repeat: no-repeat;
+                               }
+                               </string>
+                             </property>
+                             <property name="text">
+                              <string/>
+                             </property>
+                            </widget>
+                           </item>
+                           <item>
+                            <widget class="QPushButton" name="deleteFigureVariationBtn">
+                             <property name="minimumSize">
+                              <size>
+                               <width>25</width>
+                               <height>25</height>
+                              </size>
+                             </property>
+                             <property name="maximumSize">
+                              <size>
+                               <width>50</width>
+                               <height>50</height>
+                              </size>
+                             </property>
+                             <property name="toolTip">
+                              <string>Delete stickfigure variation: deleting the last one deletes the layer</string>
+                             </property>
+                             <property name="styleSheet">
+                              <string notr="true">QPushButton {
+                                   qproperty-icon: url(&quot; &quot;); /* empty image */
+                                   qproperty-iconSize: 16px 16px; /* space for the background image */
+                                   image: url(:/resources/removestickfigure_00001.png);
+                                   width: 50px;
+                                   height: 50px;
+                                   background-repeat: no-repeat;
+                               	border: 0px solid #5A5A5A;
+                               }
+                               QPushButton:hover{
+                                   image: url(:/resources/removestickfigure_00002.png);
+                                   background-repeat: no-repeat;
+                               	background-color: rgb(25, 25, 25)
+                               }
+                               QPushButton:pressed{
+                                   image: url(:/resources/removestickfigure_00003.png);
+                                   background-repeat: no-repeat;
+                               }
+                               </string>
+                             </property>
+                             <property name="text">
+                              <string/>
+                             </property>
+                            </widget>
+                           </item>
+                          </layout>
+                         </widget>
+                        </item>
+                        <item>
+                         <widget class="QFrame" name="figureVariationRename">
+                          <layout class="QHBoxLayout" name="figureVariationRenameLayout">
+                           <property name="leftMargin">
+                            <number>0</number>
+                           </property>
+                           <property name="topMargin">
+                            <number>0</number>
+                           </property>
+                           <property name="rightMargin">
+                            <number>0</number>
+                           </property>
+                           <property name="bottomMargin">
+                            <number>0</number>
+                           </property>
+                           <item>
+                            <widget class="QLineEdit" name="figureVariationNameEdit">
+                             <property name="toolTip">
+                              <string>New name for the selected variation</string>
+                             </property>
+                             <property name="placeholderText">
+                              <string>variation name...</string>
+                             </property>
+                            </widget>
+                           </item>
+                           <item>
+                            <widget class="QPushButton" name="renameFigureVariationBtn">
+                             <property name="toolTip">
+                              <string>Rename the selected variation with the name typed beside</string>
+                             </property>
+                             <property name="text">
+                              <string>Rename</string>
+                             </property>
+                            </widget>
+                           </item>
+                          </layout>
+                         </widget>
+                        </item>
+                       </layout>
+                      </widget>
                      </widget>
                     </item>
                    </layout>

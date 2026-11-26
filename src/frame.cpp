@@ -386,8 +386,8 @@ void Frame::UpdateRender(){
 }
 /**
  * @details Since Phase 4 removed undoFlag, this is a plain qDeleteAll: ~StickFigure()
- * is now the single, unconditional owner of stick cleanup (scene removal,
- * img_list_widget entries, the sticks themselves), so there is nothing left for this
+ * is now the single, unconditional owner of stick cleanup (scene removal and the
+ * sticks themselves), so there is nothing left for this
  * function to duplicate.
  */
 void Frame::ClearFrame(){

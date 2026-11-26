@@ -109,3 +109,28 @@ QDataStream &operator>>(QDataStream &stream, FrameData &frame_data)
     }
     return stream;
 }
+
+/// @details The old sticks are taken out BEFORE the edit can free them, so total_sticks never holds
+/// a dangling pointer, not even one compared by value.
+bool EditFigureInFrame(FrameData &frame, int figure_index,
+                       const std::function<void(StickFigureData &)> &edit)
+{
+    StickFigureData *figure = frame.stick_figures.value(figure_index, nullptr);
+    if (figure == nullptr)
+        return false;
+    int position = frame.total_sticks.count();
+    for (int i = frame.total_sticks.count() - 1; i >= 0; i--) {
+        if (figure->stick_list.contains(frame.total_sticks[i])) {
+            frame.total_sticks.removeAt(i);
+            position = i; // walking down: ends on the first one
+        }
+    }
+    position = qMin(position, int(frame.total_sticks.count()));
+    edit(*figure);
+    for (int i = 0; i < figure->stick_list.count(); i++)
+        frame.total_sticks.insert(position + i, figure->stick_list[i]);
+    for (int i = 0; i < frame.total_sticks.count(); i++)
+        frame.total_sticks[i]->order = i;
+    frame.num_of_items = frame.total_sticks.count();
+    return true;
+}

@@ -17,7 +17,6 @@ bool StickGraphicsItem::show_frozen_handles = false;
 // `offscreen_render` era write-only da quando il marcatore IK si dipinge in
 // MyView::drawForeground() (mai nelle render scene): rimosso
 extern QGraphicsRectItem* my_rect;
-extern QListWidget* img_list_widget;
 extern int handle_size;
 extern MyView *V;
 // nota flag sweep: qui c'erano anche `extern QPixmap * image_draw_buffer` (mai usato in
@@ -77,25 +76,6 @@ StickGraphicsItem::~StickGraphicsItem(){
         data->view = nullptr;
     delete stick_handle[0] ;
     delete stick_handle[1] ;
-}
-/**
- * @details Called right before a LIVE stick's view is detached (DeleteStick, Weld,
- * CancelDrawing, FramePresenter::DetachView()): empties the rows this stick's images
- * occupy in the image list widget, which mirrors the on-screen selected IMAGE stick.
- * Scratch deletions (undo/copy/library buffers never have a view at all) and render
- * clones (onion skins, icons, preview/export — see below) simply never call it.
- */
-void StickGraphicsItem::RemoveImagesFromListWidget(){
-    if(data->stick_type != StickData::IMAGE)
-        return;
-    // takeItem(0) una volta per immagine: le righe scalano ad ogni rimozione, quindi
-    // prendere gli indici 0,1,2,... saltava una riga sì e una no (con N>=2 immagini metà
-    // delle voci restava orfana nel widget); delete su un takeItem oltre l'ultima riga
-    // è un delete nullptr, innocuo
-    for(int j = 0; j < data->stick_img_list.count(); j++)
-    {
-        delete img_list_widget->takeItem(0);
-    }
 }
 /// @details Centerline with per-vertex quadratic corner smoothing: a vertex with
 /// curvature c trades its sharp angle for a quadratic curve entering/leaving at
@@ -2439,55 +2419,6 @@ void StickGraphicsItem::Scale(float scale_factor){
             child->my_line.translate(-DX,-DY);
             if(child->view)
                 child->view->Refresh(1);
-        }
-    }
-}
-void StickGraphicsItem::AddImage(QImage* img_to_add, QString name){
-    data->stick_img_list.append(img_to_add);
-    data->stick_img = img_to_add;
-    QListWidgetItem * addedItem = new QListWidgetItem();
-    QVariant newData(QVariant::fromValue(img_to_add));
-    addedItem->setData(Qt::UserRole,newData);
-    addedItem->setData(Qt::DisplayRole,name);
-    addedItem->setIcon(QIcon(QPixmap::fromImage(*img_to_add)));
-    data->img_name_list.append(name);
-    img_list_widget->addItem(addedItem);
-    PopulateImageListWidget();
-}
-void StickGraphicsItem::RemoveImgFromList(int idx){
-    if(idx < 0 || idx >= data->stick_img_list.length()) // nessuna riga selezionata nel widget: currentRow() torna -1
-        return;
-    if(data->stick_type == StickData::IMAGE){
-        if(data->stick_img_list.length()>1){
-            QImage* to_remove = data->stick_img_list[idx];
-            data->stick_img_list.removeAt(idx);
-            data->img_name_list.removeAt(idx);
-            QListWidgetItem * itemToRemove = img_list_widget->takeItem(idx);
-            if(to_remove== data->stick_img)
-                data->stick_img = data->stick_img_list[0];
-            delete itemToRemove;
-            delete to_remove;
-
-            PopulateImageListWidget();
-        }
-    }
-
-
-}
-void StickGraphicsItem::PopulateImageListWidget(){
-
-    if(data->stick_type == StickData::IMAGE){
-        img_list_widget->clear();
-        int j = 0;
-        for(QImage* img:data->stick_img_list)
-        {
-            QListWidgetItem * addedItem = new QListWidgetItem();
-            QVariant newData(QVariant::fromValue(img));
-            addedItem->setData(Qt::UserRole,newData);
-            addedItem->setData(Qt::DisplayRole,data->img_name_list[j]);
-            addedItem->setIcon(QIcon(QPixmap::fromImage(*img)));
-            img_list_widget->addItem(addedItem);
-            j++;
         }
     }
 }

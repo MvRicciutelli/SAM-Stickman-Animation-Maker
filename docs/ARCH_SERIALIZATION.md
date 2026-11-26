@@ -7,7 +7,7 @@ File > Load StickFigure and `Widget::DetectLibraries()` accept both; saves write
 Since refactor Phase 1a/2a/2b/2c, every layer's persistent state lives in a
 `*Data` class with no scene/widget dependency, mirroring the live class it
 was extracted from:
-- `StickData` (`stickdata.h/cpp`) — position, type, image list, the
+- `StickData` (`stickdata.h/cpp`) — position, type, image list (one image for IMAGE), the
   figure-tree `parent`/`children` pointers (typed `StickData*`), and (since
   Phase 2c) the non-owning `StickGraphicsItem *view` back-pointer. No
   `QGraphicsItem` base — see "Data model" above for the full split.
@@ -43,11 +43,20 @@ loads unchanged. `Animation::LoadAnimation()` resets `version` to the current
 format after reading, so re-saving an old file writes a complete current
 one rather than an old header with new content.
 
+### Variations trailers (`docs/ARCH_VARIATIONS.md`)
+
+`StickData` v15 and `StickFigureData` v3 each end with a variation list (`WriteVariations()`/
+`ReadVariations()`, `variations.h`): `qint32` count (0 = implicit), `qint32` active, then per entry
+the name, a `bool` has-snapshot and the snapshot's own record. The reader sanitizes (untrusted file)
+and drops a truncated list, keeping the live record. IMAGE still streams its image list, now with
+count 1. A file before v15 with several images is migrated at load by `MigrateImageVariants()`, called
+from `StickFigureData::operator>>` once the tree exists (the images become variations).
+
 ### Files from a newer version are refused, not misread
 
 Three versions are on the wire and each is checked: the `.sam` header
-(`Animation::CURRENT_VERSION`, 3), `StickFigureData::version` (1) and `StickData::version`
-(`StickData::CURRENT_VERSION`, 14). `FrameData` has none. **Raising a format means raising its
+(`Animation::CURRENT_VERSION`, 3), `StickFigureData::version` (3) and `StickData::version`
+(`StickData::CURRENT_VERSION`, 15). `FrameData` has none. **Raising a format means raising its
 `CURRENT_VERSION` constant** — the in-class default of `version` is that constant, so a writer
 and the reader's limit cannot drift apart. The stick record is the one that matters most: it
 went 2→11 while the file header stayed at 3, so a newer build's `.sam` can hold a too-new

@@ -87,7 +87,7 @@ top-level items and are not affected by the effect.
   the group.
 - `~StickFigure()` deletes the group AFTER the views. A `QGraphicsItem` deletes its children, so the
   other order would destroy the views behind the stick loop's back, which then skips
-  `RemoveImagesFromListWidget()` and `DetachView()` for them.
+  `DetachView()` for them.
 - Turning the options off is `StickFigure::DropLayerGroup()`: it moves every child back to top level (`setParentItem(nullptr)` keeps it in
   the scene) BEFORE the group is deleted, for the same reason. The loop is
   `while(!childItems().isEmpty()) childItems().constFirst()->setParentItem(nullptr);`, never a loop

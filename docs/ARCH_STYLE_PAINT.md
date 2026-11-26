@@ -87,7 +87,7 @@ alone, with no code:
 - So did the vertical size policies that forbid shrinking below the preferred size
   (*Minimum*, *MinimumExpanding*): the Fill colour picker's row (`frame_22`), the Depth
   group, and every top-bar container.
-- The lists (layers, library, image list) have a layout stretch of 1. A stretched item counts
+- The lists (layers, library, variations) have a layout stretch of 1. A stretched item counts
   at its minimum when space is short (`QLayoutStruct::smartSizeHint`), so lists give way
   before buttons.
 - The onion-skin icon in the top bar is a `QLabel`, and `image:` scales on a label too

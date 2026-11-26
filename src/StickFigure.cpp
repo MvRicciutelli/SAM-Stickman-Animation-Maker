@@ -107,10 +107,8 @@ StickFigure::~StickFigure()
 {
     for(StickData* s: stick_list)
     {
-        if(s->view){
-            s->view->RemoveImagesFromListWidget();
+        if(s->view)
             FramePresenter::DetachView(s,scene);
-        }
         delete s;
     }
     delete layer_group; // after the views: a QGraphicsItem deletes the children it still has
@@ -374,7 +372,6 @@ void StickFigure::CancelDrawing()
         current_stick = parent_buffer;
     }
     if(stick_buffer->view){
-        stick_buffer->view->RemoveImagesFromListWidget(); // stick vivo (già mostrato durante il disegno)
         FramePresenter::DetachView(stick_buffer,scene);
     }
     delete stick_buffer;
@@ -473,7 +470,6 @@ void StickFigure::DeleteStick(int idx)
             ClearIkChain(start_to_clear);
     }
     if(selectedStick->view){
-        selectedStick->view->RemoveImagesFromListWidget(); // stick vivo: aggiorna la UI prima di distruggerlo
         FramePresenter::DetachView(selectedStick,scene);
     }
     if(selectedStick == master_stick)
@@ -499,8 +495,6 @@ void StickFigure::DeleteStick(int idx)
                 parent->children.removeAt(removefromparentIdx);
             parent = parent->parent; // update parent pointer
         }
-        if(childStick->view)
-            childStick->view->RemoveImagesFromListWidget(); // stick vivo: aggiorna la UI prima di distruggerlo
         delete childStick;
     }
     // epura lo stick dalla lista sticklist
@@ -514,8 +508,6 @@ void StickFigure::DeleteStick(int idx)
             parent->children.removeAt(removefromparentIdx);
         parent                  = parent->parent;
     }
-    if(selectedStick->view)
-        selectedStick->view->RemoveImagesFromListWidget(); // stick vivo: aggiorna la UI prima di distruggerlo
     delete selectedStick; // distruggi l'oggetto
     line_buffer = QLineF(); // svuota linebuffer
 
@@ -536,6 +528,7 @@ StickFigureData *ExtractStickFigureData(const StickFigure &source_figure)
     data->version = source_figure.version;
     data->name = source_figure.name;
     data->layer_options = source_figure.layer_options;
+    data->variations.CopyFrom(source_figure.variations);
     for (StickData *live_stick : source_figure.stick_list)
         data->stick_list.append(live_stick->Clone());
     for (int i = 0; i < source_figure.stick_list.count(); i++) {
@@ -593,6 +586,7 @@ void PopulateLiveStickFigure(StickFigure *target_figure, const StickFigureData &
     target_figure->version = source_data.version;
     target_figure->name = source_data.name;
     target_figure->layer_options = source_data.layer_options;
+    target_figure->variations.CopyFrom(source_data.variations);
     for (StickData *source_stick : source_data.stick_list) {
         StickData *live_stick = source_stick->Clone();
         target_figure->stick_list.append(live_stick);
@@ -773,7 +767,6 @@ QList<StickData*> StickFigure::Weld(StickData* master){
     {
         stick_list.removeAll(s);
         if(s->view){
-            s->view->RemoveImagesFromListWidget(); // stick vivo: aggiorna la UI prima di distruggerlo
             FramePresenter::DetachView(s,scene);
         }
         delete s;
@@ -1598,6 +1591,9 @@ void SplitStickFigures(StickFigure* split, StickData* origin,StickFigure* branch
     }
 
     branch->master_stick = branch->stick_list[matchingIndex.indexOf(origin)];
+    // both resulting layers inherit the layer's variations (each snapshot is the whole tree as it
+    // was, placed on the branch's own master when applied); a merge keeps the host's only
+    branch->variations.CopyFrom(split->variations);
 
     int i = 0;
     // in un altro ciclo for, per ogni stick clonato aggiungere gli stessi parent e gli stessi children sfruttando l'indicizzazione

@@ -73,6 +73,9 @@ public:
     QString name;
     LayerOptions layer_options;            ///< layer effects (opacity, shadows, glow, outline, colorize); per frame like everything else
     LayerGroupItem *layer_group = nullptr; ///< scene container while layer_options.IsActive(); owned here, managed only by SyncLayerGroup()
+    /// The layer's variations (see StickFigureData::variations). Edited only on extracted data
+    /// (MyView::EditVariations()), never on the live figure: carried by Extract/Populate.
+    VariationList<StickFigureData> variations;
 
     /**
      * @brief Brings layer_group in line with layer_options: while they are active, every stick

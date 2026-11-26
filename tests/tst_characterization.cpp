@@ -297,7 +297,6 @@ private slots:
         my_frame_widget_list = new QListWidget;
         my_library_list_widget = new QListWidget;
         my_current_library_widget = new QListWidget;
-        img_list_widget = new QListWidget;
         onion_skin_sb = new QSpinBox;   // value 0 -> UpdateOnionSkins() is a no-op
         fps_spin_box = new QSpinBox;
         img_rotation_slider = new QSlider;
@@ -1859,32 +1858,27 @@ private slots:
         QCOMPARE(pasted->stick_list[0]->view->scene(), scene);
     }
 
-    // the img_list_widget cleanup moved from ~stick to explicit calls at the live-delete
-    // sites (Phase 1b): deleting the on-screen IMAGE stick empties its widget rows,
-    // while scratch snapshots (undo buffer) never touch them
-    void DeleteImageStickClearsImageListWidget()
+    // deleting the on-screen IMAGE stick (its view detached, its image freed by ~StickData)
+    // after an undo snapshot has cloned it: the snapshot keeps its own copy
+    void DeleteLiveImageStick()
     {
         AddFrame();
         StickData *drawn = DrawStick(QPointF(500, 100), QPointF(500, 200));
-        // upgrade to IMAGE like DrawCmd's DRAWIMG branch (myview.cpp:486)
+        // upgrade to IMAGE like DrawCmd's DRAWIMG branch (myview.cpp)
         drawn->stick_type = StickData::IMAGE;
-        QImage *image = new QImage(8, 8, QImage::Format_ARGB32);
-        image->fill(Qt::green);
-        drawn->view->AddImage(image, "img");
-        QCOMPARE(img_list_widget->count(), 1);
+        QImage image(8, 8, QImage::Format_ARGB32);
+        image.fill(Qt::green);
+        drawn->SetSingleImage(image, "img");
 
-        // snapshotting the frame into the undo buffer (scratch path) must not touch the widget
         view->StoreUndo(CMD_SIMPLE);
-        QCOMPARE(img_list_widget->count(), 1);
 
-        // live deletion via the delete-key flow (myview.cpp:394)
+        // live deletion via the delete-key flow (MyView::keyPressEvent())
         StickFigure *figure = CurrentStickFigure();
         int idx = figure->stick_list.indexOf(drawn);
         CurrentFrame()->total_sticks.removeAll(drawn);
         figure->DeleteStick(idx);
         figure->current_stick = nullptr; // the key handler moves selection to the parent (none here)
         QCOMPARE(figure->stick_list.count(), 0);
-        QCOMPARE(img_list_widget->count(), 0);
     }
 
     // the exact snapshot StoreUndo() takes since Phase 2b (plain data extraction),
@@ -1974,29 +1968,28 @@ private slots:
     // being restored INTO, not the one being removed). Built the image stick directly,
     // bypassing DrawStick()/StoreUndo(), so only ONE undo command (CMD_ADDFRAME) exists —
     // undoing it must delete the whole added frame, sticks included, in a single step.
-    void UndoAddFrameFreesImageStickListWidgetEntries()
+    void UndoAddFrameFreesImageStick()
     {
         AddFrame();
         StickFigure *figure = CurrentStickFigure();
         StickData *img_stick = new StickData();
         img_stick->my_line = QLineF(700, 100, 700, 200);
-        // attacca la view MENTRE il tipo è ancora LINE (default): il costruttore di stick
-        // chiama UpdateBr(0) subito, che per un IMAGE deferenzierebbe stick_img prima che
-        // AddImage() lo assegni — stesso ordine di MyView::DrawCmd() (myview.cpp)
+        // attach the view WHILE the type is still LINE (default): the stick constructor calls
+        // UpdateBr(0) at once — same order as MyView::DrawCmd() (myview.cpp)
         StickGraphicsItem *img_stick_view = FramePresenter::AttachView(img_stick, scene);
         img_stick_view->my_stick_figure = figure;
         img_stick->stick_type = StickData::IMAGE;
-        QImage *image = new QImage(8, 8, QImage::Format_ARGB32);
-        image->fill(Qt::blue);
-        img_stick_view->AddImage(image, "leak-check"); // also registers an entry in img_list_widget
+        QImage image(8, 8, QImage::Format_ARGB32);
+        image.fill(Qt::blue);
+        img_stick->SetSingleImage(image, "leak-check");
         figure->stick_list.append(img_stick);
         figure->master_stick = img_stick;
         figure->current_stick = img_stick;
         CurrentFrame()->total_sticks.append(img_stick);
-        QCOMPARE(img_list_widget->count(), 1);
+        const int frames = view->my_animation->frame_list.count();
 
         view->undo_stack.undo(); // CMD_ADDFRAME+undo: deletes the frame img_stick lives in
-        QCOMPARE(img_list_widget->count(), 0);
+        QCOMPARE(view->my_animation->frame_list.count(), frames - 1);
     }
 
     void UndoDeleteFrame()
@@ -2798,9 +2791,8 @@ private slots:
     // exercises the exact destructor cascade Widget::~Widget()'s `delete view` triggers
     // (MyView -> Animation -> Frame -> StickFigure -> stick) with an IMAGE stick present,
     // on a throwaway MyView instance — proves removing undoFlag's guard from
-    // ~StickFigure() didn't turn app shutdown into a crash: scene->removeItem() and
-    // RemoveImagesFromListWidget() now run unconditionally, and this is where they'd
-    // fault if `scene`/`img_list_widget` weren't still valid at that point.
+    // ~StickFigure() didn't turn app shutdown into a crash: scene->removeItem() now runs
+    // unconditionally, and this is where it would fault if `scene` weren't still valid.
     void ViewDestructorHandlesImageStickWithoutCrash()
     {
         MyView *throwaway_view = new MyView();
@@ -2812,21 +2804,18 @@ private slots:
 
         StickData *img_stick = new StickData();
         img_stick->my_line = QLineF(50, 50, 50, 150);
-        // vedi UndoAddFrameFreesImageStickListWidgetEntries: attacca la view prima di
-        // passare a IMAGE, altrimenti UpdateBr(0) nel costruttore deferenzia stick_img==nullptr
+        // see UndoAddFrameFreesImageStick: the view is attached before the switch to IMAGE
         StickGraphicsItem *img_stick_view = FramePresenter::AttachView(img_stick, scene);
         img_stick_view->my_stick_figure = figure;
         img_stick->stick_type = StickData::IMAGE;
-        QImage *image = new QImage(8, 8, QImage::Format_ARGB32);
-        image->fill(Qt::green);
-        img_stick_view->AddImage(image, "shutdown-check");
+        QImage image(8, 8, QImage::Format_ARGB32);
+        image.fill(Qt::green);
+        img_stick->SetSingleImage(image, "shutdown-check");
         figure->stick_list.append(img_stick);
         figure->master_stick = img_stick;
         figure->current_stick = img_stick;
-        QCOMPARE(img_list_widget->count(), 1);
 
         delete throwaway_view; // same cascade as Widget::~Widget()'s `delete view`
-        QCOMPARE(img_list_widget->count(), 0);
     }
 
     // Prep A for REFACTOR_PLAN.md Phase 2c: synthetic QTest mouse events driven through the
@@ -10751,6 +10740,430 @@ private slots:
         QVERIFY(!covered.isEmpty());
         for(const QString &name : covered)
             QVERIFY2(on_disk.contains(name), qPrintable("bundled-libs-covered names missing LICENSES/" + name));
+    }
+
+    // ---------------------------------------------------------------- variations (variations.h) --
+
+private:
+    /// @brief A stick of @p type with just enough content to be drawn: what each type needs.
+    static void FillStickOfType(StickData &stick, int type)
+    {
+        stick.stick_type = type;
+        stick.my_line = QLineF(10, 10, 10, 60);
+        QImage picture(8, 8, QImage::Format_ARGB32_Premultiplied);
+        picture.fill(Qt::red);
+        switch(type){
+        case StickData::IMAGE:
+            stick.SetSingleImage(picture, "red");
+            break;
+        case StickData::FREEHAND: {
+            FreehandLayer layer;
+            layer.image = picture;
+            layer.name = "layer";
+            stick.freehand_layers << layer;
+            stick.freehand_grid = picture.size();
+            stick.RebuildFreehandComposite();
+            break;
+        }
+        case StickData::POLYGON:
+            stick.polygon_points = { QPointF(0, 0), QPointF(0.25, 0.5), QPointF(0, 1) };
+            break;
+        case StickData::MULTILINE:
+            stick.vertex_widths << 2 << 2;
+            stick.vertex_curvatures << 0 << 0;
+            break;
+        case StickData::TEXT:
+            stick.text = "variation";
+            break;
+        case StickData::VECTOR:
+            stick.vector_shapes << SquareShape(QPointF(0, 0), 0.5, QBrush(Qt::red));
+            break;
+        default:
+            break;
+        }
+    }
+
+private slots:
+    // Every type keeps its variations through a save/load: names, the shown index, each
+    // snapshot's type and content, and its line, which is what Apply puts back
+    void StickVariationsRoundTripEveryType()
+    {
+        const QList<int> types = { StickData::LINE, StickData::CIRCLE, StickData::IMAGE, StickData::RECT,
+                                   StickData::TRAPEZOID, StickData::TAPER, StickData::POLYGON,
+                                   StickData::MULTILINE, StickData::FREEHAND, StickData::TEXT,
+                                   StickData::VECTOR };
+        for(int type : types){
+            StickData stick;
+            FillStickOfType(stick, type);
+            QCOMPARE(stick.variations.Count(), 1); // born with one, implicit
+            QCOMPARE(AddVariation(stick, "long blue"), 1);
+            stick.pen.setColor(Qt::blue);
+            stick.my_line.setP2(QPointF(10, 110)); // the second variation is twice as long
+
+            QByteArray bytes;
+            {
+                QDataStream out(&bytes, QIODevice::WriteOnly);
+                out << stick;
+            }
+            StickData loaded;
+            {
+                QDataStream in(&bytes, QIODevice::ReadOnly);
+                in >> loaded;
+                QCOMPARE(in.status(), QDataStream::Ok);
+                QVERIFY(in.atEnd());
+            }
+            QCOMPARE(loaded.variations.names, QStringList({"Variation 1", "long blue"}));
+            QCOMPARE(loaded.variations.Active(), 1);
+            QVERIFY(loaded.variations.snapshots[0] != nullptr);
+            QVERIFY(loaded.variations.snapshots[1] == nullptr);
+            QCOMPARE(loaded.variations.snapshots[0]->stick_type, type);
+            QVERIFY(loaded.variations.snapshots[0]->variations.names.isEmpty()); // never nested
+            QCOMPARE(loaded.pen.color(), QColor(Qt::blue));
+            QCOMPARE(loaded.my_line.length(), 100.0);
+
+            QVERIFY(ApplyVariation(loaded, 0));
+            QCOMPARE(loaded.stick_type, type);
+            QVERIFY(loaded.pen.color() != QColor(Qt::blue));
+            QCOMPARE(loaded.my_line.p1(), QPointF(10, 10));
+            QVERIFY(QLineF(loaded.my_line.p2(), QPointF(10, 60)).length() < 1e-6);
+            if(type == StickData::IMAGE || type == StickData::FREEHAND){
+                QCOMPARE(loaded.stick_img_list.size(), 1);
+                QVERIFY(loaded.stick_img != nullptr);
+            }
+            if(type == StickData::VECTOR)
+                QCOMPARE(loaded.vector_shapes.size(), 1);
+            if(type == StickData::TEXT)
+                QCOMPARE(loaded.text, QString("variation"));
+            QVERIFY(ApplyVariation(loaded, 1));
+            QCOMPARE(loaded.pen.color(), QColor(Qt::blue));
+            QVERIFY(qAbs(loaded.my_line.length() - 100.0) < 1e-6);
+        }
+    }
+
+    // A layer's variations are whole stick trees: they survive a library file (FrameData of
+    // StickFigureData) and land on the master's CURRENT origin and z base when applied
+    void FigureVariationsRoundTripAndLibrary()
+    {
+        StickFigureData figure;
+        StickData *master = new StickData();
+        master->my_line = QLineF(100, 100, 100, 150);
+        master->z = 3;
+        figure.stick_list << master;
+        figure.master_stick = master;
+        figure.current_stick = master;
+        QCOMPARE(AddVariation(figure, "two sticks"), 1);
+        StickData *child = new StickData();
+        child->my_line = QLineF(100, 150, 130, 150);
+        child->z = 3.01;
+        child->parent = master;
+        master->children << child;
+        figure.stick_list << child;
+
+        FrameData library;
+        library.stick_figures << figure.Clone();
+        QByteArray bytes;
+        {
+            QDataStream out(&bytes, QIODevice::WriteOnly);
+            out << library;
+        }
+        FrameData loaded;
+        {
+            QDataStream in(&bytes, QIODevice::ReadOnly);
+            in >> loaded;
+            QCOMPARE(in.status(), QDataStream::Ok);
+        }
+        QCOMPARE(loaded.stick_figures.size(), 1);
+        StickFigureData *read = loaded.stick_figures[0];
+        QCOMPARE(read->variations.names, QStringList({"Variation 1", "two sticks"}));
+        QCOMPARE(read->variations.Active(), 1);
+        QCOMPARE(read->stick_list.size(), 2);
+        QCOMPARE(read->variations.snapshots[0]->stick_list.size(), 1);
+
+        // the figure moved and went deeper since: the one-stick variation follows it
+        for(StickData *stick : read->stick_list){
+            stick->my_line.translate(50, 20);
+            stick->z += 2;
+        }
+        QVERIFY(ApplyVariation(*read, 0));
+        QCOMPARE(read->stick_list.size(), 1);
+        QCOMPARE(read->master_stick, read->stick_list[0]);
+        QCOMPARE(read->master_stick->my_line, QLineF(150, 120, 150, 170));
+        QCOMPARE(read->master_stick->z, 5.0);
+        QVERIFY(ApplyVariation(*read, 1));
+        QCOMPARE(read->stick_list.size(), 2);
+        QCOMPARE(read->stick_list[1]->parent, read->master_stick);
+        QVERIFY(read->master_stick->children.contains(read->stick_list[1]));
+        QCOMPARE(read->stick_list[1]->my_line, QLineF(150, 170, 180, 170));
+    }
+
+    // An IMAGE saved before v15 could switch between several images: they load as variations,
+    // named after their files, the displayed one shown
+    void LegacyMultiImageStickLoadsAsVariations()
+    {
+        StickFigureData figure;
+        figure.version = 2; // the last figure format without variations
+        StickData *stick = new StickData();
+        stick->version = 14;
+        stick->stick_type = StickData::IMAGE;
+        stick->my_line = QLineF(0, 0, 0, 40);
+        const QList<QColor> colors = { Qt::red, Qt::blue, Qt::green };
+        for(const QColor &color : colors){
+            QImage *image = new QImage(4, 4, QImage::Format_ARGB32);
+            image->fill(color);
+            stick->stick_img_list << image;
+        }
+        stick->img_name_list << "red.png" << "blue.png" << "green.png";
+        stick->stick_img = stick->stick_img_list[1];
+        figure.stick_list << stick;
+        figure.master_stick = stick;
+        figure.current_stick = stick;
+
+        QByteArray bytes;
+        {
+            QDataStream out(&bytes, QIODevice::WriteOnly);
+            out << figure;
+        }
+        StickFigureData loaded;
+        {
+            QDataStream in(&bytes, QIODevice::ReadOnly);
+            in >> loaded;
+            QCOMPARE(in.status(), QDataStream::Ok);
+        }
+        StickData *read = loaded.stick_list[0];
+        QCOMPARE(read->stick_img_list.size(), 1);
+        QCOMPARE(read->stick_img->pixelColor(0, 0), QColor(Qt::blue));
+        QCOMPARE(read->variations.names, QStringList({"red.png", "blue.png", "green.png"}));
+        QCOMPARE(read->variations.Active(), 1);
+        QCOMPARE(read->variations.snapshots[0]->stick_img_list.size(), 1);
+        QCOMPARE(read->variations.snapshots[0]->stick_img->pixelColor(0, 0), QColor(Qt::red));
+        QVERIFY(ApplyVariation(*read, 2));
+        QCOMPARE(read->stick_img_list.size(), 1);
+        QCOMPARE(read->stick_img->pixelColor(0, 0), QColor(Qt::green));
+        QCOMPARE(read->my_line, QLineF(0, 0, 0, 40));
+    }
+
+    // Applying a stick variation keeps P1 (where the stick hangs) and the placing fields, moves
+    // P2 with its line measured from the PARENT's direction, and carries what hangs from P2 along
+    // (a stepchild chain hangs from P1 and stays)
+    void ApplyStickVariationMovesItsBranch()
+    {
+        StickFigureData figure;
+        auto add = [&](QLineF line, StickData *parent, bool stepchild){
+            StickData *stick = new StickData();
+            stick->my_line = line;
+            stick->parent = parent;
+            stick->stepchild = stepchild;
+            for(StickData *ancestor = parent; ancestor != nullptr; ancestor = ancestor->parent)
+                ancestor->children << stick;
+            figure.stick_list << stick;
+            return stick;
+        };
+        StickData *master = add(QLineF(0, 0, 0, 100), nullptr, false);
+        StickData *arm = add(QLineF(0, 100, 0, 150), master, false);
+        StickData *hand = add(QLineF(0, 150, 0, 200), arm, false);
+        StickData *side = add(QLineF(0, 100, 30, 100), arm, true);
+        figure.master_stick = master;
+
+        AddVariation(*arm, "long circle");
+        arm->my_line = QLineF(0, 100, 0, 200);
+        arm->stick_type = StickData::CIRCLE;
+        arm->z = 9;
+        arm->order = 7;
+
+        QVERIFY(ApplyVariation(*arm, 0));
+        QCOMPARE(arm->stick_type, qint32(StickData::LINE));
+        QCOMPARE(arm->my_line.p1(), QPointF(0, 100));
+        QVERIFY(QLineF(arm->my_line.p2(), QPointF(0, 150)).length() < 1e-6);
+        QCOMPARE(arm->z, 9.0);          // kept: depth is the frame's, not the variation's
+        QCOMPARE(arm->order, qint32(7));
+        QCOMPARE(arm->parent, master);
+        QVERIFY(QLineF(hand->my_line.p1(), QPointF(0, 100)).length() < 1e-6); // moved by -50 with P2
+        QCOMPARE(side->my_line, QLineF(0, 100, 30, 100));                       // hangs from P1: stays
+
+        // the parent turns a quarter: the variation's line turns with it
+        master->my_line = QLineF(0, 0, 100, 0);
+        arm->my_line = QLineF(100, 0, 100, 50);
+        QVERIFY(ApplyVariation(*arm, 1));
+        QCOMPARE(arm->stick_type, qint32(StickData::CIRCLE));
+        QCOMPARE(arm->my_line.p1(), QPointF(100, 0));
+        QVERIFY(QLineF(arm->my_line.p2(), QPointF(200, 0)).length() < 1e-6);
+    }
+
+    // A figure variation with another stick count must leave the frame's draw order a clean
+    // permutation, with the figure's sticks where its old ones were
+    void ApplyFigureVariationInFrameKeepsOrder()
+    {
+        FrameData frame;
+        StickFigureData *first = new StickFigureData();
+        StickFigureData *second = new StickFigureData();
+        StickData *first_master = new StickData();
+        first_master->my_line = QLineF(0, 0, 0, 50);
+        first->stick_list << first_master;
+        first->master_stick = first_master;
+        StickData *second_master = new StickData();
+        second_master->my_line = QLineF(200, 0, 200, 50);
+        second->stick_list << second_master;
+        second->master_stick = second_master;
+        frame.stick_figures << first << second;
+        frame.total_sticks << first_master << second_master;
+
+        QVERIFY(EditFigureInFrame(frame, 0, [](StickFigureData &figure){
+            AddVariation(figure);
+            StickData *child = new StickData();
+            child->my_line = QLineF(0, 50, 20, 50);
+            child->parent = figure.master_stick;
+            figure.master_stick->children << child;
+            figure.stick_list << child;
+        }));
+        QCOMPARE(frame.total_sticks.size(), 3);
+        QCOMPARE(frame.total_sticks[2], second_master);
+
+        QVERIFY(EditFigureInFrame(frame, 0, [](StickFigureData &figure){ ApplyVariation(figure, 0); }));
+        QCOMPARE(first->stick_list.size(), 1);
+        QCOMPARE(frame.total_sticks.size(), 2);
+        QCOMPARE(frame.total_sticks[0], first->stick_list[0]);
+        QCOMPARE(frame.total_sticks[1], second_master);
+        QCOMPARE(frame.num_of_items, qint32(2));
+        for(int i = 0; i < frame.total_sticks.size(); i++)
+            QCOMPARE(frame.total_sticks[i]->order, qint32(i));
+        QVERIFY(!EditFigureInFrame(frame, 5, [](StickFigureData &){}));
+    }
+
+    // Add, duplicate, rename, remove: names, the shown index, and never fewer than one
+    void VariationListSemantics()
+    {
+        StickData stick;
+        stick.my_line = QLineF(0, 0, 0, 10);
+        QCOMPARE(stick.variations.Count(), 1);
+        QCOMPARE(stick.variations.Name(0), QString("Variation 1"));
+        QVERIFY(!RemoveVariation(stick, 0)); // the last one: the caller deletes the stick
+
+        QCOMPARE(AddVariation(stick), 1);
+        QCOMPARE(AddVariation(stick), 2);
+        QCOMPARE(stick.variations.names, QStringList({"Variation 1", "Variation 2", "Variation 3"}));
+        RenameVariation(stick, 0, "base");
+        stick.pen.setColor(Qt::green); // variation 2 (shown) is the green one
+
+        QCOMPARE(DuplicateVariation(stick, 0), 1); // an inactive one: the copy is shown
+        QCOMPARE(stick.variations.names, QStringList({"base", "base copy", "Variation 2", "Variation 3"}));
+        QCOMPARE(stick.variations.Active(), 1);
+        QVERIFY(stick.pen.color() != QColor(Qt::green));
+        QCOMPARE(DuplicateVariation(stick, 1), 2); // the shown one: its copy is shown
+        QCOMPARE(stick.variations.Active(), 2);
+
+        QVERIFY(ApplyVariation(stick, 4));
+        QCOMPARE(stick.pen.color(), QColor(Qt::green));
+        QVERIFY(!ApplyVariation(stick, 4)); // already shown
+        QVERIFY(!ApplyVariation(stick, 9));
+        QVERIFY(RemoveVariation(stick, 4)); // the shown one: its neighbour is shown first
+        QCOMPARE(stick.variations.Active(), 3);
+        while(stick.variations.Count() > 1)
+            QVERIFY(RemoveVariation(stick, 0));
+        QVERIFY(!RemoveVariation(stick, 0));
+        QCOMPARE(stick.variations.Count(), 1);
+        QVERIFY(stick.variations.snapshots[stick.variations.Active()] == nullptr);
+    }
+
+    // Copies own their snapshots: undo, copy/paste and the library never share one
+    void CloneDoesNotShareVariations()
+    {
+        StickData stick;
+        stick.my_line = QLineF(0, 0, 0, 10);
+        AddVariation(stick);
+        StickData *copy = stick.Clone();
+        QVERIFY(copy->variations.snapshots[0] != nullptr);
+        QVERIFY(copy->variations.snapshots[0] != stick.variations.snapshots[0]);
+        copy->variations.snapshots[0]->pen.setColor(Qt::magenta);
+        QVERIFY(stick.variations.snapshots[0]->pen.color() != QColor(Qt::magenta));
+        delete copy;
+
+        StickFigureData figure;
+        StickData *master = new StickData();
+        figure.stick_list << master;
+        figure.master_stick = master;
+        AddVariation(*master);
+        AddVariation(figure);
+        StickFigureData *figure_copy = figure.Clone();
+        QVERIFY(figure_copy->variations.snapshots[0] != figure.variations.snapshots[0]);
+        QVERIFY(figure_copy->variations.snapshots[0]->stick_list[0] != figure.variations.snapshots[0]->stick_list[0]);
+        QVERIFY(figure_copy->stick_list[0]->variations.snapshots[0] != master->variations.snapshots[0]);
+        delete figure_copy;
+    }
+
+    // The live path: an edit rebuilds the frame from data as ONE undo step, the rebuilt stick
+    // stays current, and the frame's lists stay consistent
+    void EditVariationsIsOneUndoStep()
+    {
+        AddFrame();
+        DrawStick(QPointF(300, 300), QPointF(300, 350));
+        DrawStick(QPointF(300, 350), QPointF(330, 350));
+        // the stack is at its MAXUNDO limit by now, so its index does not grow: one step is
+        // proven by ONE undo() bringing the previous list back, below
+        QVERIFY(view->EditStickVariations([](StickData &data){ AddVariation(data, "edited"); }));
+        StickData *current = view->SingleSelectedStick();
+        QVERIFY(current != nullptr);
+        QCOMPARE(current->variations.names, QStringList({"Variation 1", "edited"}));
+        QVERIFY(current->view != nullptr);
+
+        view->undo_stack.undo();
+        QCOMPARE(CurrentStickFigure()->current_stick->variations.Count(), 1);
+        view->undo_stack.redo();
+        QCOMPARE(CurrentStickFigure()->current_stick->variations.Count(), 2);
+
+        view->DeleteStickVariation(1);
+        QCOMPARE(CurrentStickFigure()->current_stick->variations.Count(), 1);
+
+        QVERIFY(view->EditVariations(CurrentStickFigure(), [](StickFigureData &data){ AddVariation(data); }));
+        QCOMPARE(CurrentStickFigure()->variations.Count(), 2);
+        QVERIFY(view->EditVariations(CurrentStickFigure(), [](StickFigureData &data){
+            StickData *last = data.stick_list.last(); // drop the child: variation 2 has one stick
+            data.stick_list.removeAll(last);
+            data.master_stick->children.removeAll(last);
+            if(data.current_stick == last)
+                data.current_stick = data.master_stick;
+            delete last;
+        }));
+        QVERIFY(view->EditVariations(CurrentStickFigure(), [](StickFigureData &data){ ApplyVariation(data, 0); }));
+        QCOMPARE(CurrentStickFigure()->stick_list.size(), 2);
+        int sticks = 0;
+        for(StickFigure *figure : CurrentFrame()->stick_figures)
+            sticks += figure->stick_list.size();
+        QCOMPARE(CurrentFrame()->total_sticks.size(), sticks);
+        for(StickData *stick : CurrentFrame()->total_sticks)
+            QVERIFY(stick->view != nullptr);
+    }
+
+    // Splitting: a chopped stick's two halves and a split layer's two layers both inherit the
+    // variations. Merging: the host layer keeps its own, the merged-in layer's are dropped
+    void SplitInheritsAndMergeKeepsHostVariations()
+    {
+        AddFrame();
+        DrawStick(QPointF(400, 100), QPointF(400, 200));
+        DrawStick(QPointF(400, 200), QPointF(450, 250));
+        QVERIFY(view->EditStickVariations([](StickData &data){ AddVariation(data, "stick b"); }));
+        QVERIFY(view->EditVariations(CurrentStickFigure(), [](StickFigureData &data){ AddVariation(data, "layer b"); }));
+        StickFigure *figure = CurrentStickFigure();
+        StickData *child = figure->current_stick;
+        QCOMPARE(child->variations.Count(), 2);
+
+        StickData *half = figure->Chop(child);
+        QCOMPARE(half->variations.names, child->variations.names);
+        QVERIFY(half->variations.snapshots[0] != child->variations.snapshots[0]); // copies, not shared
+        CurrentFrame()->total_sticks.append(half);
+
+        figure->current_stick = child;
+        view->SplitStickFigure();
+        StickFigure *branch = CurrentStickFigure();
+        QVERIFY(branch != figure);
+        QCOMPARE(branch->variations.names, QStringList({"Variation 1", "layer b"}));
+        QCOMPARE(figure->variations.names, QStringList({"Variation 1", "layer b"}));
+        QVERIFY(branch->variations.snapshots[0] != figure->variations.snapshots[0]);
+        QCOMPARE(branch->master_stick->variations.Count(), 2); // the stick's own come along
+
+        view->RemoveHandles(figure);
+        MergeStickFigures(figure, figure->master_stick, branch);
+        view->AddHandles(figure);
+        QCOMPARE(figure->variations.names, QStringList({"Variation 1", "layer b"}));
     }
 };
 
