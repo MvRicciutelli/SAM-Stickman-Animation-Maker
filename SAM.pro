@@ -5,7 +5,7 @@ QT       += core gui
 
 greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 
-# network: the startup update check (updatecheck.cpp)
+# network: the startup update check (updatecheck.cpp) and the samctl server (controlserver.cpp)
 QT += network
 # core-private: QZipReader, to read Krita .bundle files (kritabundle.cpp)
 QT += core-private
@@ -17,6 +17,10 @@ VERSION = 0.11.0
 # build directory; the window title, the About box and the update check include that header.
 # A header and not a -D define, because make does not track compiler flags: after a bump, a
 # define left every object that was not otherwise rebuilt on the old version.
+# Nothing installs the manual beside a development exe, so a debug build opens it from the source
+# tree (MyMainWindow::on_actionUserManual_triggered()). Release builds leave it empty: a shipped
+# binary carries no build-machine path.
+CONFIG(debug, debug|release): SOURCE_MANUAL = $$PWD/manual/index.html
 version_h.input = $$PWD/src/version.h.in
 version_h.output = $$OUT_PWD/version.h
 QMAKE_SUBSTITUTES += version_h
@@ -50,6 +54,8 @@ SOURCES += \
     src/animation.cpp \
     src/animationoptions.cpp \
     src/brushpicker.cpp \
+    src/contentseed.cpp \
+    src/controlserver.cpp \
     src/ffmpegexport.cpp \
     src/frame.cpp \
     src/framedata.cpp \
@@ -60,7 +66,6 @@ SOURCES += \
     src/layeroptions.cpp \
     src/layeroptionsdialog.cpp \
     src/main.cpp \
-    src/mfvideo.cpp \
     src/mymainwindow.cpp \
     src/myview.cpp \
     src/patternlibrary.cpp \
@@ -84,6 +89,8 @@ HEADERS += \
     src/animation.h \
     src/animationoptions.h \
     src/brushpicker.h \
+    src/contentseed.h \
+    src/controlserver.h \
     src/ffmpegexport.h \
     src/frame.h \
     src/framedata.h \
@@ -119,21 +126,44 @@ FORMS += \
     ui/mymainwindow.ui \
     ui/widget.ui
 
-# Default rules for deployment.
-qnx: target.path = /tmp/$${TARGET}/bin
-else: unix:!android: target.path = /opt/$${TARGET}/bin
-!isEmpty(target.path): INSTALLS += target
+# Linux install layout (make install INSTALL_ROOT=<dir>), used by installer/build-appimage.sh.
+# The bundled content goes to share/sam/content, and SeedBundledContent() copies it into
+# ~/Documents/SAM at startup: a package cannot write into a user's home at install time,
+# which is what SAM.iss does on Windows.
+unix:!macx:!android {
+    isEmpty(PREFIX): PREFIX = /usr
+    target.path = $$PREFIX/bin
+    desktop.files = $$PWD/installer/linux/sam.desktop
+    desktop.path = $$PREFIX/share/applications
+    icon.files = $$PWD/installer/linux/sam.png
+    icon.path = $$PREFIX/share/icons/hicolor/256x256/apps
+    content.files = $$PWD/installer/content/*
+    content.path = $$PREFIX/share/sam/content
+    notices.files = $$PWD/LICENSE $$PWD/NOTICE.md $$PWD/LICENSES
+    notices.path = $$PREFIX/share/doc/sam
+    # Help > User manual opens share/sam/manual/index.html
+    manual.files = $$PWD/manual
+    manual.path = $$PREFIX/share/sam
+    INSTALLS += target desktop icon content notices manual
+}
 
 RESOURCES += \
     myres.qrc
+# image2Avi.exe is a Windows helper (MyMainWindow::ExportAvi()): other builds do not carry it.
+# Each build also compiles in the license texts of the runtime libraries IT ships (MinGW on
+# Windows, the AppImage's system libraries elsewhere), shown by MyMainWindow::ShowNotices().
+win32: RESOURCES += resources/windows.qrc
+!win32: RESOURCES += resources/linux.qrc
 
 DISTFILES += \
     resources/Add_multiline_00003.png \
     resources/add_poly_00001.png \
     resources/add_poly_00002.png \
     resources/add_poly_00003.png
-# Media Foundation: encoder H.264 fornito da Windows, usato da mfvideo.cpp per l'mp4
-# senza ffmpeg (mfuuid porta i GUID MF_MT_*/MFVideoFormat_*)
+# Media Foundation: the H.264 encoder that ships with Windows, used by mfvideo.cpp for mp4
+# without ffmpeg (mfuuid carries the MF_MT_*/MFVideoFormat_* GUIDs). Windows only: other
+# builds have no mp4 export for now (imageexport.cpp, mymainwindow.cpp).
+win32: SOURCES += src/mfvideo.cpp
 win32: LIBS += -lmfplat -lmfreadwrite -lmfuuid -lole32
 
 RC_ICONS = resources/samIcon.ico

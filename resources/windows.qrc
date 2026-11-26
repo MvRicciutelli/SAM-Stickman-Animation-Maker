@@ -1,0 +1,18 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="image2Avi.exe">image2Avi.exe</file>
+        <file alias="LICENSES/winpthreads-COPYING.txt">../LICENSES/winpthreads-COPYING.txt</file>
+        <file alias="LICENSES/MinGW-w64-runtime-COPYING.txt">../LICENSES/MinGW-w64-runtime-COPYING.txt</file>
+        <file alias="LICENSES/GCC-RUNTIME-LIBRARY-EXCEPTION.txt">../LICENSES/GCC-RUNTIME-LIBRARY-EXCEPTION.txt</file>
+        <file>36_wand_00001.png</file>
+        <file>36_blur_00001.png</file>
+        <file>36_magnet_00001.png</file>
+        <file>36_smudge_00001.png</file>
+        <file>stick_freeze_00001.png</file>
+        <file>stick_freeze_00002.png</file>
+        <file>stick_freeze_00003.png</file>
+        <file>unfreeze_stick_1_00001.png</file>
+        <file>unfreeze_stick_1_00002.png</file>
+        <file>unfreeze_stick_1_00003.png</file>
+    </qresource>
+</RCC>

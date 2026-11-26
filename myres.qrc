@@ -3,9 +3,6 @@
         <file>NOTICE.md</file>
         <file>LICENSE</file>
         <file>LICENSES/Qt-third-party-notices.txt</file>
-        <file>LICENSES/winpthreads-COPYING.txt</file>
-        <file>LICENSES/MinGW-w64-runtime-COPYING.txt</file>
-        <file>LICENSES/GCC-RUNTIME-LIBRARY-EXCEPTION.txt</file>
         <file>LICENSES/LGPLv3.txt</file>
         <file>LICENSES/GPLv3.txt</file>
         <file>resources/freccia_00001.png</file>
@@ -290,7 +287,6 @@
         <file>resources/tomaster_00002.png</file>
         <file>resources/tomaster_00003.png</file>
         <file>resources/tomaster_00001.png</file>
-        <file alias="image2Avi.exe">resources/image2Avi.exe</file>
         <file>resources/clamp_00001.png</file>
         <file>resources/clamp_00002.png</file>
         <file>resources/clamp_00003.png</file>
@@ -320,6 +316,10 @@
         <file>resources/vector_stick_00003.png</file>
         <file>resources/36_border_00001.png</file>
         <file>resources/36_fill_00001.png</file>
+        <file>resources/36_wand_00001.png</file>
+        <file>resources/36_smudge_00001.png</file>
+        <file>resources/36_blur_00001.png</file>
+        <file>resources/36_magnet_00001.png</file>
         <file>resources/36_fillandstroke_00001.png</file>
         <file>resources/36_transform_00001.png</file>
         <file>resources/36_pen_00001.png</file>
@@ -327,8 +327,6 @@
         <file>resources/36_brush_00001.png</file>
         <file>resources/36_eraser_00001.png</file>
         <file>resources/36_rectangle_selection_00001.png</file>
-        <file>resources/36_edit_drawing_00001.png</file>
-        <file>resources/36_exit_drawing_00001.png</file>
         <file>resources/move_stick_00001.png</file>
         <file>resources/move_stick_00002.png</file>
         <file>resources/move_stick_00003.png</file>
@@ -350,5 +348,11 @@
         <file>resources/unfreeze_stick_00001.png</file>
         <file>resources/unfreeze_stick_00002.png</file>
         <file>resources/unfreeze_stick_00003.png</file>
+        <file>resources/stick_freeze_00001.png</file>
+        <file>resources/stick_freeze_00002.png</file>
+        <file>resources/stick_freeze_00003.png</file>
+        <file>resources/unfreeze_stick_1_00001.png</file>
+        <file>resources/unfreeze_stick_1_00002.png</file>
+        <file>resources/unfreeze_stick_1_00003.png</file>
     </qresource>
 </RCC>

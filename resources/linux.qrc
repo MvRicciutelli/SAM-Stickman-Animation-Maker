@@ -1,0 +1,16 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="LICENSES/Linux-bundled-libraries.txt">../LICENSES/Linux-bundled-libraries.txt</file>
+        <file alias="LICENSES/LGPLv2.1.txt">../LICENSES/LGPLv2.1.txt</file>
+        <file>36_wand_00001.png</file>
+        <file>36_blur_00001.png</file>
+        <file>36_magnet_00001.png</file>
+        <file>36_smudge_00001.png</file>
+        <file>stick_freeze_00001.png</file>
+        <file>stick_freeze_00002.png</file>
+        <file>stick_freeze_00003.png</file>
+        <file>unfreeze_stick_1_00001.png</file>
+        <file>unfreeze_stick_1_00002.png</file>
+        <file>unfreeze_stick_1_00003.png</file>
+    </qresource>
+</RCC>
