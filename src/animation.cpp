@@ -108,7 +108,12 @@ static StickData *CurrentStickOrNull(Frame *frame)
     return frame->CurrentStick();
 }
 
-void Animation::UpdateSelection(QPointF point)
+/**
+ * @details Each figure proposes its nearest handle (StickFigure::SelectStick()); the
+ * figures then compete on the same penalized distance, so a frozen handle loses to an
+ * unfrozen one of another figure too.
+ */
+void Animation::UpdateSelection(QPointF point, float frozen_penalty)
 {
     float distBuffer;
     float minDist;
@@ -127,12 +132,13 @@ void Animation::UpdateSelection(QPointF point)
     for(StickFigure * S: current_frame->stick_figures)
     {
         if(S->stick_list.count()>=1) {
-            idxBuffer = S->SelectStick( &point);
-            // aggiorna il buffer col punto 1 o 2 a seconda se stiamo selezionando lo stick master
+            idxBuffer = S->SelectStick( &point, frozen_penalty);
+            // distance from P1 (master origin) or P2, as SelectStick() measured it
             if(S->selecting_origin )
                 distBuffer = QLineF(S->stick_list[idxBuffer]->my_line.p1(),point).length();
             else{
-                distBuffer = S->MeasureDistanceFromLine(point,S->stick_list[idxBuffer]->my_line);
+                distBuffer = S->MeasureDistanceFromLine(point,S->stick_list[idxBuffer]->my_line)
+                        + (S->stick_list[idxBuffer]->frozen ? frozen_penalty : 0);
             }
             if(selectedIdx == -1 || (distBuffer<minDist))
             {
@@ -412,7 +418,9 @@ void Animation::UpdateSliders(){
     // contorno — per loro il brush non viene mai passato al painter. Disabilitati invece
     // di lasciarli sembrare guasti. Nulli nei test, che non linkano widget.cpp.
     if(fill_type_combo != nullptr && stroke_type_combo != nullptr){
-        fill_type_combo->setEnabled(cs->PaintsFill());
+        // FREEHAND: the fill is what the draw-mode brush and bucket paint with (a pattern or an
+        // image turns the brush into a stencil, MyView::CanvasPaint())
+        fill_type_combo->setEnabled(cs->PaintsFill() || cs->stick_type == StickData::FREEHAND);
         stroke_type_combo->setEnabled(cs->PaintsStroke());
         // ...e la voce "Brush" da sola vale meno: un TEXT ha un contorno ma non un percorso da
         // percorrere a timbri (StrokesAPath()), quindi lì la voce è spenta e il resto no

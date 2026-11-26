@@ -37,7 +37,12 @@ public:
     Frame*& CurrentFrame() { return current_frame; }
     void UpdateSelection(StickData* item);
     void UpdateSelection(StickFigure* item);
-    void UpdateSelection(QPointF point);
+    /**
+     * @brief Selects the stick whose handle is nearest `point`, across every figure.
+     * @param point the click, in scene units
+     * @param frozen_penalty see StickFigure::SelectStick(); 0 = plain nearest
+     */
+    void UpdateSelection(QPointF point, float frozen_penalty = 0);
     QGraphicsScene * scene = nullptr;
     Frame *DeleteFrame(Frame* frame);
     Frame *SetupFrame(int pos);

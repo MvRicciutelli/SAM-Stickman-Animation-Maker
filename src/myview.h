@@ -9,6 +9,8 @@
 #include <QLineF>
 #include <QUndoStack>
 #include <QSet>
+#include <QTimer>
+#include <functional>
 #include <StickFigure.h>
 #include <animation.h>
 
@@ -410,12 +412,13 @@ public:
     bool stickfig_lasso = false;            ///< figure-selection rubber band: false=rect, true=lasso (menu checkbox)
 
     // ---- Pixel selection & free-transform (draw-mode only) ---------------------------
-    // Three selection sub-tools (rectangle, lasso, polygon) mark a set of canvas pixels; the transform
-    // sub-tool wraps that selection in a move/scale/rotate gizmo. Entirely separate from
+    // Four selection sub-tools (rectangle, lasso, polygon, magic wand) mark a set of canvas pixels; the
+    // transform sub-tool wraps that selection in a move/scale/rotate gizmo. Entirely separate from
     // stick/frame selection and alive only while draw_mode is: any exit, a switch to
     // brush/eraser, or Ctrl+D discards it. Shift adds to / Alt subtracts from the current selection.
     /// @brief Draw-mode sub-tools, selected by SetDrawTool() (draw-mode panel buttons,
-    /// widget.cpp). DT_SEL_* select pixels, DT_TRANSFORM drives the gizmo; DT_BRUSH/DT_ERASER paint.
+    /// widget.cpp). DT_SEL_* and DT_WAND select pixels, DT_TRANSFORM drives the gizmo; DT_BRUSH/DT_ERASER paint,
+    /// DT_SMUDGE/DT_BLUR/DT_MAGNET rework the painted pixels under the brush (FilterDab()).
     enum DrawTool {
         DT_BRUSH = 0,   ///< paint dabs with the current brush (StampBrush)
         DT_ERASER,      ///< erase (brush composited DestinationOut)
@@ -425,10 +428,19 @@ public:
         DT_FILL,        ///< paint bucket: a click fills the selection, or the closed area under it (BucketFill)
         DT_RECT,        ///< drag a box: a rectangle in the Style fill and border is painted at release (StrokeDrawShape)
         DT_ELLIPSE,     ///< drag a box: the ellipse inside it, in the Style fill and border, is painted at release
-        DT_SEL_POLY     ///< polygonal pixel-selection: each click adds a vertex, closed by a double click,
+        DT_SEL_POLY,    ///< polygonal pixel-selection: each click adds a vertex, closed by a double click,
                         ///< Enter or a click on the first vertex; Esc cancels
+        DT_WAND,        ///< magic wand: a click selects the connected area of similar colour (MagicWandSelect)
+        DT_SMUDGE,      ///< drag painted pixels along the stroke (the brush carries what it passes over)
+        DT_BLUR,        ///< blur the pixels under the brush along the stroke
+        DT_MAGNET       ///< while held, pull painted pixels toward the brush centre (push them away when negative)
     };
     int draw_tool = DT_BRUSH;               ///< active draw-mode sub-tool (a DrawTool value)
+    int draw_wand_tolerance = 32;           ///< magic wand: max per-channel difference (0..255) from the clicked pixel
+    int draw_wand_smooth = 0;               ///< magic wand: smoothing width in canvas px applied to the picked area (0 = off)
+    int draw_smudge_force = 50;             ///< smudge: 0..100, how much of the carried paint each dab lays down
+    int draw_blur_strength = 50;            ///< blur: 0..100, how far each dab moves the pixels toward their blurred value
+    int draw_magnet_strength = 50;          ///< magnet: -100..100, > 0 attracts toward the brush centre, < 0 repels
     bool draw_shaping = false;              ///< DT_RECT/DT_ELLIPSE drag in progress: its box runs from starting_coord to coord
     QRegion draw_selection;                 ///< selected pixels in canvas space (empty = no selection)
     QRect   draw_sel_bounds;                ///< bbox of draw_selection at (re)definition, canvas px
@@ -456,14 +468,42 @@ public:
      */
     void SmoothPixelSelection(int width);
     /**
+     * @brief Selection menu "Grow selection"/"Shrink selection": moves the pixel selection's
+     *        edge outwards or inwards by a round reach. No-op without a selection.
+     * @param amount reach in canvas pixels: positive grows, negative shrinks (the menu asks for it).
+     */
+    void GrowPixelSelection(int amount);
+    /**
      * @brief Paint-bucket click: fills the pixel selection when the click is inside it, otherwise
      *        (no selection) the closed area of similar colour under the click, with the Style
      *        column's fill colour. One draw-local undo step.
      * @param scene click position in scene coordinates.
      */
     void BucketFill(const QPointF &scene);
+    /**
+     * @brief Magic-wand click: selects the 4-connected area of the active layer whose colour is
+     *        within draw_wand_tolerance of the clicked pixel, smoothed by draw_wand_smooth.
+     *        Replaces the selection, or adds to it with Shift / subtracts with Alt.
+     * @param scene click position in scene coordinates.
+     * @param mods the click's keyboard modifiers.
+     */
+    void MagicWandSelect(const QPointF &scene, Qt::KeyboardModifiers mods);
+    /**
+     * @brief Scanline flood from @p seed over the draw canvas (bucket and magic wand).
+     * @param seed start pixel in canvas coordinates, inside the canvas.
+     * @param tolerance max per-channel difference from the seed pixel's raw premultiplied value.
+     * @return the reached pixels as non-overlapping one-row rects.
+     */
+    QVector<QRect> FloodRuns(const QPoint &seed, int tolerance) const;
     /// @brief The Style column's fill (my_brush) as one colour: the draw-mode brush and bucket paint with it.
     QColor FillColor() const;
+    /**
+     * @brief What the draw-mode brush and bucket paint with: a texture fill (pattern or image)
+     *        placed on the draw canvas, else FillColor().
+     * @param origin the canvas pixel that is (0,0) of the image being filled (a dab's top-left).
+     * @return the brush to fill with, in that image's pixel coordinates.
+     */
+    QBrush CanvasPaint(const QPointF &origin = QPointF()) const;
 
     /**
      * @brief Enters draw mode on a FREEHAND stick: bakes its current transform into a
@@ -507,9 +547,13 @@ public:
         VT_FILL_STROKE, ///< VT_FILL and VT_STROKE in one click
         VT_RECT,      ///< drag a box: a new closed rectangle shape with the current fill and border
         VT_ELLIPSE,   ///< drag a box: a new closed ellipse shape (four smooth anchors) inside it
-        VT_RECT_SELECT ///< drag a box to select anchors (Shift adds): VG_LASSO with a rectangular trace
+        VT_RECT_SELECT, ///< drag a box to select anchors (Shift adds): VG_LASSO with a rectangular trace
+        VT_MAGNET,    ///< while held, pull the current shape's anchors toward the cursor (push them away when negative)
+        VT_SMUDGE     ///< drag: the current shape's anchors under the brush follow the drag (brush size, hardness, opacity)
     };
     int vector_tool = VT_NONE;          ///< active VectorTool
+    int vector_magnet_strength = 50;    ///< VT_MAGNET: -100..100, > 0 attracts, < 0 repels
+    int vector_magnet_radius = 60;      ///< VT_MAGNET: reach around the cursor, in screen pixels
     QList<VectorShape> vector_clipboard; ///< copied shapes, in SCENE space; a value list, replaced whole by every copy
 
     /// @brief The current stick if it is a finished VECTOR stick with a live view, else nullptr.
@@ -602,6 +646,22 @@ public:
      * @return false when the tool is not VT_TRANSFORM or there is no box.
      */
     bool VectorTransformHandles(QPointF out[9]) const;
+    /**
+     * @brief One magnet step (VT_MAGNET): the current shape's anchors within vector_magnet_radius of
+     *        @p scene move toward it (away from it with a negative vector_magnet_strength), more the
+     *        closer they are. The first step that moves an anchor takes the gesture's undo snapshot.
+     * @param scene the cursor, scene coordinates.
+     * @return false when no anchor moved (no vector stick, hidden shape, nothing in reach).
+     */
+    bool VectorMagnetStep(const QPointF &scene);
+    /**
+     * @brief One smudge step (VT_SMUDGE): the current shape's anchors under the brush at @p from move
+     *        by the drag @p from -> @p to times draw_brush_opacity, full inside the brush's hardness
+     *        core and fading to nothing at its rim (draw_brush_size is the diameter in screen pixels).
+     *        The first step that moves an anchor takes the gesture's undo snapshot.
+     * @return false when no anchor moved.
+     */
+    bool VectorSmudgeStep(const QPointF &from, const QPointF &to);
 
     /**
      * @brief Undo/redo entry point for every UI trigger (toolbar buttons + Ctrl+Z/Y
@@ -961,8 +1021,9 @@ public:
      * The picking routine behind the NOTOOL/CLAMP/ELONGATE/MANIPULATE tools: asks the
      * Animation which stick is under `coord`, then mirrors that into the layer list
      * widget selection and the image list. No-op on an empty frame.
+     * @param frozen_penalty see StickFigure::SelectStick(); 0 = plain nearest
      */
-    void ArrowSelection();
+    void ArrowSelection(float frozen_penalty = 0);
 
     /**
      * @brief Moves the selected figure layer in the Z (drawing) order.
@@ -1235,8 +1296,8 @@ private:
 
     // ------- VECTOR gesture state: indices into the current vector stick's shapes, never ----
     // ------- a pointer (see VectorStick()); every use re-checks them against the stick -------
-    enum VectorGesture { VG_NONE = 0, VG_PLACE, VG_MOVE, VG_HANDLE, VG_LASSO, VG_SCALE, VG_ROTATE, VG_SHAPE };
-    int vec_gesture = VG_NONE;        ///< the left-button gesture in progress: anchor placed by the pen (its drag sets the handles), anchors moved, a handle dragged, a lasso, the Transform box scaled or turned, a rectangle/ellipse dragged out
+    enum VectorGesture { VG_NONE = 0, VG_PLACE, VG_MOVE, VG_HANDLE, VG_LASSO, VG_SCALE, VG_ROTATE, VG_SHAPE, VG_MAGNET, VG_SMUDGE };
+    int vec_gesture = VG_NONE;        ///< the left-button gesture in progress: anchor placed by the pen (its drag sets the handles), anchors moved, a handle dragged, a lasso, the Transform box scaled or turned, a rectangle/ellipse dragged out, the magnet held, a smudge drag
     int vec_drawing_shape = -1;       ///< the shape the pen is adding anchors to; -1 = the next click starts a new one
     int vec_edit_shape = -1;          ///< shape of the anchor/handle the gesture acts on
     int vec_edit_node = -1;           ///< its anchor
@@ -1284,6 +1345,16 @@ private:
     QTransform VectorGestureTransform(const QPointF &scene, bool constrain) const;
     /// @brief Maps the selected anchors of @p stick, as they were at the press (vec_shapes0), through @p scene_xf.
     void ApplyVectorTransform(StickData *stick, const QTransform &scene_xf);
+    /**
+     * @brief The magnet's and the smudge's shared step: each anchor of the current (visible) shape
+     *        within @p radius_px screen pixels of @p centre goes where @p move sends it, the first
+     *        change taking the gesture's undo snapshot (vec_needs_undo).
+     * @param core 0..1: the part of the radius at full weight; the weight then falls as (1 - t^2)^2.
+     * @param move (anchor scene position, weight 0..1) -> its new scene position.
+     * @return false when no anchor moved.
+     */
+    bool MoveCurrentShapeNodes(const QPointF &centre, int radius_px, double core,
+                               const std::function<QPointF(const QPointF&, double)> &move);
     /// @brief The vector half of mouseMoveEvent(); true when it handled the move.
     bool VectorMouseMove(QMouseEvent *event);
     /// @brief The vector half of mouseReleaseEvent(); true when it ended a vector gesture.
@@ -1775,8 +1846,20 @@ private:
      * @return the canvas-pixel rect the dab covered (empty when nothing was stamped).
      */
     QRect StampBrush(QPainter &canvas_painter, const QPointF &canvas_px);
+    /**
+     * @brief One dab of the smudge, blur or magnet tool on draw_canvas: the pixels under the brush
+     *        are pulled toward the carried paint, their blurred value or their pinched/bloated
+     *        position, weighted by the dab's coverage, opacity and the tool's strength.
+     * @param canvas_px dab centre in canvas pixels.
+     * @return the canvas-pixel rect the dab covered (empty when nothing was touched).
+     */
+    QRect FilterDab(const QPointF &canvas_px);
+    QImage draw_smudge_carry;     ///< DT_SMUDGE: the paint the brush carries, the pixels of the last dab; null at a stroke start
     /** @brief Stamps the brush along a scene-space segment (interpolated by brush spacing). */
     void PaintStrokeSegment(const QPointF &from_scene, const QPointF &to_scene);
+    QTimer magnet_timer;          ///< repeats the magnet (DT_MAGNET dab, VT_MAGNET step) at the cursor while the button is held
+    /// @brief magnet_timer's tick: one magnet step at the cursor, or the timer stops when no magnet gesture runs.
+    void MagnetTick();
     /** @brief Truncates any redo tail and pushes a copy of the current canvas onto draw_undo. */
     void PushDrawUndo();
     /**

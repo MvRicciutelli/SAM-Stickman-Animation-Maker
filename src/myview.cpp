@@ -109,6 +109,9 @@ MyView::MyView(QWidget *parent) : QGraphicsView(parent)
     connect(new QShortcut(QKeySequence::Undo, this), &QShortcut::activated, this, [this]{ Undo(); });
     connect(new QShortcut(QKeySequence::Redo, this), &QShortcut::activated, this, [this]{ Redo(); });
     draw_brush_stamp = MakeRoundBrush(128, draw_brush_hardness, draw_brush_roundness); // built-in round tip
+    // the magnets keep pulling while the button is held still, like a real magnet
+    magnet_timer.setInterval(40);
+    connect(&magnet_timer, &QTimer::timeout, this, &MyView::MagnetTick);
     // the item cache of heavy sticks (StickGraphicsItem::SyncCacheMode()) lives in QPixmapCache,
     // whose 10 MiB default holds about one canvas-sized stick
     QPixmapCache::setCacheLimit(qMax(QPixmapCache::cacheLimit(), 64 * 1024));
@@ -152,8 +155,8 @@ void MyView::SetTool(int new_tool)
 {
     // choosing ANY tool leaves draw mode: brush/eraser are sub-tools of the
     // draw panel (they don't go through SetTool), so every SetTool is a "non-draw" tool.
-    // Here because draw mode may have been started with the tool still on NOTOOL (the
-    // "Edit drawing" button), a case the DRAWFREEHAND branch of ChangeTool() would not cover
+    // Here because draw mode may have been started with the tool still on NOTOOL (a draw
+    // panel tool or layer edit), a case the DRAWFREEHAND branch of ChangeTool() would not cover
     if(draw_mode)
         ExitDrawMode();
 
@@ -425,12 +428,17 @@ void MyView::mousePressEvent(QMouseEvent *event)
                 DrawSelPress(coord, event->modifiers());
             } else if(draw_tool == DT_FILL){
                 BucketFill(coord); // one click, no stroke: move/release have nothing to do
+            } else if(draw_tool == DT_WAND){
+                MagicWandSelect(coord, event->modifiers()); // one click, like the bucket
             } else if(draw_shaping){
                 if(viewport()) viewport()->update(); // the preview is drawn in drawForeground()
             } else {
                 draw_stroking = true;
                 draw_last_pos = coord;
+                draw_smudge_carry = QImage(); // the smudge picks its paint up at the first dab
                 PaintStrokeSegment(coord, coord); // first dab (a single click = one dot)
+                if(draw_tool == DT_MAGNET)
+                    magnet_timer.start(); // the magnet then works on its timer, not on the moves
                 // the undo snapshot is taken at RELEASE, when the stroke is complete
             }
         }
@@ -588,7 +596,9 @@ void MyView::mousePressEvent(QMouseEvent *event)
                     break;
                 }
                 StoreUndo();
-                ArrowSelection();
+                // select/move and clamp prefer an unfrozen handle: a frozen one wins only when
+                // it is more than one handle size closer
+                ArrowSelection(PolyPickRadius());
                 StickFigure::start_stick_figure_rotation = true;
                 // after an undo/redo restore the current stickfigure can be null (ArrowSelection
                 // returns early on an empty frame without setting it)
@@ -1256,12 +1266,12 @@ void MyView::mouseDoubleClickEvent(QMouseEvent *event)
  * stick's view. Bails out on an empty frame so the CurrentStickFigure()/CurrentStick()
  * dereferences below are always safe.
  */
-void MyView::ArrowSelection(){
+void MyView::ArrowSelection(float frozen_penalty){
     if(my_animation->CurrentFrame()->stick_figures.isEmpty())
         return;
     if(my_animation->CurrentFrame()->total_sticks.empty())
         return;
-    my_animation->UpdateSelection(coord);
+    my_animation->UpdateSelection(coord, frozen_penalty);
     my_stick_figure_widget_list->clearSelection();
     my_animation->CurrentFrame()->CurrentStickFigure()->linked_item->setSelected(true);
     my_stick_figure_widget_list->setCurrentRow(my_stick_figure_widget_list->row(my_animation->CurrentFrame()->CurrentStickFigure()->linked_item));
@@ -1550,9 +1560,24 @@ QRect MyView::StampBrush(QPainter &canvas_painter, const QPointF &canvas_px)
         dab = draw_feathered_dab;
     }
 
-    canvas_painter.setOpacity(dab_opacity);
     // the rotated dab is larger than s: centre it on its actual dimensions, not on s
     const QPointF top_left(canvas_px.x() - dab.width()/2.0, canvas_px.y() - dab.height()/2.0);
+
+    // pattern mode (the Style column's fill is a pattern or an image): the dab is only the
+    // stencil, its pixels come from the texture placed on the canvas (CanvasPaint()). No smooth
+    // transform, so a pixel-art tile stays crisp. The eraser ignores it.
+    if(!draw_eraser && my_brush.style() == Qt::TexturePattern){
+        QImage stencil(dab.size(), QImage::Format_ARGB32_Premultiplied);
+        stencil.fill(Qt::transparent);
+        QPainter sp(&stencil);
+        sp.fillRect(stencil.rect(), CanvasPaint(top_left));
+        sp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+        sp.drawImage(0, 0, dab);
+        sp.end();
+        dab = stencil;
+    }
+
+    canvas_painter.setOpacity(dab_opacity);
     canvas_painter.setRenderHint(QPainter::SmoothPixmapTransform);
     // ponytail: a translate-only drawImage snaps to whole pixels (even with SmoothPixmapTransform),
     // which made soft strokes grainy; a 1e-3 px stretch forces Qt's bilinear path so the dab keeps
@@ -1560,6 +1585,151 @@ QRect MyView::StampBrush(QPainter &canvas_painter, const QPointF &canvas_px)
     canvas_painter.drawImage(QRectF(top_left, QSizeF(dab.width() + 1e-3, dab.height())),
                              dab, QRectF(dab.rect()));
     return QRectF(top_left, QSizeF(dab.size())).toAlignedRect();
+}
+
+/// The magnets' largest pull per step (strength 100): 15% of the way toward the centre. A step runs
+/// every magnet_timer tick (40 ms), so a full-strength magnet gathers paint in about a second.
+static constexpr double MAGNET_PULL = 0.15;
+
+/// Moves each pixel of @p region toward the same pixel of @p target by the dab's coverage (alpha of
+/// @p dab) times @p strength: region += (target - region) * weight. All three are premultiplied
+/// ARGB32 of one size. Premultiplied channels blend linearly; the clamp to alpha only absorbs the
+/// integer rounding.
+static void PullTowards(QImage &region, const QImage &target, const QImage &dab, double strength)
+{
+    const int k = qRound(qBound(0.0, strength, 1.0) * 256); // 256 = all the way
+    for(int y = 0; y < region.height(); y++){
+        QRgb *out = reinterpret_cast<QRgb*>(region.scanLine(y));
+        const QRgb *to = reinterpret_cast<const QRgb*>(target.constScanLine(y));
+        const QRgb *cover = reinterpret_cast<const QRgb*>(dab.constScanLine(y));
+        for(int x = 0; x < region.width(); x++){
+            const int w = qAlpha(cover[x]) * k / 255;
+            if(w == 0)
+                continue;
+            const QRgb s = out[x], t = to[x];
+            auto mix = [w](int a, int b){ return a + (b - a) * w / 256; };
+            const int alpha = mix(qAlpha(s), qAlpha(t));
+            out[x] = qRgba(qMin(alpha, mix(qRed(s), qRed(t))), qMin(alpha, mix(qGreen(s), qGreen(t))),
+                           qMin(alpha, mix(qBlue(s), qBlue(t))), alpha);
+        }
+    }
+}
+
+/// Bilinear sample of a premultiplied ARGB32 image at (x, y) in pixel coordinates (pixel centres at
+/// +0.5); transparent outside the image.
+static QRgb SampleBilinear(const QImage &img, double x, double y)
+{
+    x -= 0.5;
+    y -= 0.5;
+    const int x0 = int(std::floor(x)), y0 = int(std::floor(y));
+    const double fx = x - x0, fy = y - y0;
+    double sum[4] = {0, 0, 0, 0};
+    for(int j = 0; j < 2; j++){
+        const int py = y0 + j;
+        if(py < 0 || py >= img.height())
+            continue;
+        const QRgb *row = reinterpret_cast<const QRgb*>(img.constScanLine(py));
+        for(int i = 0; i < 2; i++){
+            const int px = x0 + i;
+            if(px < 0 || px >= img.width())
+                continue;
+            const double w = (i ? fx : 1 - fx) * (j ? fy : 1 - fy);
+            sum[0] += qRed(row[px]) * w;
+            sum[1] += qGreen(row[px]) * w;
+            sum[2] += qBlue(row[px]) * w;
+            sum[3] += qAlpha(row[px]) * w;
+        }
+    }
+    return qRgba(qRound(sum[0]), qRound(sum[1]), qRound(sum[2]), qRound(sum[3]));
+}
+
+/// The magnet's pinch (@p pull > 0) or bloat (@p pull < 0) of a dab-sized area: the pixel at offset d
+/// from the centre shows what lay at d * (1 + pull * falloff), the falloff (1 - (|d|/R)^2)^2 going
+/// smoothly from 1 at the centre to 0 at the radius R, so the warp has no seam at the rim and, with
+/// |pull| <= MAGNET_PULL, never folds over. @p source is the area padded by @p pad px on each side.
+static QImage MagnetWarp(const QImage &source, int pad, const QSize &size, double pull)
+{
+    QImage out(size, QImage::Format_ARGB32_Premultiplied);
+    const double cx = size.width() / 2.0, cy = size.height() / 2.0;
+    const double radius = qMax(size.width(), size.height()) / 2.0;
+    for(int y = 0; y < size.height(); y++){
+        QRgb *row = reinterpret_cast<QRgb*>(out.scanLine(y));
+        for(int x = 0; x < size.width(); x++){
+            const double dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+            const double u2 = (dx*dx + dy*dy) / (radius*radius);
+            const double reach = 1 + pull * (u2 < 1 ? (1 - u2) * (1 - u2) : 0);
+            row[x] = SampleBilinear(source, cx + dx * reach + pad, cy + dy * reach + pad);
+        }
+    }
+    return out;
+}
+
+/// @details The brush gives the footprint, the tools only differ in what they pull the pixels
+/// toward (PullTowards(), weighted by the dab's coverage and opacity, pen pressure included):
+/// - smudge: the paint it carries, the result of its previous dab (draw_smudge_carry), so with
+///   force 100 the pixels are dragged whole and with less they thin out along the stroke;
+/// - blur: their own blurred value (BlurImage(), the Blur layer option's), at a reach of an eighth
+///   of the dab, so a bigger brush blurs wider; the source is padded so the dab's rim does not fade;
+/// - magnet: their pinched or bloated position (MagnetWarp()).
+/// The dab is placed on whole pixels (unlike StampBrush()), which a resampling tool does not show.
+QRect MyView::FilterDab(const QPointF &canvas_px)
+{
+    double strength = draw_tool == DT_SMUDGE ? draw_smudge_force
+                    : draw_tool == DT_BLUR ? draw_blur_strength : qAbs(draw_magnet_strength);
+    strength = qBound(0.0, strength / 100.0, 1.0);
+    qreal dab_opacity = 1.0;
+    const QImage dab = BrushDab(DrawBrush(),
+                                draw_pressure_size    ? PressureFactor() : 1.0,
+                                draw_pressure_opacity ? PressureFactor() : 1.0,
+                                &dab_opacity, &draw_dab_cache).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const QRect rect(QPoint(qRound(canvas_px.x() - dab.width()/2.0), qRound(canvas_px.y() - dab.height()/2.0)),
+                     dab.size());
+    if(dab.isNull() || strength <= 0 || !rect.intersects(draw_canvas->rect()))
+        return QRect();
+    QImage region = draw_canvas->copy(rect).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QImage target;
+    if(draw_tool == DT_SMUDGE){
+        if(draw_smudge_carry.isNull())
+            draw_smudge_carry = region; // the stroke's first dab picks the paint up
+        else if(draw_smudge_carry.size() != region.size()) // pressure or jitter resized the dab
+            draw_smudge_carry = draw_smudge_carry.scaled(region.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                                    .convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        target = draw_smudge_carry;
+    } else if(draw_tool == DT_BLUR){
+        const double reach = qMax(1.0, qMax(dab.width(), dab.height()) / 8.0);
+        const int pad = int(reach) + 2;
+        QImage padded = draw_canvas->copy(rect.adjusted(-pad, -pad, pad, pad)).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        BlurImage(padded, reach);
+        target = padded.copy(pad, pad, rect.width(), rect.height());
+    } else {
+        const double pull = (draw_magnet_strength < 0 ? -strength : strength) * MAGNET_PULL;
+        const int pad = int(qMax(rect.width(), rect.height()) / 2.0 * MAGNET_PULL) + 2;
+        const QImage source = draw_canvas->copy(rect.adjusted(-pad, -pad, pad, pad)).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        target = MagnetWarp(source, pad, rect.size(), pull);
+        strength = 1.0; // the strength is in the pull
+    }
+    PullTowards(region, target, dab, strength * dab_opacity);
+    if(draw_tool == DT_SMUDGE)
+        draw_smudge_carry = region; // what the brush now holds
+    QPainter p(draw_canvas);
+    p.setCompositionMode(QPainter::CompositionMode_Source);
+    p.drawImage(rect.topLeft(), region);
+    return rect & draw_canvas->rect();
+}
+
+/// @details The magnets act on this timer rather than on mouse moves, so holding the button still
+/// keeps pulling and the speed does not depend on how often the mouse reports. coord is the cursor
+/// as the last mouse event left it. Every way a magnet gesture ends (release, tool switch, leaving
+/// draw mode, the stick going away) clears the state read here, so the tick stops the timer itself
+/// when the release that would have stopped it never came.
+void MyView::MagnetTick()
+{
+    if(draw_mode && draw_stroking && draw_tool == DT_MAGNET)
+        PaintStrokeSegment(coord, coord);
+    else if(!draw_mode && vec_gesture == VG_MAGNET && VectorStick() != nullptr)
+        VectorMagnetStep(coord);
+    else
+        magnet_timer.stop();
 }
 
 /// @details Stamps the brush along a scene-space segment, spaced by draw_brush_spacing (a
@@ -1585,17 +1755,24 @@ void MyView::PaintStrokeSegment(const QPointF &from_scene, const QPointF &to_sce
     double size_factor = draw_pressure_size ? PressureFactor() : 1.0;
     // spacing tracks the actual (pressured) dab size, scaled by the user's spacing percentage
     double spacing = qMax(1.0, draw_brush_size * size_factor * (draw_brush_spacing / 100.0));
+    // smudge, blur and magnet read the canvas under each dab and write it back themselves
+    // (FilterDab()), so they cannot share a painter open on the canvas
+    const bool filter = draw_tool == DT_SMUDGE || draw_tool == DT_BLUR || draw_tool == DT_MAGNET;
     QRect dirty; // canvas pixels the dabs of this segment touched
     {
-        QPainter p(draw_canvas); // one painter for the whole segment, not one per dab
-        if(draw_eraser)
-            p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+        QPainter p; // brush and eraser: one painter for the whole segment, not one per dab
+        if(!filter){
+            p.begin(draw_canvas);
+            if(draw_eraser)
+                p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+        }
+        auto dab = [&](const QPointF &at){ return filter ? FilterDab(at) : StampBrush(p, at); };
         if(dist <= 0.0){
-            dirty = StampBrush(p, a); // stroke start (single click): first dab, the run restarts from here
+            dirty = dab(a); // stroke start (single click): first dab, the run restarts from here
             draw_dab_carry = 0.0;
         } else {
             for(double d = spacing - draw_dab_carry; d <= dist; d += spacing)
-                dirty |= StampBrush(p, a + (b - a) * (d / dist));
+                dirty |= dab(a + (b - a) * (d / dist));
             draw_dab_carry = fmod(draw_dab_carry + dist, spacing);
         }
     }
@@ -2055,7 +2232,7 @@ void MyView::StrokeDrawShape(const QRectF &box, bool ellipse)
     p.setRenderHint(QPainter::Antialiasing);
     p.setTransform(to_canvas);
     p.fillPath(path, my_brush);
-    if(my_pen.style() != Qt::NoPen){
+    if(my_pen.style() != Qt::NoPen && my_pen.widthF() > 0){ // width 0 would be a 1 px cosmetic line
         if(my_stroke_brush.stamp.isNull()){
             p.strokePath(path, my_pen);
         } else {
@@ -2268,6 +2445,10 @@ void MyView::EnterDrawMode(StickData *stick, bool take_undo)
     draw_mode = true;
     // show the draw mode panel right away and make it the active tab (spec)
     my_animation->UpdateTab(StickData::FREEHAND);
+    // the fill style picks the brush's paint (colour or pattern): a stick just turned FREEHAND
+    // (DrawCmd()) was last synced by UpdateSliders() as a LINE, which greys the combo out
+    if(fill_type_combo)
+        fill_type_combo->setEnabled(true);
     if(my_tab_widget && advanced_draw_tab)
         my_tab_widget->setCurrentWidget(advanced_draw_tab);
     emit DrawModeChanged(true);
@@ -2554,23 +2735,18 @@ void MyView::InvertPixelSelection()
     viewport()->update();
 }
 
-/// @details Photoshop's "Smooth": the selection's coverage is blurred and cut back at 50%, which
-/// rounds corners and removes whatever is narrower than about the width, and keeps the
-/// selection hard-edged (a QRegion has no partial pixels, so a feather is not possible). Two box
-/// passes of half the width approximate a gaussian reaching about @p width pixels. A floating
-/// transform is baked first, as Select inverse does.
-void MyView::SmoothPixelSelection(int width)
+/// @details Photoshop's "Smooth": the coverage is blurred and cut back at 50%, which rounds
+/// corners and removes whatever is narrower than about the width, and keeps the region
+/// hard-edged (a QRegion has no partial pixels, so a feather is not possible). Two box passes of
+/// half the width approximate a gaussian reaching about @p width pixels. Shared by Selection >
+/// Smooth selection and the magic wand's smoothness.
+static QRegion SmoothRegion(const QRegion &region, int width)
 {
-    if(!draw_mode || !draw_canvas || width < 1)
-        return;
-    BakePixelTransform();
-    if(draw_selection.isEmpty())
-        return;
     const int r = (width + 1) / 2;
-    const QRect area = draw_selection.boundingRect().adjusted(-2*r, -2*r, 2*r, 2*r);
+    const QRect area = region.boundingRect().adjusted(-2*r, -2*r, 2*r, 2*r);
     const int w = area.width(), h = area.height();
     QVector<int> grid(w * h, 0);
-    for(const QRect &rc : draw_selection.translated(-area.topLeft()))
+    for(const QRect &rc : region.translated(-area.topLeft()))
         for(int y = rc.top(); y <= rc.bottom(); y++)
             for(int x = rc.left(); x <= rc.right(); x++)
                 grid[y*w + x] = 255;
@@ -2582,6 +2758,78 @@ void MyView::SmoothPixelSelection(int width)
         QRgb *row = reinterpret_cast<QRgb*>(cut.scanLine(y));
         for(int x = 0; x < w; x++)
             row[x] = grid[y*w + x] >= 128 ? qRgba(0, 0, 0, 255) : qRgba(0, 0, 0, 0);
+    }
+    return QRegion(QBitmap::fromImage(cut.createAlphaMask())).translated(area.topLeft());
+}
+
+/// @details Smooths the whole selection through SmoothRegion(). A floating transform is baked
+/// first, as Select inverse does.
+void MyView::SmoothPixelSelection(int width)
+{
+    if(!draw_mode || !draw_canvas || width < 1)
+        return;
+    BakePixelTransform();
+    if(draw_selection.isEmpty())
+        return;
+    SetPixelSelection(SmoothRegion(draw_selection, width), 0);
+    if(draw_target && draw_target->view)
+        draw_target->view->update();
+    viewport()->update();
+}
+
+/// @details Photoshop's "Expand"/"Contract" with a round reach: growing selects every pixel
+/// within @p amount pixels (euclidean) of the selection, shrinking keeps only the pixels at least
+/// that far inside it (the inverse grown, inverted back; outside the bounding box counts as
+/// unselected). Per row the horizontal distance to the nearest seed pixel is computed first, then
+/// a pixel is hit when some row within the disc has a seed inside the disc's half-width there.
+/// ponytail: O(area * amount); an exact distance transform if large reaches on big canvases lag.
+/// A floating transform is baked first, as Select inverse does.
+void MyView::GrowPixelSelection(int amount)
+{
+    if(!draw_mode || !draw_canvas || amount == 0)
+        return;
+    BakePixelTransform();
+    if(draw_selection.isEmpty())
+        return;
+    const bool shrink = amount < 0;
+    const int r = qAbs(amount);
+    // growing needs room for the new pixels; shrinking one ring of outside pixels to erode from
+    const int margin = shrink ? 1 : r;
+    const QRect area = draw_selection.boundingRect().adjusted(-margin, -margin, margin, margin);
+    const int w = area.width(), h = area.height();
+    // the seeds: the selection to grow, or what lies outside it to shrink
+    QVector<char> seed(w * h, shrink ? 1 : 0);
+    for(const QRect &rc : draw_selection.translated(-area.topLeft()))
+        for(int y = rc.top(); y <= rc.bottom(); y++)
+            for(int x = rc.left(); x <= rc.right(); x++)
+                seed[y*w + x] = shrink ? 0 : 1;
+    // horizontal distance to the nearest seed in the same row, capped past the reach
+    const int none = r + 1;
+    QVector<int> dist(w * h);
+    for(int y = 0; y < h; y++){
+        int d = none;
+        for(int x = 0; x < w; x++){
+            d = seed[y*w + x] ? 0 : qMin(d + 1, none);
+            dist[y*w + x] = d;
+        }
+        d = none;
+        for(int x = w - 1; x >= 0; x--){
+            d = seed[y*w + x] ? 0 : qMin(d + 1, none);
+            dist[y*w + x] = qMin(dist[y*w + x], d);
+        }
+    }
+    QVector<int> half(r + 1); // the disc's half-width at each row offset
+    for(int dy = 0; dy <= r; dy++)
+        half[dy] = int(std::sqrt(double(r*r - dy*dy)));
+    QImage cut(w, h, QImage::Format_ARGB32);
+    for(int y = 0; y < h; y++){
+        QRgb *row = reinterpret_cast<QRgb*>(cut.scanLine(y));
+        for(int x = 0; x < w; x++){
+            bool hit = false;
+            for(int dy = qMax(-r, -y); dy <= qMin(r, h - 1 - y) && !hit; dy++)
+                hit = dist[(y + dy)*w + x] <= half[qAbs(dy)];
+            row[x] = hit != shrink ? qRgba(0, 0, 0, 255) : qRgba(0, 0, 0, 0);
+        }
     }
     SetPixelSelection(QRegion(QBitmap::fromImage(cut.createAlphaMask())).translated(area.topLeft()), 0);
     if(draw_target && draw_target->view)
@@ -2596,6 +2844,22 @@ QColor MyView::FillColor() const
     if(const QGradient *g = my_brush.gradient())
         return g->stops().isEmpty() ? QColor(Qt::black) : g->stops().first().second;
     return my_brush.color();
+}
+
+/// @details Pattern mode of the brush and bucket: a texture sits in the scene exactly as a stick
+/// fill that does not follow the stick does (its brush transform maps the tile to scene units), so
+/// dabs, strokes, sessions and neighbouring sticks all line up on one pattern. Mapped here into
+/// canvas pixels through draw_disp_inv, the inverse of the transform the canvas is painted with.
+QBrush MyView::CanvasPaint(const QPointF &origin) const
+{
+    if(my_brush.style() != Qt::TexturePattern || !draw_canvas)
+        return QBrush(FillColor());
+    QBrush paint = my_brush;
+    // tile -> scene (the brush's own transform) -> centred canvas pixel -> raw canvas pixel -> image pixel
+    const QPointF half(draw_canvas->width()/2.0, draw_canvas->height()/2.0);
+    paint.setTransform(my_brush.transform() * draw_disp_inv
+                       * QTransform::fromTranslate(half.x() - origin.x(), half.y() - origin.y()));
+    return paint;
 }
 
 /// @details With a selection the bucket fills it, and a click outside it does nothing (the
@@ -2619,51 +2883,14 @@ void MyView::BucketFill(const QPointF &scene)
         for(const QRect &rc : draw_selection)
             runs.append(rc);
     } else {
-        // scanline flood fill on the raw premultiplied pixels (a transparent pixel is 0 whatever
-        // its colour was); each horizontal run is one rect, and every span of fillable pixels in
-        // the rows above and below pushes one seed
-        const int w = draw_canvas->width(), h = draw_canvas->height();
-        auto raw = [this](int x, int y){ return reinterpret_cast<const QRgb*>(draw_canvas->constScanLine(y))[x]; };
-        const QRgb target = raw(seed.x(), seed.y());
-        const int tolerance = 32;
-        QVector<uchar> done(w * h, 0);
-        auto fillable = [&](int x, int y){
-            if(done[y*w + x])
-                return false;
-            const QRgb c = raw(x, y);
-            return qAbs(qRed(c) - qRed(target)) <= tolerance && qAbs(qGreen(c) - qGreen(target)) <= tolerance
-                && qAbs(qBlue(c) - qBlue(target)) <= tolerance && qAbs(qAlpha(c) - qAlpha(target)) <= tolerance;
-        };
-        QVector<QPoint> todo { seed };
-        while(!todo.isEmpty()){
-            const QPoint p = todo.takeLast();
-            const int y = p.y();
-            if(!fillable(p.x(), y))
-                continue;
-            int left = p.x(), right = p.x();
-            while(left > 0 && fillable(left - 1, y))
-                left--;
-            while(right < w - 1 && fillable(right + 1, y))
-                right++;
-            for(int x = left; x <= right; x++)
-                done[y*w + x] = 1;
-            runs.append(QRect(left, y, right - left + 1, 1));
-            for(int ny : { y - 1, y + 1 }){
-                if(ny < 0 || ny >= h)
-                    continue;
-                bool in_span = false;
-                for(int x = left; x <= right; x++){
-                    const bool f = fillable(x, ny);
-                    if(f && !in_span)
-                        todo.append(QPoint(x, ny));
-                    in_span = f;
-                }
-            }
-        }
+        runs = FloodRuns(seed, 32);
     }
     QPainter p(draw_canvas);
+    const QBrush paint = CanvasPaint();
+    if(paint.style() == Qt::TexturePattern)
+        p.setOpacity(ReadPaintOpacity(my_brush)); // a texture keeps its opacity in its colour, which Qt does not paint
     for(const QRect &rc : runs)
-        p.fillRect(rc, FillColor());
+        p.fillRect(rc, paint);
     p.end();
     PushDrawUndo();
     if(draw_target && draw_target->view){
@@ -2672,16 +2899,97 @@ void MyView::BucketFill(const QPointF &scene)
     }
 }
 
-/// @details Switch draw sub-tool. Choosing a non-selection tool (brush/eraser) discards the
-/// pixel selection (spec); switching between the selection tools and the transform tool keeps
-/// it, so add/subtract can continue, and leaving the transform tool bakes its transform
+/// @details Scanline flood fill on the raw premultiplied pixels (a transparent pixel is 0 whatever
+/// its colour was); each horizontal run is one rect, and every span of reachable pixels in the
+/// rows above and below pushes one seed. The bucket fills these runs, the magic wand selects them.
+QVector<QRect> MyView::FloodRuns(const QPoint &seed, int tolerance) const
+{
+    QVector<QRect> runs;
+    const int w = draw_canvas->width(), h = draw_canvas->height();
+    auto raw = [this](int x, int y){ return reinterpret_cast<const QRgb*>(draw_canvas->constScanLine(y))[x]; };
+    const QRgb target = raw(seed.x(), seed.y());
+    QVector<uchar> done(w * h, 0);
+    auto fillable = [&](int x, int y){
+        if(done[y*w + x])
+            return false;
+        const QRgb c = raw(x, y);
+        return qAbs(qRed(c) - qRed(target)) <= tolerance && qAbs(qGreen(c) - qGreen(target)) <= tolerance
+            && qAbs(qBlue(c) - qBlue(target)) <= tolerance && qAbs(qAlpha(c) - qAlpha(target)) <= tolerance;
+    };
+    QVector<QPoint> todo { seed };
+    while(!todo.isEmpty()){
+        const QPoint p = todo.takeLast();
+        const int y = p.y();
+        if(!fillable(p.x(), y))
+            continue;
+        int left = p.x(), right = p.x();
+        while(left > 0 && fillable(left - 1, y))
+            left--;
+        while(right < w - 1 && fillable(right + 1, y))
+            right++;
+        for(int x = left; x <= right; x++)
+            done[y*w + x] = 1;
+        runs.append(QRect(left, y, right - left + 1, 1));
+        for(int ny : { y - 1, y + 1 }){
+            if(ny < 0 || ny >= h)
+                continue;
+            bool in_span = false;
+            for(int x = left; x <= right; x++){
+                const bool f = fillable(x, ny);
+                if(f && !in_span)
+                    todo.append(QPoint(x, ny));
+                in_span = f;
+            }
+        }
+    }
+    return runs;
+}
+
+/// @details The flood's runs are painted into a canvas-sized mask and read back as one QRegion
+/// (uniting thousands of one-row rects one by one is quadratic). The smoothing applies to the
+/// picked area only, so a Shift-add does not erode what was selected before. No undo step:
+/// selections are not undoable anywhere. No float can exist here: leaving the transform tool
+/// bakes it (SetDrawTool()).
+void MyView::MagicWandSelect(const QPointF &scene, Qt::KeyboardModifiers mods)
+{
+    if(!draw_canvas)
+        return;
+    const QPoint seed = SceneToCanvas(scene).toPoint();
+    if(!draw_canvas->rect().contains(seed))
+        return;
+    QImage mask(draw_canvas->size(), QImage::Format_ARGB32);
+    mask.fill(Qt::transparent);
+    QPainter p(&mask);
+    for(const QRect &rc : FloodRuns(seed, draw_wand_tolerance))
+        p.fillRect(rc, Qt::black);
+    p.end();
+    QRegion picked(QBitmap::fromImage(mask.createAlphaMask()));
+    if(draw_wand_smooth > 0){
+        // ponytail: an area narrower than the width smooths away entirely; keep it raw rather
+        // than have the click silently clear the selection
+        const QRegion smoothed = SmoothRegion(picked, draw_wand_smooth);
+        if(!smoothed.isEmpty())
+            picked = smoothed;
+    }
+    const int op = (mods & Qt::ShiftModifier) ? 1 : (mods & Qt::AltModifier) ? 2 : 0;
+    SetPixelSelection(picked, op);
+    if(draw_target && draw_target->view)
+        draw_target->view->update();
+    if(viewport())
+        viewport()->update();
+}
+
+/// @details Switch draw sub-tool. Choosing a stroke tool (brush, eraser, smudge, blur, magnet)
+/// discards the pixel selection (spec); switching between the selection tools and the transform
+/// tool keeps it, so add/subtract can continue, and leaving the transform tool bakes its transform
 /// (BakePixelTransform()). The bucket keeps the selection too: it is what it fills.
 /// draw_eraser stays in sync for the paint path.
 void MyView::SetDrawTool(int t)
 {
     if(draw_sel_gesture == 6)
         FinishPolySelection(false);
-    if((t == DT_BRUSH || t == DT_ERASER) && draw_tool != t)
+    const bool stroke_tool = t == DT_BRUSH || t == DT_ERASER || t == DT_SMUDGE || t == DT_BLUR || t == DT_MAGNET;
+    if(stroke_tool && draw_tool != t)
         DiscardPixelSelection();
     else if(draw_tool == DT_TRANSFORM && t != DT_TRANSFORM)
         BakePixelTransform();
@@ -2689,7 +2997,7 @@ void MyView::SetDrawTool(int t)
     draw_eraser = (t == DT_ERASER);
     if(viewport()){
         viewport()->setCursor((t == DT_SEL_RECT || t == DT_SEL_LASSO || t == DT_SEL_POLY || t == DT_FILL
-                               || t == DT_RECT || t == DT_ELLIPSE) ? Qt::CrossCursor
+                               || t == DT_RECT || t == DT_ELLIPSE || t == DT_WAND) ? Qt::CrossCursor
                               : t == DT_TRANSFORM ? Qt::SizeAllCursor : Qt::ArrowCursor);
         viewport()->update(); // the gizmo shows only with the transform tool
     }
@@ -4874,6 +5182,7 @@ void MyView::mouseReleaseEvent(QMouseEvent *event)
         } else if(event->button()==Qt::LeftButton && draw_stroking){
             is_pressed = false;
             draw_stroking = false;
+            magnet_timer.stop();
             draw_pressure_val = 1.0; // reset: the next mouse stroke (no tabletEvent) stays at full pressure
             PushDrawUndo(); // every COMPLETED stroke/erase = one local undo/redo step
         }
@@ -4986,8 +5295,8 @@ void MyView::mouseMoveEvent(QMouseEvent *event)
                 DrawSelMove(coord);
         } else if(draw_shaping && (event->buttons() & Qt::LeftButton)){
             if(viewport()) viewport()->update(); // the preview follows coord
-        } else if(draw_stroking && (event->buttons() & Qt::LeftButton)){
-            PaintStrokeSegment(draw_last_pos, coord);
+        } else if(draw_stroking && draw_tool != DT_MAGNET && (event->buttons() & Qt::LeftButton)){
+            PaintStrokeSegment(draw_last_pos, coord); // (the magnet follows coord on its timer)
             draw_last_pos = coord;
         }
         return;
@@ -5595,9 +5904,10 @@ void MyView::MoveToFrame(Frame* frame){
             MarkFrameEdited(my_animation->current_frame);
         for(StickFigure *S:my_animation->current_frame->stick_figures){
             RemoveHandles(S);
-            // the layer group leaves with its frame (Frame::Refresh() below re-syncs the new one's)
-            if(S->layer_group != nullptr && S->layer_group->scene() == current_scene)
-                current_scene->removeItem(S->layer_group);
+            // the layer group dies with the frame change, its views turn top-level and leave below
+            // (never removeItem() a group: StickFigure::DropLayerGroup()); SyncLayerEffects() at
+            // the end rebuilds the new frame's, and a revisit of this one rebuilds this one's
+            S->DropLayerGroup();
             for(StickData * s: S->stick_list){
                // scene() of the item, not scene()->items().contains(): that built and sorted the
                // list of every item in the scene once per stick
@@ -6957,6 +7267,20 @@ bool MyView::VectorMousePress(QMouseEvent *event)
     case VT_PEN:
         VectorPenPress(s);
         break;
+    case VT_MAGNET:
+        // one step at the press, then one per magnet_timer tick while held (MagnetTick()); the undo
+        // snapshot waits for the first anchor that moves (VectorMagnetStep())
+        vec_gesture = VG_MAGNET;
+        vec_needs_undo = true;
+        VectorMagnetStep(coord);
+        magnet_timer.start();
+        break;
+    case VT_SMUDGE:
+        // every move of the drag is a step (VectorMouseMove()); the undo snapshot waits for the
+        // first anchor that moves
+        vec_gesture = VG_SMUDGE;
+        vec_needs_undo = true;
+        break;
     case VT_LASSO:
     case VT_RECT_SELECT: // the same gesture; the move turns the trace into the box
         vec_gesture = VG_LASSO;
@@ -7471,6 +7795,14 @@ bool MyView::VectorEditPress(StickData *s, Qt::KeyboardModifiers modifiers)
  */
 bool MyView::VectorMouseMove(QMouseEvent *event)
 {
+    if(vec_gesture == VG_MAGNET)
+        return true; // the magnet acts on its timer, at the cursor wherever it is (MagnetTick())
+    if(vec_gesture == VG_SMUDGE){
+        if(event->buttons() & Qt::LeftButton)
+            VectorSmudgeStep(vec_last, coord);
+        vec_last = coord;
+        return true;
+    }
     StickData *s = VectorStick();
     if(vec_gesture != VG_NONE && (event->buttons() & Qt::LeftButton)){
         if(s == nullptr){
@@ -7571,6 +7903,7 @@ bool MyView::VectorMouseRelease(QMouseEvent *event)
         return false;
     const int gesture = vec_gesture;
     vec_gesture = VG_NONE;
+    magnet_timer.stop(); // a held magnet lets go
     vec_shapes0.clear();
     if(vector_tool == VT_TRANSFORM && viewport())
         viewport()->update(); // the box settles on the selection as the gesture left it
@@ -7652,6 +7985,77 @@ void MyView::LassoSelectVectorNodes(const QPolygonF &lasso, bool add)
                 selection.insert(qMakePair(i, j));
     }
     s->view->Refresh(0);
+}
+
+/// @details Only the CURRENT shape (the layer picked in the panel) is moved, so a sweep never drags
+/// the shapes around it. Handles are offsets, so they ride along unchanged. The radius is in screen
+/// pixels, like the pick radius, so the reach looks the same at any zoom. Works in scene space through
+/// PolygonTransform(), like the Transform tool. With core 0 the weight is the freehand magnet's
+/// falloff (1 - (d/R)^2)^2 (MagnetWarp()).
+bool MyView::MoveCurrentShapeNodes(const QPointF &centre, int radius_px, double core,
+                                   const std::function<QPointF(const QPointF&, double)> &move)
+{
+    StickData *s = VectorStick();
+    if(s == nullptr)
+        return false;
+    const int index = my_animation->CurrentVectorShape(s);
+    if(index < 0 || index >= s->vector_shapes.size() || !s->vector_shapes[index].visible)
+        return false;
+    const double radius = QLineF(mapToScene(QPoint(0, 0)), mapToScene(QPoint(radius_px, 0))).length();
+    if(radius <= 0)
+        return false;
+    core = qBound(0.0, core, 0.99);
+    const QTransform to_scene = s->PolygonTransform();
+    const QTransform to_local = to_scene.inverted();
+    QList<QPair<int, QPointF>> moved; // anchor, its new local position
+    const QList<VectorNode> &nodes = s->vector_shapes[index].nodes;
+    for(int j = 0; j < nodes.size(); j++){
+        const QPointF at = to_scene.map(nodes[j].pos);
+        const double u = QLineF(at, centre).length() / radius;
+        if(u >= 1.0)
+            continue; // out of reach
+        const double t = u <= core ? 0.0 : (u - core) / (1.0 - core);
+        const QPointF to = move(at, (1 - t*t) * (1 - t*t));
+        if(to != at)
+            moved << qMakePair(j, to_local.map(to));
+    }
+    if(moved.isEmpty())
+        return false;
+    if(vec_needs_undo){
+        StoreUndo(); // the gesture's one snapshot, before its first change
+        vec_needs_undo = false;
+    }
+    VectorShape &shape = s->vector_shapes[index];
+    for(const QPair<int, QPointF> &m : moved)
+        shape.nodes[m.first].pos = m.second;
+    s->view->Refresh(1);
+    return true;
+}
+
+/// @details An anchor at distance d from the cursor moves d * pull * weight toward it: full near the
+/// cursor, none at the radius, and never past the cursor (|pull| <= MAGNET_PULL).
+bool MyView::VectorMagnetStep(const QPointF &scene)
+{
+    const double pull = qBound(-100, vector_magnet_strength, 100) / 100.0 * MAGNET_PULL;
+    if(pull == 0)
+        return false;
+    return MoveCurrentShapeNodes(scene, vector_magnet_radius, 0.0, [&](const QPointF &at, double weight){
+        return at + (scene - at) * (pull * weight);
+    });
+}
+
+/// @details "Uses the brush": the freehand brush's size (its diameter, here in screen pixels),
+/// hardness (the full-weight core) and opacity (the intensity: at 100% the anchors under the core
+/// follow the cursor exactly). The weight is read around where the drag segment starts, so anchors
+/// are pushed ahead of the brush. Every mouse move is one step; the drag is the gesture.
+bool MyView::VectorSmudgeStep(const QPointF &from, const QPointF &to)
+{
+    const double intensity = qBound(0, draw_brush_opacity, 100) / 100.0;
+    const QPointF drag = to - from;
+    if(intensity == 0 || drag.isNull())
+        return false;
+    return MoveCurrentShapeNodes(from, qMax(1, draw_brush_size / 2), draw_brush_hardness / 100.0,
+                                 [&](const QPointF &at, double weight){ return at + drag * (intensity * weight); });
 }
 
 /// @details One undo step for every selected anchor of every vector stick in the frame. A shape
