@@ -385,6 +385,17 @@ qreal StickGraphicsItem::FillOpacity(const QBrush &source)
     return qBound(0.0, source.color().alphaF(), 1.0);
 }
 
+/// @brief The pen as painted: a zero width means "no border".
+/// @details Qt draws a width-0 pen as a 1 px cosmetic line, so a border thickness of 0 would still
+/// show a hairline. Only the style changes: colour and brush stay, since TEXT and MULTILINE read
+/// them from the painter's pen.
+static QPen PaintedPen(QPen pen)
+{
+    if(pen.widthF() <= 0)
+        pen.setStyle(Qt::NoPen);
+    return pen;
+}
+
 /// @details See the header. The frame is installed here rather than by each type branch, from the
 /// same PainterIsLocalFor()/StickLocalFrame() pair AlignBrush() reads, so the shape and the paint
 /// it is filled with can never end up in two different frames.
@@ -442,7 +453,7 @@ bool StickGraphicsItem::StrokeWithBrush(QPainter *painter, const QPainterPath &s
     if(PaintStrokeBrush().stamp.isNull() || !data->StrokesAPath())
         return false;
     const QPen &pen = paint_shape != nullptr ? paint_shape->pen : data->pen;
-    if(pen.style() == Qt::NoPen)
+    if(pen.style() == Qt::NoPen || pen.widthF() <= 0)
         return true; // nessun contorno richiesto: nulla da timbrare, ma nemmeno da tracciare
     BrushStroke brush = StrokeBrushFor(PaintStrokeBrush(), pen);
     if(onion_render)
@@ -509,7 +520,7 @@ void StickGraphicsItem::PaintShape(QPainter *painter, int index)
         shape_pen.setColor(Qt::gray); // like the stick's own pen: flat grey
     else
         shape_pen.setBrush(AlignBrush(shape.pen.brush()));
-    painter->setPen(shape_pen);
+    painter->setPen(PaintedPen(shape_pen));
     FillAndStroke(painter, shape.brush, VectorPath(shape, data->PolygonTransform()));
     paint_shape = nullptr;
 }
@@ -892,14 +903,14 @@ void StickGraphicsItem::paint(QPainter *painter, const QStyleOptionGraphicsItem 
     if(!onion_render){
         QPen aligned_pen(data->pen);
         aligned_pen.setBrush(AlignBrush(data->pen.brush()));
-        painter->setPen(aligned_pen);
+        painter->setPen(PaintedPen(aligned_pen));
     }
     else{
         QPen onionSkinPen(data->pen);
         // setColor sostituisce il brush con una tinta unita: l'onion skin è grigio piatto
         // anche per una penna a gradiente, e non c'è nulla da riancorare
         onionSkinPen.setColor(Qt::gray);
-        painter->setPen(onionSkinPen);
+        painter->setPen(PaintedPen(onionSkinPen));
     }
     if(data->IsImageType() && data->stick_img){ // stick_img nullo solo da file corrotto: non c'è nulla da dipingere
         // ogni immagine la facciamo partire dal punto 0,0
@@ -1257,7 +1268,7 @@ void StickGraphicsItem::paint(QPainter *painter, const QStyleOptionGraphicsItem 
                 painter->setBrush(stroke);
                 painter->drawPath(multiline_bands);
             }
-            painter->setPen(data->pen);
+            painter->setPen(PaintedPen(data->pen));
             painter->setBrush(Qt::NoBrush);
         }
         PaintVertexSquares(painter, chain);
@@ -1332,7 +1343,7 @@ void StickGraphicsItem::PaintVertexSquares(QPainter *painter, const QPolygonF &v
         painter->setBrush(vertex_selected ? QColor(0xff,0xa5,0x00) : QColor(Qt::red));
         painter->drawRect(QRectF(verts[i].x()-s/2, verts[i].y()-s/2, s, s));
     }
-    painter->setPen(data->pen);
+    painter->setPen(PaintedPen(data->pen));
     painter->setBrush(Qt::NoBrush);
 }
 

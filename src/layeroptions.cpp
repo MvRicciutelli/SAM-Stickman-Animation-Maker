@@ -293,9 +293,12 @@ int SoftFactor(double blur_reach)
     return qBound(1, int(blur_reach / 2), 4);
 }
 
-/// @brief Blurs all four premultiplied channels alike (linear, so the result stays premultiplied).
+} // namespace
+
+/// @details Blurs all four premultiplied channels alike (linear, so the result stays premultiplied).
 /// A wide blur runs on a smooth-scaled copy at 1/SoftFactor() size and is scaled back over the
-/// image (both scalings map the whole image, so nothing shifts).
+/// image (both scalings map the whole image, so nothing shifts). Shared by the Blur layer option
+/// and draw mode's blur tool (MyView::FilterDab()).
 void BlurImage(QImage &img, double reach)
 {
     const int f = SoftFactor(reach);
@@ -347,6 +350,7 @@ void BlurImage(QImage &img, double reach)
     }
 }
 
+namespace {
 /// @brief Replaces every block-by-block square with its average (premultiplied) colour. The grid
 /// lines pass through world's image of the scene origin, so blocks stay put on the canvas while
 /// the layer moves. ponytail: blocks are axis-aligned in the image, so a rotated view rotates

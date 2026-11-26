@@ -40,7 +40,14 @@ public:
      *        distance. Formerly the free global `start_stick_figure_scale`.
      */
     static bool start_stick_figure_scale;
-    int SelectStick( QPointF * point);
+    /**
+     * @brief Index of the stick whose handle (P2, or the master's origin) is nearest `point`.
+     * @param point the click, in scene units
+     * @param frozen_penalty added to a frozen stick's P2 distance, so an unfrozen handle
+     *        within that much of it wins (0 = plain nearest)
+     * @return index into stick_list; sets selecting_origin
+     */
+    int SelectStick( QPointF * point, float frozen_penalty = 0);
     QList<StickData*>stick_list;
     void SetLineFromPoint(QPointF *point);
     QLineF line_buffer;
@@ -76,6 +83,12 @@ public:
      * (Frame::SyncLayerEffects()). A figure with no view on screen is left alone.
      */
     void SyncLayerGroup();
+
+    /**
+     * @brief Moves every view out of layer_group (they stay in its scene, top-level) and deletes
+     *        the group. The only way a group leaves a scene: never QGraphicsScene::removeItem() it.
+     */
+    void DropLayerGroup();
 
     void UpdateIcon();
     bool selecting_origin = false;

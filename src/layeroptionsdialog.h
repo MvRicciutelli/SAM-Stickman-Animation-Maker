@@ -63,9 +63,10 @@ private:
 
     /**
      * @brief Builds one shadow's group box.
-     * @param title box title. @return the controls, owned by this dialog.
+     * @param title box title. @param name objectName prefix of its controls (samctl).
+     * @return the controls, owned by this dialog.
      */
-    ShadowControls MakeShadow(const QString &title);
+    ShadowControls MakeShadow(const QString &title, const QString &name);
     /// @brief A button showing a colour, which opens QColorDialog. @return the button.
     QPushButton *MakeColorButton();
     /// @brief A 0..100 % spin box. @return the spin box.

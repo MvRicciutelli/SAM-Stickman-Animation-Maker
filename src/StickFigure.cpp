@@ -124,14 +124,7 @@ StickFigure::~StickFigure()
 void StickFigure::SyncLayerGroup()
 {
     if(!layer_options.IsActive()){
-        if(layer_group == nullptr)
-            return;
-        // re-read every time: un-parenting a view runs its SyncShapeLayers(), which may delete
-        // sibling depth items, so a copy of the child list taken once could hold freed pointers
-        while(!layer_group->childItems().isEmpty())
-            layer_group->childItems().constFirst()->setParentItem(nullptr);
-        delete layer_group;
-        layer_group = nullptr;
+        DropLayerGroup();
         return;
     }
     QGraphicsScene *target = nullptr;
@@ -143,20 +136,37 @@ void StickFigure::SyncLayerGroup()
     }
     if(target == nullptr)
         return; // not on screen: MoveToFrame()/Refresh() sync it when it is
+    if(layer_group != nullptr && layer_group->scene() != target)
+        DropLayerGroup(); // removeItem() would leave stale index entries (DropLayerGroup())
     if(layer_group == nullptr){
         layer_group = new LayerGroupItem();
         layer_group->effect->live = true;
-    }
-    layer_group->effect->SetOptions(layer_options);
-    if(layer_group->scene() != target){
-        if(layer_group->scene() != nullptr)
-            layer_group->scene()->removeItem(layer_group);
         target->addItem(layer_group);
     }
+    layer_group->effect->SetOptions(layer_options);
     for(StickData *s : stick_list)
         if(s->view && s->view->scene() == target && s->view->parentItem() != layer_group)
             s->view->setParentItem(layer_group);
     layer_group->UpdateZ();
+}
+
+/// @details The group's boundingRect() is its children's, which changes whenever a stick moves,
+/// without a prepareGeometryChange() on the group, so the scene's BSP index keeps the group under
+/// an old rect. QGraphicsScene::removeItem() unindexes it under its CURRENT rect: leaves covered
+/// only by the old one keep the pointer, and the next repaint there draws the off-scene group,
+/// whose LayerEffect::drawSource() dereferences its null scene (crash after leaving a frame whose
+/// layer had effects and a moved stick). Deleting the item instead purges it from every leaf.
+/// The views leave first: a QGraphicsItem deletes its children. The child list is re-read every
+/// time: un-parenting a view runs its SyncShapeLayers(), which may delete sibling depth items,
+/// so a copy taken once could hold freed pointers.
+void StickFigure::DropLayerGroup()
+{
+    if(layer_group == nullptr)
+        return;
+    while(!layer_group->childItems().isEmpty())
+        layer_group->childItems().constFirst()->setParentItem(nullptr);
+    delete layer_group;
+    layer_group = nullptr;
 }
 // questa funzione aggiorna l'iconea del livello: da Phase 2b è chiamata solo su figure
 // vive (le figure di libreria sono StickFigureData e hanno il loro render in myview.cpp)
@@ -400,18 +410,24 @@ float StickFigure::MeasureDistanceFromLine(QPointF p, QLineF l){
     return dist;
 
 }
-int StickFigure::SelectStick( QPointF * point)
+/**
+ * @details The frozen penalty applies to P2 handles only: a frozen master's origin still
+ * drags the whole figure, so it competes at its real distance.
+ */
+int StickFigure::SelectStick( QPointF * point, float frozen_penalty)
 {
     int idx         = 0;
     float  minDist  = 0;
     float currentDist = 0;
     int chosenIdx = stick_list.indexOf(master_stick);
-    //inizializziamo a partire dall'origine del master_stick
-    minDist = MeasureDistanceFromLine(*point,stick_list[0]->my_line);
+    // start from the first stick's P2
+    minDist = MeasureDistanceFromLine(*point,stick_list[0]->my_line)
+            + (stick_list[0]->frozen ? frozen_penalty : 0);
     while(idx< stick_list.length())
     {
-        // i punti inizio-fine dello stick corrente
-        currentDist = MeasureDistanceFromLine(*point,stick_list[idx]->my_line);
+        // distance from the current stick's P2 handle
+        currentDist = MeasureDistanceFromLine(*point,stick_list[idx]->my_line)
+                + (stick_list[idx]->frozen ? frozen_penalty : 0);
         // se la distanza è più bassa di quella minima registrata dal luogo del mouse
         if(currentDist<= minDist)
         {

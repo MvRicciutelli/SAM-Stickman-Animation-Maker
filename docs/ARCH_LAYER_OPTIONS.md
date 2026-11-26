@@ -88,14 +88,22 @@ top-level items and are not affected by the effect.
 - `~StickFigure()` deletes the group AFTER the views. A `QGraphicsItem` deletes its children, so the
   other order would destroy the views behind the stick loop's back, which then skips
   `RemoveImagesFromListWidget()` and `DetachView()` for them.
-- Turning the options off moves every child back to top level (`setParentItem(nullptr)` keeps it in
+- Turning the options off is `StickFigure::DropLayerGroup()`: it moves every child back to top level (`setParentItem(nullptr)` keeps it in
   the scene) BEFORE the group is deleted, for the same reason. The loop is
   `while(!childItems().isEmpty()) childItems().constFirst()->setParentItem(nullptr);`, never a loop
   over a copied child list: un-parenting a view runs `SyncShapeLayers()`, which may delete sibling
   `VectorShapeLayerItem`s, so a copied list could hold freed pointers. `DisablingLayerOptionsKeepsShapeLayersAlive`
   pins it (no counterproof yet).
-- `MoveToFrame()` removes the old frame's groups from the scene; they are not reachable through the
-  figure's stick list.
+- `StickFigure::DropLayerGroup()` is the ONLY way a group leaves a scene (un-parent every view, then
+  delete); never `removeItem()` a group. `LayerGroupItem::boundingRect()` is `childrenBoundingRect()`
+  and changes when a stick moves, without `prepareGeometryChange()` on the group, so the scene's BSP
+  index keeps it under an old rect. `removeItem()` unindexes under the CURRENT rect, so leaves covered
+  only by the old rect kept the pointer: the next repaint drew the off-scene group and
+  `LayerEffect::drawSource()` dereferenced its null scene. Deleting an item purges it from every leaf.
+- `MoveToFrame()` calls `DropLayerGroup()` on each figure of the frame being left (the views turn
+  top-level and the existing loop removes them); `SyncLayerGroup()` rebuilds the group on entering or
+  revisiting a frame (cost: one recompose per revisit, the effect cache is lost). `SyncLayerGroup()`'s
+  options-off branch and its "group in another scene" case also go through `DropLayerGroup()`.
 
 #### Export
 
@@ -177,6 +185,8 @@ fallback for other platforms is described in the `ponytail:` comment in the code
   viewport edge. Scrolling over a layer larger than the viewport shows the newly exposed strip without
   effects for one repaint.
 - Colorize also tints the selection highlight drawn by stick `paint()`.
+- While a group stays on screen, its stale BSP rect (see Membership sync) can make a partial repaint
+  miss the group in areas the layer moved into. Not fixed.
 
 #### Pinned by (`tests/tst_characterization.cpp`)
 
@@ -191,3 +201,6 @@ fallback for other platforms is described in the `ponytail:` comment in the code
   first, because a press left by an earlier slot turns hover into a drag. It also pins the Fast move
   pause/resume (0 recomposes while paused, exactly 1 after resume) and that at x16 zoom the composed
   image (`layer_effects_pixels`) is bounded by the viewport plus reach and stays cached.
+- `LeavingAFrameWithLayerEffectsKeepsTheCanvasPaintable`: runs right after the test above and relies
+  on its moved stick. The group is dropped on leaving, a repaint survives, a revisit rebuilds the group
+  around the views.

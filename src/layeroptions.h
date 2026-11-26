@@ -190,4 +190,11 @@ extern int layer_effects_max_bands;
  */
 void BoxBlur(QVector<int> &grid, int w, int h, int r);
 
+/**
+ * @brief Blurs a premultiplied ARGB image in place, about like a gaussian reaching @p reach pixels.
+ * @param img Format_ARGB32_Premultiplied image; pixels outside it count as transparent.
+ * @param reach blur reach in pixels; under 1 nothing happens.
+ */
+void BlurImage(QImage &img, double reach);
+
 #endif // LAYEROPTIONS_H

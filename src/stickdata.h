@@ -983,4 +983,14 @@ qreal ReadPaintOpacity(const QBrush &brush);
  */
 void WritePaintOpacity(QBrush *brush, qreal opacity);
 
+/**
+ * @brief A texture tile recoloured with @p color (the Style column's "Colorize").
+ * @param tile the tile as picked (pattern library or image file).
+ * @param color the tint; its alpha is ignored.
+ * @return the tile, ARGB32, where each pixel's darkness becomes @p color and its lightness stays
+ *         white: black -> @p color, white -> white, greys -> tints. Alpha is kept, so a
+ *         black-on-transparent screentone becomes a @p color one.
+ */
+QImage ColorizeTile(const QImage &tile, const QColor &color);
+
 #endif // STICKDATA_H

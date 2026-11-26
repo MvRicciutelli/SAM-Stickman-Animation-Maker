@@ -25,8 +25,8 @@ LayerOptionsDialog::LayerOptionsDialog(QWidget *parent)
     QFormLayout *opacity_form = new QFormLayout;
     opacity_form->addRow(tr("Layer opacity"), opacity_spin);
 
-    outer = MakeShadow(tr("Outer shadow"));
-    inner = MakeShadow(tr("Inner shadow"));
+    outer = MakeShadow(tr("Outer shadow"), "layerOptOuterShadow");
+    inner = MakeShadow(tr("Inner shadow"), "layerOptInnerShadow");
 
     glow_box = new QGroupBox(tr("Glow"), this);
     glow_box->setCheckable(true);
@@ -72,6 +72,25 @@ LayerOptionsDialog::LayerOptionsDialog(QWidget *parent)
     QFormLayout *pixelate_form = new QFormLayout(pixelate_box);
     pixelate_form->addRow(tr("Pixel size"), pixelate_size);
 
+    // samctl addresses (docs/ARCH_CLI.md); prefixed, since the dialog's children are the main window's too
+    opacity_spin->setObjectName("layerOptOpacitySpin");
+    glow_box->setObjectName("layerOptGlowBox");
+    glow_type->setObjectName("layerOptGlowTypeCombo");
+    glow_color->setObjectName("layerOptGlowColorBtn");
+    glow_size->setObjectName("layerOptGlowSizeSpin");
+    glow_smoothness->setObjectName("layerOptGlowSmoothnessSpin");
+    outline_box->setObjectName("layerOptOutlineBox");
+    outline_color->setObjectName("layerOptOutlineColorBtn");
+    outline_size->setObjectName("layerOptOutlineSizeSpin");
+    outline_opacity->setObjectName("layerOptOutlineOpacitySpin");
+    colorize_box->setObjectName("layerOptColorizeBox");
+    colorize_color->setObjectName("layerOptColorizeColorBtn");
+    colorize_opacity->setObjectName("layerOptColorizeOpacitySpin");
+    blur_box->setObjectName("layerOptBlurBox");
+    blur_intensity->setObjectName("layerOptBlurIntensitySpin");
+    pixelate_box->setObjectName("layerOptPixelateBox");
+    pixelate_size->setObjectName("layerOptPixelateSizeSpin");
+
     QGridLayout *grid = new QGridLayout;
     grid->addLayout(opacity_form, 0, 0);
     grid->addWidget(outer.box, 1, 0);
@@ -96,7 +115,7 @@ LayerOptionsDialog::LayerOptionsDialog(QWidget *parent)
     Seed(LayerOptions());
 }
 
-LayerOptionsDialog::ShadowControls LayerOptionsDialog::MakeShadow(const QString &title)
+LayerOptionsDialog::ShadowControls LayerOptionsDialog::MakeShadow(const QString &title, const QString &name)
 {
     ShadowControls c;
     c.box = new QGroupBox(title, this);
@@ -111,6 +130,12 @@ LayerOptionsDialog::ShadowControls LayerOptionsDialog::MakeShadow(const QString 
     c.color = MakeColorButton();
     c.smoothness = MakeSize();
     c.opacity = MakePercent();
+    c.box->setObjectName(name + "Box");
+    c.direction->setObjectName(name + "DirectionSpin");
+    c.distance->setObjectName(name + "DistanceSpin");
+    c.color->setObjectName(name + "ColorBtn");
+    c.smoothness->setObjectName(name + "SmoothnessSpin");
+    c.opacity->setObjectName(name + "OpacitySpin");
     QFormLayout *form = new QFormLayout(c.box);
     form->addRow(tr("Direction"), c.direction);
     form->addRow(tr("Distance"), c.distance);

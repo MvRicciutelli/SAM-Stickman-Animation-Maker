@@ -1117,6 +1117,25 @@ void WriteGradientXf(QBrush *brush, const TextureXf &xf)
     brush->setTransform(keep_transform);
 }
 
+/// @details The tint goes into the tile's PIXELS, so it persists with the brush (QDataStream writes
+/// the tile) and every consumer of the texture (stick fill, draw-mode stencil, thumbnails) shows it
+/// with no new field. Darkness -> colour rather than a multiply, because a multiply leaves black
+/// black, and the bundled screentones are black.
+QImage ColorizeTile(const QImage &tile, const QColor &color)
+{
+    QImage out = tile.convertToFormat(QImage::Format_ARGB32);
+    for(int y = 0; y < out.height(); y++){
+        QRgb *row = reinterpret_cast<QRgb*>(out.scanLine(y));
+        for(int x = 0; x < out.width(); x++){
+            const QRgb p = row[x];
+            const int light = qGray(p); // 0..255
+            auto mix = [light](int c){ return c + (255 - c) * light / 255; };
+            row[x] = qRgba(mix(color.red()), mix(color.green()), mix(color.blue()), qAlpha(p));
+        }
+    }
+    return out;
+}
+
 /// @details See the header for why a gradient reads its opacity somewhere else than the other two
 /// kinds of paint. The peak stop and not the average: it is the value the slider has to show, and
 /// only the peak can be brought back up to 1.0 without inventing alpha the user never asked for.
