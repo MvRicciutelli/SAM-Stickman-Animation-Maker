@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# read on Linux: a CRLF checkout on Windows must not leak a \r into bash or the desktop entry
+*.sh text eol=lf
+installer/linux/* text eol=lf
+installer/linux/*.png binary

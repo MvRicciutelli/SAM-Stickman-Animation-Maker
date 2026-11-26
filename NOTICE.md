@@ -11,7 +11,8 @@ The application shows this file under **Help ▸ Third-party notices**.
 ## Bundled brushes and patterns
 
 The installer copies these collections into `Documents\SAM\Brushes` and
-`Documents\SAM\myPatterns`. They are **third-party works, not part of SAM, and
+`Documents\SAM\myPatterns` (on Linux, SAM itself copies them from the AppImage into
+`~/Documents/SAM` at startup). They are **third-party works, not part of SAM, and
 not covered by SAM's PolyForm Strict license**: each stays under its own license,
 below, and anyone may use, copy, modify and share it under those terms, inside
 or outside SAM. A credits file with the same information sits next to them
@@ -26,6 +27,9 @@ each pattern folder).
 | David Revoy 2023-01 (converted from Krita) | David Revoy | CC0 1.0 | <https://www.davidrevoy.com/article953/krita-brushes-2023-01-bundle> |
 | Nylnook v1.1 (converted from Krita) | Camille Bissuel (Nylnook) | CC0 1.0 | <https://github.com/nylnook/nylnook-krita-brushes> |
 | Nylnook v2 Generic Pen (converted from Krita) | Camille Bissuel (Nylnook) | CC0 1.0 | <https://github.com/nylnook/nylnook-krita-brushes> |
+
+The `Pixel screentones` pattern folder is SAM's own work, not third-party, and is
+covered by SAM's license (so it has no row above and no `License.txt`).
 
 - The three Krita collections were converted from their `.bundle` files by SAM's
   own brush importer. Krita's pressure curves, textures, blending modes and
@@ -46,15 +50,17 @@ each pattern folder).
 ## Qt
 
 SAM is built against **Qt 6.6.1** (`core`, `gui`, `widgets`, `network`, plus the
-`svg` image and icon plugins `windeployqt` adds), used
-under the **GNU Lesser General Public License v3** (LGPLv3). The full license
+`svg` image and icon plugins `windeployqt` adds; on Linux, linuxdeploy-plugin-qt
+deploys `core`, `gui`, `widgets`, `network`, `dbus`, `xcbqpa`, `opengl` and `svg`, plus the
+platform, input-context, xdg-desktop-portal, xcb-gl, image-format, icon-engine and TLS
+plugins), used under the **GNU Lesser General Public License v3** (LGPLv3). The full license
 text is included at [LICENSES/LGPLv3.txt](LICENSES/LGPLv3.txt), together with
 the [GPLv3](LICENSES/GPLv3.txt) it incorporates by reference — LGPLv3 §4(b)
 requires both to accompany the combined work.
 
 - Qt is linked **dynamically** — the Qt shared libraries (`Qt6Core.dll`,
-  `Qt6Gui.dll`, `Qt6Widgets.dll`, etc.) ship alongside the executable and are
-  not modified or statically linked in.
+  `Qt6Gui.dll`, `Qt6Widgets.dll`, etc.; `libQt6*.so` inside the Linux AppImage)
+  ship alongside the executable and are not modified or statically linked in.
 - Qt's own source code is available from The Qt Company at
   <https://download.qt.io/official_releases/qt/> (this build: the 6.6.1
   release archive).
@@ -138,6 +144,70 @@ binary — see [LICENSES/winpthreads-COPYING.txt](LICENSES/winpthreads-COPYING.t
 The MinGW-w64 startup code linked into `SAM.exe` is covered by
 [LICENSES/MinGW-w64-runtime-COPYING.txt](LICENSES/MinGW-w64-runtime-COPYING.txt).
 
+## Linux AppImage
+
+The Linux build ships as an AppImage, built on Ubuntu 22.04. linuxdeploy, its Qt plugin and
+appimagetool pack it; they are build tools, and nothing of them is part of the program.
+Besides Qt (LGPLv3, above) it bundles the libraries below, unmodified. The build script
+refuses to package any file that is not on its allowlist, and **no GPL-only component is
+bundled**. The full license texts are in
+[LICENSES/Linux-bundled-libraries.txt](LICENSES/Linux-bundled-libraries.txt) (copied verbatim
+from the Debian/Ubuntu copyright files and the upstream projects) and
+[LICENSES/LGPLv2.1.txt](LICENSES/LGPLv2.1.txt). Both are shown under
+**Help ▸ Third-party notices**. The GCC runtime and winpthreads notices in this file describe
+the Windows build only.
+
+| Component | Version | License | Files |
+|---|---|---|---|
+| ICU (shipped with Qt) | 56.1 | ICU License (MIT-style) | `libicudata`, `libicui18n`, `libicuuc` `.so.56` |
+| GLib (needed by Qt Core itself) | 2.72 | LGPL-2.1-or-later | `libglib-2.0`, `libgthread-2.0` |
+| libsystemd (pulled in by libdbus) | 249 | LGPL-2.1-or-later | `libsystemd` |
+| Libgcrypt (pulled in by libdbus) | 1.9 | LGPL-2.1-or-later | `libgcrypt` |
+| keyutils (pulled in by MIT Kerberos, which Qt Network links) | 1.6.1 | LGPL-2.1-or-later | `libkeyutils` |
+| PCRE | 8.39 | BSD-3-Clause | `libpcre` |
+| D-Bus library | 1.12 | AFL-2.1 or GPL-2.0+, used under AFL-2.1 | `libdbus-1` |
+| libcap | 2.44 | BSD-3-Clause or GPL-2, used under BSD-3-Clause | `libcap` |
+| LZ4 | 1.9.3 | BSD-2-Clause | `liblz4` |
+| liblzma | 5.2.5 | public domain | `liblzma` |
+| Zstandard | 1.4.8 | BSD-3-Clause or GPL-2, used under BSD-3-Clause | `libzstd` |
+| MIT Kerberos | 1.19 | MIT/BSD-style | `libgssapi_krb5`, `libkrb5`, `libk5crypto`, `libkrb5support` |
+| libxcb | 1.14 | MIT/X11 | `libxcb*` |
+| xcb-util 0.4.0, -cursor 0.1.1, -wm 0.4.1, -image 0.4.0, -keysyms 0.4.0, -renderutil 0.3.9 | as listed | MIT/X11 | `libxcb-util`, `libxcb-cursor`, `libxcb-icccm`, `libxcb-image`, `libxcb-keysyms`, `libxcb-render-util` |
+| libxkbcommon | 1.4.0 | MIT | `libxkbcommon`, `libxkbcommon-x11` |
+
+The GLib, libsystemd, Libgcrypt and keyutils rows are the unmodified Ubuntu 22.04 binaries,
+under the LGPL-2.1.
+
+### AppImage runtime
+
+The start of the AppImage file is the AppImage runtime (type2-runtime 20251108, MIT). It
+is a separate program that mounts the file system image and starts SAM; it is not linked
+into SAM. It statically links these components:
+
+| Component | Version | License |
+|---|---|---|
+| libfuse | 3.15.0 (with the runtime project's `mount.c` patch) | LGPL-2.1 |
+| squashfuse | 0.5.2 | BSD-2-Clause |
+| Zstandard | Alpine Linux package used to build the runtime | BSD-3-Clause |
+| zlib | Alpine Linux package used to build the runtime | Zlib |
+| mimalloc | Alpine Linux package used to build the runtime | MIT |
+| musl libc | Alpine Linux package used to build the runtime | MIT |
+
+### LGPL-2.1 source and relinking
+
+LGPL-2.1 §4 requires the source to be offered from the same place as the binary. Each
+release therefore carries a second asset next to the AppImage, `SAM-x86_64-LGPL-sources.tar`,
+on the same release page. It holds the Ubuntu source packages of the bundled LGPL-2.1
+libraries (GLib, libsystemd, Libgcrypt, keyutils), `fuse-3.15.0.tar.xz` and the type2-runtime
+20251108 source tree, which includes the libfuse patch. Qt's source stays available from
+<https://download.qt.io/official_releases/qt/> as above.
+
+To replace one of these libraries or Qt, extract the AppImage with
+`./SAM-x86_64.AppImage --appimage-extract`, replace the libraries under
+`squashfs-root/usr/lib`, then start `squashfs-root/AppRun`. "The LGPL libraries" in
+[LICENSE](LICENSE) means Qt plus the LGPL-2.1 libraries above, so the permissions to
+relink, replace and reverse engineer apply to all of them.
+
 ## Installer
 
 The Windows installer is built with Inno Setup, Copyright (C) 1997-2026 Jordan
@@ -149,14 +219,16 @@ as its license requires.
 
 FFmpeg is **not bundled**, and no FFmpeg code or binary is distributed with this
 project. It is the optional, advanced half of video export: the user points the app
-at their own installation through the export dialog's "Locate FFmpeg" button, and
-SAM then runs that executable as a **subprocess** — it links no FFmpeg
+at their own installation through the export dialog's "Locate FFmpeg" button (on
+Linux SAM also uses an `ffmpeg` found on the `PATH`, such as the distribution's own
+package), and SAM then runs that executable as a **subprocess** — it links no FFmpeg
 code and shares no address space with it, so FFmpeg's licence attaches to the user's
 own executable alone and never to this project.
 
-MP4 export does not involve FFmpeg at all (see "Windows Media Foundation" below), so
-a SAM install with no FFmpeg anywhere on the system still exports video.
-The wmv, avi and gif formats are FFmpeg's, and are disabled until one is located.
+On Windows, MP4 export does not involve FFmpeg at all (see "Windows Media Foundation"
+below), so a SAM install with no FFmpeg anywhere on the system still exports video.
+The wmv, avi and gif formats are FFmpeg's, and are disabled until one is located. On
+Linux there is no MP4 export, so all video export goes through the user's FFmpeg.
 
 Should a build ever be shipped alongside the application, it would have to be an
 LGPL one (an `ffmpeg-*-lgpl` package: no `libx264`, `libx265` or other GPL-only
@@ -166,7 +238,7 @@ the same place as the installer. None of that applies as things stand.
 
 ## Windows Media Foundation
 
-MP4 (H.264) export uses the encoder built into Windows, through Media Foundation
+On Windows only, MP4 (H.264) export uses the encoder built into Windows, through Media Foundation
 (`mfplat`, `mfreadwrite` — see `mfvideo.cpp`). It is an operating-system component:
 nothing is bundled, and the AVC patent licence covering it is the one that came
 with the user's copy of Windows. The import libraries linked against it
