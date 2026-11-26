@@ -12,6 +12,7 @@
 #include <QTemporaryDir>
 #include <QtEndian>
 #include <QTemporaryFile>
+#include <QRegularExpression>
 #include "myview.h"
 #include "gradientdialog.h"
 #include "uiItems.h"
@@ -23,6 +24,13 @@
 #include "imageexport.h"
 #include "updatecheck.h"
 #include "kritabundle.h"
+#include "contentseed.h"
+#include "controlserver.h"
+#include <QInputDialog>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPushButton>
+#include <QScrollBar>
 #include <QComboBox>
 #include <QListWidget>
 extern int handle_size; // tests/test_globals.cpp
@@ -5727,6 +5735,153 @@ private slots:
         QVERIFY(!StkFormat::ImportStk(WriteModernStkFile(truncated), QPointF(0, 0), &warnings, &error));
     }
 
+    // flag bit 5 cleared (Pivot 5 dino.stk): each segment carries a u16 id and parents
+    // name ids, so a parent may sit at a later file position than its id suggests
+    void StkImportResolvesExplicitSegmentIds()
+    {
+        QStringList warnings;
+        QString error;
+        QByteArray ids;
+        ids.append(char(0x9F)); // bit 5 cleared, every per-segment feature absent
+        PutI32(ids, 3);
+        PutU16(ids, 1);                        // segment 1: id 1
+        ids.append(DefaultSegmentRecord());
+        PutU16(ids, 1); PutU16(ids, 3);        // segment 2: parent id 1, id 3
+        ids.append(DefaultSegmentRecord());
+        PutU16(ids, 3); PutU16(ids, 2);        // segment 3: parent id 3 (= segment 2)
+        ids.append(DefaultSegmentRecord());
+        PutU16(ids, 0);
+        PutU16(ids, 0);
+        StickFigureData *figure = StkFormat::ImportStk(WriteModernStkFile(ids), QPointF(0, 0),
+                                                       &warnings, &error);
+        QVERIFY2(figure, qPrintable(error));
+        QCOMPARE(figure->stick_list.count(), 3);
+        QCOMPARE(figure->stick_list[1]->parent, figure->stick_list[0]);
+        QCOMPARE(figure->stick_list[2]->parent, figure->stick_list[1]);
+        delete figure;
+
+        // a parent id not defined earlier (here: the segment's own id) is rejected
+        QByteArray self;
+        self.append(char(0x9F));
+        PutI32(self, 2);
+        PutU16(self, 1);
+        self.append(DefaultSegmentRecord());
+        PutU16(self, 2); PutU16(self, 2);
+        self.append(DefaultSegmentRecord());
+        PutU16(self, 0);
+        PutU16(self, 0);
+        QVERIFY(!StkFormat::ImportStk(WriteModernStkFile(self), QPointF(0, 0), &warnings, &error));
+    }
+
+    // .piv (docs/STK_IMPORT_EXPORT_PLAN.md §2.10): every figure of the first frame, posed as
+    // there; figures joined in Pivot merge into one tree, z follows the draw order, unjoined
+    // ones stay separate at their relative places. Raw payloads (first byte = version).
+    // SAM_PIV_SAMPLES=<dir> also imports every real *.piv found there.
+    void PivImportReadsFirstFrameFigures()
+    {
+        QStringList warnings;
+        QString error;
+
+        // Pivot 5: one 2-segment figure type, four instances. Object 1 (own lengths) hangs
+        // from object 0's joint 1, object 2 from object 0's origin; object 3's join points
+        // at a missing object, so it stays a separate figure. Draw order 1, 0, 3, 2.
+        QByteArray v5;
+        v5.append(char(5));
+        PutI32(v5, 100); PutI32(v5, 100);
+        PutU16(v5, 1);                          // background slots: only the implicit one
+        PutU16(v5, 3);                          // figure slots: 2 built in + 1 stored
+        v5.append(char(0xBF));                  // every optional per-segment field absent
+        PutU16(v5, 2);
+        PutU16(v5, 0); PutF32(v5, 10); PutF64(v5, 0); PutF32(v5, 2);
+        PutU16(v5, 1); PutF32(v5, 10); PutF64(v5, M_PI / 2); PutF32(v5, 2);
+        PutU16(v5, 0);                          // bends
+        PutU16(v5, 0);                          // polyfills
+        v5.append(char(3)); v5.append("Arm");
+        PutI32(v5, 1);                          // frames
+        PutU16(v5, 1); v5.append(char(0)); PutU16(v5, 0);
+        PutU16(v5, 4);                          // objects
+        PutI32(v5, 1); PutU16(v5, 2); PutF32(v5, 2.0f); PutI32(v5, 0); v5.append(char(0));
+        PutF64(v5, 0); PutF64(v5, M_PI / 2); PutF32(v5, 50); PutF32(v5, 50);
+        PutU16(v5, 0); PutU16(v5, 0); v5.append(char(0));
+        PutI32(v5, 2); PutU16(v5, 2); PutF32(v5, 1.0f); PutI32(v5, 0); v5.append(char(0));
+        PutF64(v5, 0); PutF64(v5, 0); PutF32(v5, 70); PutF32(v5, 50);
+        PutU16(v5, 1); PutF32(v5, 5); PutF32(v5, 5);
+        PutU16(v5, 0); v5.append(char(1)); PutU16(v5, 0); PutU16(v5, 1);
+        PutI32(v5, 3); PutU16(v5, 2); PutF32(v5, 1.0f); PutI32(v5, 0); v5.append(char(0));
+        PutF64(v5, M_PI); PutF64(v5, M_PI); PutF32(v5, 50); PutF32(v5, 50);
+        PutU16(v5, 0); PutU16(v5, 0); v5.append(char(1)); PutU16(v5, 0); PutU16(v5, 0);
+        PutI32(v5, 4); PutU16(v5, 2); PutF32(v5, 1.0f); PutI32(v5, 0); v5.append(char(0));
+        PutF64(v5, 0); PutF64(v5, 0); PutF32(v5, 80); PutF32(v5, 80);
+        PutU16(v5, 0); PutU16(v5, 0); v5.append(char(1)); PutU16(v5, 9); PutU16(v5, 1);
+        PutU16(v5, 1); PutU16(v5, 0); PutU16(v5, 3); PutU16(v5, 2); // draw order
+        QList<StickFigureData *> figures = StkFormat::ImportPiv(WriteTempFile(v5), QPointF(0, 0),
+                                                                &warnings, &error);
+        QVERIFY2(figures.count() == 2, qPrintable(error));
+        const StickFigureData *merged = figures[0];                    // objects 0, 1, 2
+        QCOMPARE(merged->name, QString("Arm"));
+        QCOMPARE(merged->stick_list.count(), 6);
+        QCOMPARE(merged->master_stick, merged->stick_list[0]);
+        QCOMPARE(merged->stick_list[0]->my_line.length(), 20.0);       // scale 2
+        QCOMPARE(merged->stick_list[1]->pen.widthF(), 4.0);
+        QCOMPARE(merged->stick_list[2]->my_line.length(), 5.0);        // own lengths
+        QCOMPARE(merged->stick_list[2]->parent, merged->stick_list[0]); // hangs from joint 1
+        QVERIFY(!merged->stick_list[2]->stepchild);
+        QCOMPARE(merged->stick_list[3]->parent, merged->stick_list[2]);
+        QVERIFY(merged->stick_list[0]->children.contains(merged->stick_list[3]));
+        QCOMPARE(merged->stick_list[4]->parent, merged->master_stick); // hangs from the origin
+        QVERIFY(merged->stick_list[4]->stepchild);
+        QCOMPARE(merged->stick_list[2]->my_line.p1(), merged->stick_list[0]->my_line.p2());
+        QVERIFY(merged->stick_list[2]->z < merged->stick_list[0]->z);  // object 1 drawn first
+        QVERIFY(merged->stick_list[0]->z < figures[1]->master_stick->z);
+        QVERIFY(figures[1]->master_stick->z < merged->stick_list[4]->z); // object 2 drawn last
+        QPointF gap = figures[1]->master_stick->my_line.p1() - merged->master_stick->my_line.p1();
+        QCOMPARE(gap, QPointF(30, 30));                                // relative places kept
+        QVERIFY(warnings.join("\n").contains("could not be resolved"));
+        qDeleteAll(figures);
+
+        // Pivot 4: colourless figure coloured by its instance; extra frames are reported
+        warnings.clear();
+        QByteArray v4;
+        v4.append(char(4));
+        PutI32(v4, 100); PutI32(v4, 100);
+        v4.append(char(1));                     // background slots
+        PutU16(v4, 3);
+        v4.append(char(1));                     // one segment, 24-byte record
+        v4.append(char(0)); v4.append(char(1)); PutU16(v4, 0);
+        PutF32(v4, 10); PutF64(v4, 0); PutF32(v4, 3);
+        v4.append(char(0)); v4.append(char(0)); PutU16(v4, 0);
+        v4.append(char(1)); v4.append("L");
+        PutI32(v4, 2);                          // frames
+        PutU16(v4, 1); v4.append(char(0));
+        PutU16(v4, 1);
+        PutI32(v4, 1); PutU16(v4, 2); PutF32(v4, 1.0f); PutI32(v4, 0x00302010); v4.append(char(0));
+        PutF64(v4, 0); PutF32(v4, 0); PutF32(v4, 0);
+        v4.append(char(0)); v4.append(char(0));
+        PutU16(v4, 0);
+        figures = StkFormat::ImportPiv(WriteTempFile(v4), QPointF(0, 0), &warnings, &error);
+        QVERIFY2(figures.count() == 1, qPrintable(error));
+        QCOMPARE(figures[0]->master_stick->pen.color(), QColor(0x10, 0x20, 0x30));
+        QVERIFY(warnings.join("\n").contains("first of the 2 frames"));
+        qDeleteAll(figures);
+
+        // a truncated file is refused
+        figures = StkFormat::ImportPiv(WriteTempFile(v4.left(40)), QPointF(0, 0), &warnings, &error);
+        QVERIFY(figures.isEmpty());
+
+        const QString samples = qEnvironmentVariable("SAM_PIV_SAMPLES");
+        if (!samples.isEmpty()) {
+            const QStringList files = QDir(samples).entryList({"*.piv"}, QDir::Files);
+            QVERIFY(!files.isEmpty());
+            for (const QString &name : files) {
+                warnings.clear();
+                figures = StkFormat::ImportPiv(QDir(samples).filePath(name), QPointF(0, 0), &warnings, &error);
+                QVERIFY2(!figures.isEmpty(), qPrintable(name + ": " + error));
+                qInfo() << name << figures.count() << "figures;" << warnings;
+                qDeleteAll(figures);
+            }
+        }
+    }
+
     // pins the writer to the exact byte layout Pivot produced for the same content
     void StkExportMatchesPivotBytes()
     {
@@ -6331,7 +6486,7 @@ private slots:
         StickData *cs = view->my_animation->CurrentFrame()->CurrentStick();
         QVERIFY(cs != nullptr);
         QCOMPARE(cs->stick_type, (int)StickData::FREEHAND);
-        view->EnterDrawMode(cs, true);                   // the "Edit drawing" button
+        view->EnterDrawMode(cs, true);                   // a draw tool click on a freehand
         QCoreApplication::processEvents();
         QVERIFY2(view->draw_mode, "Edit drawing left draw mode");
         view->SetDrawTool(MyView::DT_SEL_RECT);
@@ -6491,10 +6646,246 @@ private slots:
         QVERIFY2(!view->draw_selection.contains(square.topLeft()), "the corner was not rounded off");
         QVERIFY2(!view->draw_selection.contains(speck), "the speck survived the smoothing");
 
+        // grow/shrink by a round reach: a 20 px square grown by 5 reaches 5 px out along the
+        // axes but not the full diagonal; shrunk back by 5 it lies inside the original square
+        const QRegion smoothed = view->draw_selection;
+        view->draw_selection = QRegion(square);
+        view->GrowPixelSelection(5);
+        QVERIFY(view->draw_selection.contains(square.topLeft() + QPoint(10, -5)));
+        QVERIFY(!view->draw_selection.contains(square.topLeft() + QPoint(10, -6)));
+        QVERIFY2(!view->draw_selection.contains(square.topLeft() - QPoint(5, 5)), "the corner grew square");
+        view->GrowPixelSelection(-5);
+        QCOMPARE(view->draw_selection.boundingRect(), square);
+        view->GrowPixelSelection(-3);
+        QCOMPARE(view->draw_selection.boundingRect(), square.adjusted(3, 3, -3, -3));
+        view->draw_selection = smoothed;
+
         view->my_brush = QBrush(Qt::blue);
         view->BucketFill(centre);
         QCOMPARE(canvas.pixelColor(c), QColor(Qt::blue));
         QCOMPARE(canvas.pixelColor(c + QPoint(30, 0)), QColor(Qt::red)); // outside the selection
+        view->ExitDrawMode();
+        view->SetTool(NOTOOL);
+    }
+
+    // Pattern mode: with a texture as the Style fill, the brush dab and the bucket are stencils and
+    // every pixel they paint comes from the pattern as it lies in the scene (the brush transform
+    // maps the tile to scene units), not from one colour. A red/blue checker tile, 4 scene units
+    // per cell, on a canvas rotated with its stick: each painted pixel well inside a cell must have
+    // that cell's colour.
+    void BrushAndBucketPaintThePatternInPatternMode()
+    {
+        AddFrame();
+        view->resize(800, 600);
+        StickData *stick = DrawStick(QPointF(100, 100), QPointF(200, 100)); // canvas turned -90 deg
+        view->EnterDrawMode(stick, false);
+        struct Restore {
+            MyView *v; QBrush brush; int size; bool pressure;
+            ~Restore(){ v->my_brush = brush; v->draw_brush_size = size; v->draw_pressure_size = pressure; }
+        } restore{view, view->my_brush, view->draw_brush_size, view->draw_pressure_size};
+        QImage tile(2, 2, QImage::Format_ARGB32);
+        tile.setPixel(0, 0, qRgb(255, 0, 0)); tile.setPixel(1, 1, qRgb(255, 0, 0));
+        tile.setPixel(1, 0, qRgb(0, 0, 255)); tile.setPixel(0, 1, qRgb(0, 0, 255));
+        QBrush pattern(tile);
+        pattern.setTransform(QTransform::fromScale(4, 4));
+        view->my_brush = pattern;
+        view->draw_brush_size = 40;
+        view->draw_pressure_size = false;
+        QImage &canvas = *view->draw_canvas;
+        const QPoint c(canvas.width()/2, canvas.height()/2);
+        const QTransform scene_to_tile = pattern.transform().inverted();
+        // painted pixels (alpha 255) inside @p area: how many match their cell, and how many don't
+        auto score = [&](const QRect &area, int *red, int *blue){
+            int good = 0, bad = 0;
+            *red = *blue = 0;
+            for(int y = area.top(); y <= area.bottom(); y++)
+                for(int x = area.left(); x <= area.right(); x++){
+                    const QColor got = canvas.pixelColor(x, y);
+                    if(got.alpha() != 255)
+                        continue;
+                    const QPointF u = scene_to_tile.map(view->CanvasToScene(QPointF(x + 0.5, y + 0.5)));
+                    const double fx = u.x() - std::floor(u.x()), fy = u.y() - std::floor(u.y());
+                    if(fx < 0.2 || fx > 0.8 || fy < 0.2 || fy > 0.8)
+                        continue; // near a cell edge: rounding may pick either side
+                    const bool want_red = ((int(std::floor(u.x())) + int(std::floor(u.y()))) & 1) == 0;
+                    const bool is_red = got.red() > got.blue();
+                    (is_red == want_red ? good : bad)++;
+                    (is_red ? *red : *blue)++;
+                }
+            return qMakePair(good, bad);
+        };
+        auto at = [this](QPoint px){ return view->mapFromScene(view->CanvasToScene(QPointF(px))); };
+
+        canvas.fill(Qt::transparent);
+        view->SetDrawTool(MyView::DT_BRUSH);
+        QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(c));
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(c));
+        int red = 0, blue = 0;
+        auto result = score(QRect(c - QPoint(20, 20), QSize(40, 40)), &red, &blue);
+        QVERIFY2(red > 20 && blue > 20, "the dab did not paint both colours of the pattern");
+        QVERIFY2(result.second == 0, qPrintable(QString("%1 dab pixels off the pattern").arg(result.second)));
+        QCOMPARE(qAlpha(canvas.pixel(c + QPoint(60, 0))), 0); // outside the dab
+
+        canvas.fill(Qt::transparent);
+        { QPainter p(&canvas); p.setPen(QPen(Qt::black, 3)); p.drawRect(QRect(c - QPoint(40, 40), QSize(80, 80))); }
+        view->SetDrawTool(MyView::DT_FILL);
+        view->BucketFill(view->CanvasToScene(QPointF(c)));
+        result = score(QRect(c - QPoint(35, 35), QSize(70, 70)), &red, &blue);
+        QVERIFY2(red > 100 && blue > 100, "the bucket did not fill with the pattern");
+        QVERIFY2(result.second == 0, qPrintable(QString("%1 filled pixels off the pattern").arg(result.second)));
+        view->ExitDrawMode();
+        view->SetTool(NOTOOL);
+    }
+
+    // Colorize: a tile pixel's darkness becomes the tint and its lightness stays white, alpha kept,
+    // so a black-on-transparent screentone becomes a coloured one.
+    void ColorizeTileTintsDarkPixelsAndKeepsAlpha()
+    {
+        QImage tile(4, 1, QImage::Format_ARGB32);
+        tile.setPixel(0, 0, qRgba(0, 0, 0, 255));
+        tile.setPixel(1, 0, qRgba(255, 255, 255, 255));
+        tile.setPixel(2, 0, qRgba(0, 0, 0, 0));
+        tile.setPixel(3, 0, qRgba(128, 128, 128, 255));
+        const QImage out = ColorizeTile(tile, QColor(200, 40, 0));
+        QCOMPARE(out.pixel(0, 0), qRgba(200, 40, 0, 255));
+        QCOMPARE(out.pixel(1, 0), qRgba(255, 255, 255, 255));
+        QCOMPARE(qAlpha(out.pixel(2, 0)), 0);
+        QCOMPARE(out.pixel(3, 0), qRgba(227, 147, 128, 255)); // halfway to white
+    }
+
+    // The magic wand selects the connected area within the tolerance of the clicked colour: a
+    // touching near-red joins at tolerance 32 but not at 0, a separate red area never does, a
+    // touching blue never does. Shift adds, Alt subtracts. Smoothness rounds the picked area,
+    // and an area the smoothing would erase entirely (a thin line) stays selected as picked.
+    void MagicWandSelectsConnectedSimilarColourAndSmooths()
+    {
+        AddFrame();
+        view->resize(800, 600);
+        StickData *stick = DrawStick(QPointF(100, 100), QPointF(200, 100));
+        view->EnterDrawMode(stick, false);
+        struct Restore { MyView *v; int tolerance, smooth; ~Restore(){ v->draw_wand_tolerance = tolerance; v->draw_wand_smooth = smooth; } }
+            restore{view, view->draw_wand_tolerance, view->draw_wand_smooth};
+        QImage &canvas = *view->draw_canvas;
+        canvas.fill(Qt::transparent);
+        view->DiscardPixelSelection();
+        const QPoint c(canvas.width()/2, canvas.height()/2);
+        const QRect a(c + QPoint(-60, -20), QSize(40, 40));
+        const QRect near_red(c + QPoint(-20, -20), QSize(20, 40));   // touches a's right edge
+        const QRect b(c + QPoint(40, -20), QSize(30, 30));        // apart from a
+        const QRect blue(c + QPoint(-60, 20), QSize(40, 20));     // touches a's bottom edge
+        const QRect line(c + QPoint(-60, 70), QSize(80, 2));
+        {
+            QPainter p(&canvas);
+            p.fillRect(a, Qt::red);
+            p.fillRect(near_red, QColor(230, 20, 20));
+            p.fillRect(b, Qt::red);
+            p.fillRect(blue, Qt::blue);
+            p.fillRect(line, Qt::green);
+        }
+        auto at = [this](const QRect &r){ return view->CanvasToScene(QPointF(r.center())); };
+        auto same = [](const QRegion &x, const QRegion &y){ return x.xored(y).isEmpty(); };
+        view->SetDrawTool(MyView::DT_WAND);
+        view->draw_wand_smooth = 0;
+
+        view->draw_wand_tolerance = 32;
+        view->MagicWandSelect(at(a), Qt::NoModifier);
+        QVERIFY2(same(view->draw_selection, QRegion(a).united(near_red)), "tolerance 32 did not pick a plus the near-red");
+        view->draw_wand_tolerance = 0;
+        view->MagicWandSelect(at(a), Qt::NoModifier);
+        QVERIFY2(same(view->draw_selection, QRegion(a)), "tolerance 0 picked more than the exact colour");
+        view->MagicWandSelect(at(b), Qt::ShiftModifier);
+        QVERIFY2(same(view->draw_selection, QRegion(a).united(b)), "Shift did not add");
+        view->MagicWandSelect(at(a), Qt::AltModifier);
+        QVERIFY2(same(view->draw_selection, QRegion(b)), "Alt did not subtract");
+
+        view->draw_wand_smooth = 4;
+        view->MagicWandSelect(at(a), Qt::NoModifier);
+        QVERIFY(view->draw_selection.contains(a.center()));
+        QVERIFY2(!view->draw_selection.contains(a.topLeft()), "the corner was not rounded off");
+        view->draw_wand_smooth = 8;
+        view->MagicWandSelect(at(line), Qt::NoModifier);
+        QVERIFY2(same(view->draw_selection, QRegion(line)), "the smoothing erased the thin line's selection");
+        view->ExitDrawMode();
+        view->SetTool(NOTOOL);
+    }
+
+    // Smudge, blur and magnet rework the painted pixels under the brush, one draw-local undo step
+    // per stroke, and choosing one drops the pixel selection like the brush. Real mouse events on a
+    // red square: the smudge drags red out past its edge, the blur softens the edge both ways, the
+    // magnet at the centre shrinks the square (attract) or grows it (repel).
+    void SmudgeBlurAndMagnetReworkPaintedPixels()
+    {
+        AddFrame();
+        view->resize(800, 600);
+        StickData *stick = DrawStick(QPointF(100, 100), QPointF(200, 100));
+        view->EnterDrawMode(stick, false);
+        struct Restore {
+            MyView *v; int size, force, blur, magnet; bool pressure;
+            ~Restore(){ v->draw_brush_size = size; v->draw_smudge_force = force; v->draw_blur_strength = blur;
+                        v->draw_magnet_strength = magnet; v->draw_pressure_size = pressure; }
+        } restore{view, view->draw_brush_size, view->draw_smudge_force, view->draw_blur_strength,
+                  view->draw_magnet_strength, view->draw_pressure_size};
+        view->draw_brush_size = 30;
+        view->draw_pressure_size = false; // the dab is the dialled size
+        QImage &canvas = *view->draw_canvas;
+        const QPoint c(canvas.width()/2, canvas.height()/2);
+        const QRect square(c - QPoint(20, 20), QSize(40, 40));
+        auto reset = [&]{
+            canvas.fill(Qt::transparent);
+            QPainter(&canvas).fillRect(square, Qt::red);
+        };
+        auto at = [this](QPoint px){ return view->mapFromScene(view->CanvasToScene(QPointF(px))); };
+        auto alpha = [&](QPoint px){ return qAlpha(canvas.pixel(px)); };
+        auto stroke = [&](QPoint from, QPoint to){
+            QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(from));
+            for(int i = 1; i <= 8; i++)
+                QTest::mouseMove(view->viewport(), at(from + (to - from) * i / 8));
+            QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(to));
+        };
+
+        // a stroke tool drops the pixel selection, as the brush does
+        view->SetDrawTool(MyView::DT_SEL_RECT);
+        view->draw_selection = QRegion(square);
+        view->SetDrawTool(MyView::DT_SMUDGE);
+        QVERIFY(view->draw_selection.isEmpty());
+
+        reset();
+        view->draw_smudge_force = 100;
+        const QPoint right = c + QPoint(40, 0), left = c - QPoint(40, 0); // transparent, either side
+        QCOMPARE(alpha(right), 0);
+        stroke(c + QPoint(10, 0), c + QPoint(50, 0));
+        QVERIFY2(alpha(right) > 0, "the smudge did not drag the red out");
+        stroke(c - QPoint(10, 0), c - QPoint(50, 0));
+        QVERIFY(alpha(left) > 0);
+        view->DrawStrokeUndo();
+        QCOMPARE(alpha(left), 0);   // one undo takes the whole second stroke back...
+        QVERIFY(alpha(right) > 0);  // ...and only it
+        view->draw_smudge_force = 0;
+        reset();
+        stroke(c + QPoint(10, 0), c + QPoint(50, 0));
+        QCOMPARE(alpha(right), 0); // force 0 carries nothing
+
+        view->SetDrawTool(MyView::DT_BLUR);
+        view->draw_blur_strength = 100;
+        reset();
+        const QPoint edge_in = QPoint(square.right(), c.y()), edge_out = edge_in + QPoint(2, 0);
+        stroke(edge_in, edge_in);
+        QVERIFY2(alpha(edge_in) < 255 && alpha(edge_out) > 0, "the blur did not soften the edge");
+        QVERIFY(alpha(c) == 255); // out of the brush
+
+        view->SetDrawTool(MyView::DT_MAGNET);
+        view->draw_brush_size = 80;
+        const QPoint just_in = QPoint(square.right() - 1, c.y()), just_out = QPoint(square.right() + 1, c.y());
+        view->draw_magnet_strength = 100;
+        reset();
+        stroke(c, c);
+        QVERIFY2(alpha(just_in) < 255, "the attracting magnet did not pull the edge in");
+        QCOMPARE(alpha(just_out), 0);
+        view->draw_magnet_strength = -100;
+        reset();
+        stroke(c, c);
+        QVERIFY2(alpha(just_out) > 0, "the repelling magnet did not push the edge out");
+        QCOMPARE(alpha(just_in), 255);
         view->ExitDrawMode();
         view->SetTool(NOTOOL);
     }
@@ -8189,6 +8580,129 @@ private slots:
         view->SetVectorTool(MyView::VT_NONE);
     }
 
+    // The vector magnet pulls the current shape's anchors in reach toward the cursor (pushes them
+    // away when negative), as one undo step per press; out of reach nothing moves and no step is
+    // taken. Esc leaves the tool like every vector tool.
+    void VectorMagnetPullsAndPushesTheCurrentShapesAnchors()
+    {
+        AddFrame();
+        view->resize(800, 600);
+        struct Restore { MyView *v; int strength, radius;
+                         ~Restore(){ v->vector_magnet_strength = strength; v->vector_magnet_radius = radius; } }
+            restore{view, view->vector_magnet_strength, view->vector_magnet_radius};
+        auto at = [this](QPointF p) { return view->mapFromScene(p); };
+        auto click = [this, at](QPointF p, Qt::MouseButton button = Qt::LeftButton) {
+            QTest::mouseClick(view->viewport(), button, Qt::NoModifier, at(p));
+        };
+        view->SetTool(DRAWVECTOR);
+        click(QPointF(100, 100));
+        click(QPointF(100, 300));
+        StickData *v = CurrentStickFigure()->stick_list.last();
+        click(QPointF(200, 100));
+        click(QPointF(300, 100));
+        click(QPointF(300, 200));
+        click(QPointF(350, 250), Qt::RightButton);
+        QTest::keyClick(view, Qt::Key_Escape);
+        QCOMPARE(v->vector_shapes[0].nodes.count(), 3);
+        // the anchors' scene distances to a point (v is re-read after the undo, which rebuilds the sticks)
+        auto distances = [&v](QPointF p) {
+            QList<qreal> d;
+            for(const VectorNode &node : v->vector_shapes[0].nodes)
+                d << QLineF(v->PolygonTransform().map(node.pos), p).length();
+            return d;
+        };
+
+        view->SetVectorTool(MyView::VT_MAGNET);
+        QCOMPARE(view->vector_tool, (int)MyView::VT_MAGNET);
+        const QPointF attract_at(280, 140), repel_at(250, 170); // apart, so no click reads as a double click
+        view->vector_magnet_radius = 400; // every anchor in reach
+        view->vector_magnet_strength = 100;
+        const QList<qreal> before = distances(attract_at);
+        const int steps = view->undo_stack.count();
+        click(attract_at);
+        const QList<qreal> pulled = distances(attract_at);
+        for(int j = 0; j < 3; j++)
+            QVERIFY2(pulled[j] < before[j], "an anchor in reach was not attracted");
+        QCOMPARE(view->undo_stack.count(), steps + 1);
+
+        view->vector_magnet_radius = 5; // nothing in reach: no change, no step
+        click(QPointF(500, 400));
+        QCOMPARE(distances(attract_at), pulled);
+        QCOMPARE(view->undo_stack.count(), steps + 1);
+
+        view->vector_magnet_radius = 400;
+        view->vector_magnet_strength = -100;
+        const QList<qreal> unpushed = distances(repel_at);
+        click(repel_at);
+        for(int j = 0; j < 3; j++)
+            QVERIFY2(distances(repel_at)[j] > unpushed[j], "an anchor in reach was not repelled");
+        QCOMPARE(view->undo_stack.count(), steps + 2);
+        view->Undo();
+        v = CurrentStickFigure()->stick_list.last();
+        QCOMPARE(distances(attract_at), pulled);
+
+        QTest::keyClick(view, Qt::Key_Escape);
+        QCOMPARE(view->vector_tool, (int)MyView::VT_NONE);
+        view->SetTool(NOTOOL);
+    }
+
+    // The vector smudge moves the current shape's anchors under the brush along the drag: with a hard
+    // brush at 100% opacity an anchor under it follows the cursor exactly, one out of reach stays, and
+    // the drag is one undo step. Opacity 0 moves nothing and takes no step.
+    void VectorSmudgeDragsAnchorsUnderTheBrush()
+    {
+        AddFrame();
+        view->resize(800, 600);
+        struct Restore { MyView *v; int size, opacity, hardness;
+                         ~Restore(){ v->draw_brush_size = size; v->draw_brush_opacity = opacity; v->draw_brush_hardness = hardness; } }
+            restore{view, view->draw_brush_size, view->draw_brush_opacity, view->draw_brush_hardness};
+        auto at = [this](QPointF p) { return view->mapFromScene(p); };
+        auto click = [this, at](QPointF p, Qt::MouseButton button = Qt::LeftButton) {
+            QTest::mouseClick(view->viewport(), button, Qt::NoModifier, at(p));
+        };
+        auto drag = [this, at](QPointF from, QPointF to) {
+            QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(from));
+            QMouseEvent move(QEvent::MouseMove, at(to), view->viewport()->mapToGlobal(at(to)),
+                             Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(view->viewport(), &move);
+            QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(to));
+        };
+        view->SetTool(DRAWVECTOR);
+        click(QPointF(100, 100));
+        click(QPointF(100, 300));
+        StickData *v = CurrentStickFigure()->stick_list.last();
+        click(QPointF(200, 100));
+        click(QPointF(300, 100));
+        click(QPointF(300, 200));
+        click(QPointF(350, 250), Qt::RightButton);
+        QTest::keyClick(view, Qt::Key_Escape);
+        QCOMPARE(v->vector_shapes[0].nodes.count(), 3);
+        auto anchor = [&v](int j) { return v->PolygonTransform().map(v->vector_shapes[0].nodes[j].pos); };
+
+        view->SetVectorTool(MyView::VT_SMUDGE);
+        QCOMPARE(view->vector_tool, (int)MyView::VT_SMUDGE);
+        view->draw_brush_size = 100;    // 50 screen px of reach
+        view->draw_brush_hardness = 100; // full weight almost to the rim
+        view->draw_brush_opacity = 0;
+        const int steps = view->undo_stack.count();
+        const QPointF a0 = anchor(0), a1 = anchor(1);
+        drag(QPointF(300, 110), QPointF(330, 110));
+        QCOMPARE(anchor(1), a1);
+        QCOMPARE(view->undo_stack.count(), steps);
+
+        view->draw_brush_opacity = 100;
+        drag(QPointF(300, 110), QPointF(330, 110));
+        // the drag as the view sees it (the mouse lands on whole viewport pixels)
+        const QPointF dragged = view->mapToScene(at(QPointF(330, 110))) - view->mapToScene(at(QPointF(300, 110)));
+        QVERIFY2(QLineF(anchor(1), a1 + dragged).length() < 1e-6, "the anchor under the brush did not follow the drag");
+        QVERIFY2(QLineF(anchor(0), a0).length() < 1e-6, "an anchor out of reach moved");
+        QCOMPARE(view->undo_stack.count(), steps + 1);
+
+        QTest::keyClick(view, Qt::Key_Escape);
+        QCOMPARE(view->vector_tool, (int)MyView::VT_NONE);
+        view->SetTool(NOTOOL);
+    }
+
     // Each shape is painted with its own paint, in list order (the last on top), and hidden ones
     // not at all; the skeleton only shows while nothing is visible. Tiling is per shape: a
     // non-tiling texture on one shape is clipped to its single tile while the other one tiles.
@@ -9079,6 +9593,87 @@ private slots:
         }
     }
 
+    // samctl (controlserver.cpp): a client command runs the same code path as the user's input
+    // and is not echoed back; the user's own input is recorded as the commands that replay it,
+    // and a dialog's answer is recorded AFTER the click that opened it, although Qt runs the
+    // click's handler (and the whole dialog) before the recorder's later-connected slot
+    void ControlServerDrivesTheUiAndRecordsTheUser()
+    {
+        // declared right before LayerEffectsRecomposeOnlyWhenTheLayerChanges, the first other slot
+        // that shows the view: earlier slots (DrawModeUnderAnInheritedGlobalTransform) assume a view
+        // never shown
+        AddFrame();
+        // later slots run hidden, at the old size, zoom and scroll (a `mouse` command may scroll)
+        struct Restore {
+            MyView *v; QSize size; QTransform transform; int h, vs;
+            ~Restore() {
+                v->hide();
+                // until the platform has unexposed it: a slot showing the view right after would
+                // otherwise pass qWaitForWindowExposed() on the stale state and paint nothing
+                QTest::qWaitFor([this]{ return !v->windowHandle() || !v->windowHandle()->isExposed(); }, 2000);
+                v->resize(size);
+                v->setTransform(transform);
+                v->horizontalScrollBar()->setValue(h);
+                v->verticalScrollBar()->setValue(vs);
+            }
+        } restore{ view, view->size(), view->transform(),
+                   view->horizontalScrollBar()->value(), view->verticalScrollBar()->value() };
+        view->resize(800, 600);
+        view->show();
+        QVERIFY(QTest::qWaitForWindowExposed(view));
+        QPushButton *ask = new QPushButton(QStringLiteral("ask"), view);
+        ask->setObjectName(QStringLiteral("askButton"));
+        QString answered;
+        connect(ask, &QPushButton::clicked, view, [&]{
+            answered = QInputDialog::getText(view, QStringLiteral("Ask"), QStringLiteral("Text:"));
+        });
+        ask->show();
+        QCoreApplication::processEvents(); // Show event: the recorder hooks the button
+
+        ControlServer control(view, view, false);
+        QStringList echoed;
+        connect(&control, &ControlServer::Echoed, &control, [&](const QString &line){ echoed << line; });
+
+        // client: synthetic canvas input draws, as DrawViaRealMouseEvents does with QTest
+        view->SetTool(DRAW);
+        const int sticks_before = CurrentStickFigure()->stick_list.count();
+        QCOMPARE(control.Execute(QStringLiteral("mouse click 100 100")), QStringLiteral("ok"));
+        QCOMPARE(control.Execute(QStringLiteral("mouse click 100 200")), QStringLiteral("ok"));
+        QCOMPARE(CurrentStickFigure()->stick_list.count(), sticks_before + 1);
+        view->SetTool(NOTOOL);
+        // client: a queued answer fills the dialog the click opens
+        QCOMPARE(control.Execute(QStringLiteral("answer text \"hello world\"")), QStringLiteral("ok"));
+        QCOMPARE(control.Execute(QStringLiteral("click askButton")), QStringLiteral("ok"));
+        QCOMPARE(answered, QStringLiteral("hello world"));
+        QVERIFY2(echoed.isEmpty(), qPrintable(echoed.join(" | ")));
+        QVERIFY(control.Execute(QStringLiteral("click noSuchThing")).startsWith(QLatin1String("err ")));
+        const QJsonObject state = QJsonDocument::fromJson(
+                    control.Execute(QStringLiteral("state")).mid(3).toUtf8()).object();
+        QCOMPARE(state.value(QStringLiteral("frames")).toInt(), view->my_animation->frame_list.size());
+
+        // user: a shift-click on the canvas, in scene coordinates
+        const QPoint at = view->mapFromScene(QPointF(300, 300));
+        const QPointF scene = view->mapToScene(at);
+        const QString xy = QString::number(scene.x()) + " " + QString::number(scene.y());
+        QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::ShiftModifier, at);
+        QCOMPARE(echoed, QStringList({"mouse press " + xy + " left shift", "mouse release " + xy + " left shift"}));
+        echoed.clear();
+
+        // user: the click that opens the dialog comes first, then what was typed in it
+        QTimer typist;
+        connect(&typist, &QTimer::timeout, [&]{
+            if(auto *input = qobject_cast<QInputDialog *>(QApplication::activeModalWidget())){
+                input->setTextValue(QStringLiteral("typed"));
+                input->accept();
+            }
+        });
+        typist.start(10);
+        ask->click();
+        QCOMPARE(answered, QStringLiteral("typed"));
+        QCOMPARE(echoed, QStringList({"click askButton", "dialog text typed"}));
+        delete ask;
+    }
+
     // LayerEffect reuses its composed image: repaints the layer took no part in (idle, hover, a
     // viewport update) must not run ApplyLayerEffects() again; a change of one of its sticks must
     void LayerEffectsRecomposeOnlyWhenTheLayerChanges()
@@ -9162,6 +9757,34 @@ private slots:
         before = layer_effects_runs.loadRelaxed();
         paint();
         QCOMPARE(layer_effects_runs.loadRelaxed() - before, 0); // and it is cached like any other
+    }
+
+    // runs right after LayerEffectsRecomposeOnlyWhenTheLayerChanges, on its glowing frame whose
+    // stick it moved: the group's BSP index entry still holds the pre-move rect. removeItem() of
+    // the group on frame leave left it in stale leaves and the next repaint drew the off-scene
+    // group, crashing in LayerEffect::drawSource() (StickFigure::DropLayerGroup())
+    void LeavingAFrameWithLayerEffectsKeepsTheCanvasPaintable()
+    {
+        Frame *glowing = CurrentFrame();
+        StickFigure *figure = CurrentStickFigure();
+        QVERIFY(figure->layer_group != nullptr);
+        Frame *added = AddFrame();
+        QVERIFY(figure->layer_group == nullptr);
+        struct Hide { MyView *shown; ~Hide() { shown->hide(); } } hide{ view };
+        view->resize(800, 600);
+        view->show();
+        QVERIFY(QTest::qWaitForWindowExposed(view));
+        QCoreApplication::processEvents();
+        view->viewport()->repaint(); // crashed here
+
+        // a revisit rebuilds the group around the frame's views
+        view->MoveToFrame(glowing);
+        QVERIFY(figure->layer_group != nullptr);
+        QCOMPARE(figure->layer_group->scene(), view->scene());
+        for (StickData *s : figure->stick_list)
+            QCOMPARE(s->view->parentItem(), figure->layer_group);
+        view->viewport()->repaint();
+        view->MoveToFrame(added); // later slots expect the last frame current
     }
 
     // the pixel routine on a 20 px white square in a 40 px transparent image, identity transform
@@ -10043,6 +10666,91 @@ private slots:
         QWARN(qPrintable(QString("BENCH vector 8 shapes (4 masked): mask cache %1 KB in %2 entries | after unmasking all: %3 KB in %4 entries")
                          .arg(masked / kb).arg(masked_entries).arg(unmasked / kb).arg(unmasked_entries)));
         render_scene.clear();
+    }
+
+    // A Linux install seeds its bundled content into the user's folder at startup
+    // (SeedBundledContent(), Widget::CreatePaths()) with SAM.iss's rules: the user's own files
+    // are never replaced, credits/license *.txt always are, .gitkeep is skipped, and it runs
+    // once per version, so a deleted pack stays deleted until the next upgrade.
+    void BundledContentSeedsLikeTheWindowsInstaller()
+    {
+        QTemporaryDir bundled, user;
+        QVERIFY(bundled.isValid() && user.isValid());
+        auto write = [](const QString &path, const QByteArray &bytes){
+            QDir().mkpath(QFileInfo(path).path());
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(bytes);
+        };
+        auto read = [](const QString &path){
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        const QString from = bundled.path(), to = user.path();
+        write(from + "/Brushes/Pack.mbrush", "shipped");
+        write(from + "/Brushes/credits.txt", "new credits");
+        write(from + "/myPatterns/Kenney/tile.png", "pattern");
+        write(from + "/Libraries/.gitkeep", "");
+        write(to + "/Brushes/Pack.mbrush", "edited by the user");
+        write(to + "/Brushes/credits.txt", "old credits");
+
+        QCOMPARE(SeedBundledContent(from, to, "1.0"), 2);
+        QCOMPARE(read(to + "/Brushes/Pack.mbrush"), QByteArray("edited by the user"));
+        QCOMPARE(read(to + "/Brushes/credits.txt"), QByteArray("new credits"));
+        QCOMPARE(read(to + "/myPatterns/Kenney/tile.png"), QByteArray("pattern"));
+        QVERIFY(!QFile::exists(to + "/Libraries/.gitkeep"));
+
+        QVERIFY(QFile::remove(to + "/myPatterns/Kenney/tile.png"));
+        QCOMPARE(SeedBundledContent(from, to, "1.0"), 0); // same version: nothing comes back
+        QVERIFY(!QFile::exists(to + "/myPatterns/Kenney/tile.png"));
+        QCOMPARE(SeedBundledContent(from, to, "1.1"), 2); // an upgrade seeds again
+        QVERIFY(QFile::exists(to + "/myPatterns/Kenney/tile.png"));
+
+        QCOMPARE(SeedBundledContent(from + "/missing", to, "1.2"), 0);
+    }
+
+    // Several shipped licenses require their notice to travel with every binary copy, and the
+    // app shows them from its resources (MyMainWindow::ShowNotices()). So every license text in
+    // LICENSES/ must be compiled into exactly one qrc (myres.qrc for all builds, windows.qrc or
+    // linux.qrc for the runtime each platform ships), and every LICENSES/ path that NOTICE.md
+    // links or installer/linux/bundled-libs-covered names must exist.
+    void EveryLicenseTextIsCompiledInAndLinked()
+    {
+        const QString repo = QStringLiteral(TESTS_SOURCE_DIR "/..");
+        auto read = [](const QString &path){
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+        };
+        auto matches = [](const QString &text, const QString &pattern){
+            QStringList found;
+            QRegularExpressionMatchIterator it = QRegularExpression(pattern, QRegularExpression::MultilineOption).globalMatch(text);
+            while(it.hasNext())
+                found << it.next().captured(1);
+            return found;
+        };
+        const QStringList on_disk = QDir(repo + "/LICENSES").entryList({"*.txt"}, QDir::Files);
+        QVERIFY(!on_disk.isEmpty());
+
+        QStringList compiled;
+        for(const QString &qrc : {"myres.qrc", "resources/windows.qrc", "resources/linux.qrc"})
+            // plain literals, not raw strings: moc's lexer chokes on a quote inside R"(...)"
+            // and silently drops the whole class (no vtable, link error)
+            compiled += matches(read(repo + "/" + qrc), "<file(?: alias=\"|>)LICENSES/([^\"<]+)");
+        for(const QString &name : on_disk)
+            QVERIFY2(compiled.count(name) == 1, qPrintable(name + " must be in exactly one qrc"));
+        QCOMPARE(compiled.size(), on_disk.size());
+
+        const QStringList linked = matches(read(repo + "/NOTICE.md"), "\\]\\(LICENSES/([^)]+)\\)");
+        for(const QString &name : linked)
+            QVERIFY2(on_disk.contains(name), qPrintable("NOTICE.md links missing LICENSES/" + name));
+        for(const QString &name : on_disk)
+            QVERIFY2(linked.contains(name), qPrintable("NOTICE.md does not link LICENSES/" + name));
+
+        const QStringList covered = matches(read(repo + "/installer/linux/bundled-libs-covered"),
+                                            "^[^#\\s]\\S*\\s+LICENSES/(\\S+)");
+        QVERIFY(!covered.isEmpty());
+        for(const QString &name : covered)
+            QVERIFY2(on_disk.contains(name), qPrintable("bundled-libs-covered names missing LICENSES/" + name));
     }
 };
 

@@ -26,6 +26,8 @@ QString image_name_buffer;
 // --- owned by mymainwindow.cpp in the app ---
 int op_count = 0;
 QString animation_path = "";
+class ImageExport;
+ImageExport *exporter = nullptr; // read by controlserver.cpp's `wait`; no export runs in the tests
 
 // --- uiItems.h externs (owned by widget.cpp in the app) ---
 QSpinBox *fps_spin_box = nullptr;

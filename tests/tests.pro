@@ -1,4 +1,6 @@
 QT += core gui widgets testlib core-private
+# network: QLocalServer, used by controlserver.cpp (samctl)
+QT += network
 CONFIG += c++17 console
 CONFIG -= app_bundle
 TEMPLATE = app
@@ -24,10 +26,11 @@ SOURCES += \
     ../src/advancedtaperwidget.cpp \
     ../src/animation.cpp \
     ../src/brushpicker.cpp \
+    ../src/contentseed.cpp \
+    ../src/controlserver.cpp \
     ../src/frame.cpp \
     ../src/framedata.cpp \
     ../src/gradientdialog.cpp \
-    ../src/mfvideo.cpp \
     ../src/imageexport.cpp \
     ../src/kritabundle.cpp \
     ../src/layeroptions.cpp \
@@ -48,6 +51,8 @@ HEADERS += \
     ../src/advancedtaperwidget.h \
     ../src/animation.h \
     ../src/brushpicker.h \
+    ../src/contentseed.h \
+    ../src/controlserver.h \
     ../src/frame.h \
     ../src/framedata.h \
     ../src/framepresenter.h \
@@ -65,7 +70,8 @@ HEADERS += \
     ../src/uiItems.h \
     ../src/vectorshape.h
 
-# Media Foundation: l'encoder H.264 di Windows usato da mfvideo.cpp
+# Media Foundation: the Windows H.264 encoder used by mfvideo.cpp (Windows builds only)
+win32: SOURCES += ../src/mfvideo.cpp
 win32: LIBS += -lmfplat -lmfreadwrite -lmfuuid -lole32
 
 FORMS += \
