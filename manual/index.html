@@ -1,0 +1,606 @@
+<!--
+HOW TO EDIT THIS MANUAL
+- Open this file in Notepad (or any text editor).
+- Add a chapter with <h2>Title</h2>. Add a section with <h3>Title</h3>.
+- The table of contents builds itself. Do not edit it by hand.
+- Put pictures in the "images" folder. Show one with <img src="images/name.png" alt="">.
+- Small button icon inside a line of text: <img class="icon" src="images/name.png" alt="">.
+- Screenshot: <figure><img src="images/name.png" alt="..."><figcaption>Text</figcaption></figure>.
+- Before/after pair (pictures in images/shots):
+  <figure class="ba"><img src="images/shots/x-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/x-after.png" alt="After"><figcaption>Text</figcaption></figure>
+- Save the file and reload the page in your browser (F5).
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SAM user manual</title>
+<style>
+:root { --bg:#ffffff; --fg:#1f2328; --muted:#59636e; --line:#d0d7de; --accent:#0b62c4; --panel:#f6f8fa; --keybg:#eef1f4; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#16191d; --fg:#e4e7eb; --muted:#9aa4af; --line:#3a4048; --accent:#6cb0ff; --panel:#1f2328; --keybg:#2b3036; }
+}
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+a { color:var(--accent); }
+header { display:flex; align-items:center; gap:1em; padding:1em 1.5em; border-bottom:1px solid var(--line); }
+header img { height:64px; width:64px; }
+header h1 { margin:0; font-size:1.8em; }
+.layout { display:flex; align-items:flex-start; }
+nav { position:sticky; top:0; width:19em; max-height:100vh; overflow:auto; padding:1em 1.2em; border-right:1px solid var(--line); background:var(--panel); font-size:.92em; flex:none; }
+nav ol { margin:0; padding-left:1.4em; }
+nav ul { margin:.1em 0 .4em; padding-left:1.1em; list-style:none; }
+nav li { margin:.15em 0; }
+nav a { text-decoration:none; }
+nav a:hover { text-decoration:underline; }
+main { max-width:46em; padding:1em 1.5em 4em; }
+h2 { margin-top:2.2em; padding-bottom:.2em; border-bottom:1px solid var(--line); }
+h3 { margin-top:1.6em; }
+img.icon { height:24px; vertical-align:middle; }
+figure { margin:1em 0; }
+figure img { max-width:100%; border:1px solid var(--line); }
+figcaption { color:var(--muted); font-size:.9em; }
+figure.ba { display:flex; flex-wrap:wrap; align-items:center; gap:.3em .8em; }
+figure.ba img { max-width:44%; height:auto; }
+figure.ba span { font-size:1.6em; color:var(--muted); }
+figure.ba figcaption { flex-basis:100%; }
+kbd { display:inline-block; padding:0 .4em; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; background:var(--keybg); font:.88em monospace; }
+table { border-collapse:collapse; width:100%; }
+th, td { border:1px solid var(--line); padding:.35em .6em; text-align:left; vertical-align:top; }
+th { background:var(--panel); }
+@media (max-width: 800px) {
+  .layout { display:block; }
+  nav { position:static; width:auto; max-height:none; border-right:0; border-bottom:1px solid var(--line); }
+}
+@media print {
+  nav { display:none; }
+  .layout { display:block; }
+  body { font-size:11pt; }
+}
+</style>
+</head>
+<body>
+<header>
+<img src="images/sam.png" alt="SAM logo">
+<h1>SAM user manual</h1>
+</header>
+<div class="layout">
+<nav></nav>
+<main>
+
+<h2>Getting started</h2>
+
+<h3>What is SAM</h3>
+<p>SAM means Stickman Animation Maker. You draw stick figures from sticks. You pose them frame by frame. Then you export a video.</p>
+
+<h3>The main window</h3>
+<figure>
+<!-- <img src="images/main-window.png" alt="The SAM main window"> -->
+<figcaption>The SAM main window: canvas, frame list, layer list and tool tabs.</figcaption>
+</figure>
+<ul>
+<li><b>Canvas</b> (middle): you draw and move sticks here.</li>
+<li><b>Frame list</b>: all frames of your animation.</li>
+<li><b>Layer list</b>: one layer for each stick figure in the current frame.</li>
+<li><b>Tool tabs</b>: Animate, Transform, Edit and Libraries.</li>
+<li><b>Style panel</b>: colours and depth. It has a Paint tab and a Depth tab.</li>
+</ul>
+<p>The Edit area shows a tab for the type of the selected stick. For example: Line Editing, Circle Editing, Taper Editing, Text Editing, Vector Shapes or Draw Mode. You also see Stick Transform and IK properties when they apply.</p>
+<p>Hover over any button to see a tooltip with help.</p>
+<p>Picture pairs in this manual show how things look before (left) and after (right) you use a tool.</p>
+
+<h3>The SAM folder</h3>
+<p>SAM keeps your files in <b>Documents\SAM</b> (on Linux: <b>~/Documents/SAM</b>). It has these folders:</p>
+<ul>
+<li><b>myAnimations</b>: your animations.</li>
+<li><b>myStickFigures</b>: saved stick figures.</li>
+<li><b>Libraries</b>: figure libraries.</li>
+<li><b>Brushes</b> and <b>myPatterns</b>: brush tips and patterns.</li>
+<li><b>myExportedVideos</b>: exported videos.</li>
+</ul>
+
+<h2>Sticks and figures</h2>
+
+<h3>The basic idea</h3>
+<p>A stick figure is a tree of sticks. Each stick can have other sticks hanging from it. These are its children. When you move a stick, its children move with it.</p>
+
+<h3>Master stick</h3>
+<p>Each figure has one master stick. It is the root of the tree. All other sticks come from it.</p>
+
+<h3>Figures and layers</h3>
+<p>Each figure is one layer in the layer list. See the chapter Layers.</p>
+
+<h2>Drawing sticks</h2>
+
+<h3>The basics</h3>
+<p>Click a draw tool, then click on the canvas. Most sticks need two clicks: the start and the end. Press <kbd>Esc</kbd> before the second click to cancel.</p>
+<p>To attach a new stick to a figure, start it at the end of an existing stick. The new stick becomes a child.</p>
+
+<h3>Line, Rectangle, Circle</h3>
+<ul>
+<li><img class="icon" src="images/addline.png" alt=""> <b>Line</b>: click twice.</li>
+<li><img class="icon" src="images/addrect.png" alt=""> <b>Rectangle</b>: click twice.</li>
+<li><img class="icon" src="images/addcircle.png" alt=""> <b>Circle</b>: click twice.</li>
+</ul>
+<figure class="ba"><img src="images/shots/line-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/line-after.png" alt="After"><figcaption>Line: a new stick drawn from the hand.</figcaption></figure>
+<figure class="ba"><img src="images/shots/rect-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/rect-after.png" alt="After"><figcaption>Rectangle drawn from the hand.</figcaption></figure>
+<figure class="ba"><img src="images/shots/circle-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/circle-after.png" alt="After"><figcaption>Circle drawn from the hand.</figcaption></figure>
+
+<h3>Taper and Trapezoid</h3>
+<ul>
+<li><img class="icon" src="images/addtaper.png" alt=""> <b>Taper</b>: a stick with a different width at the base and at the top. The ends can be square or round.</li>
+<li><img class="icon" src="images/addtrap.png" alt=""> <b>Trapezoid</b>: click twice.</li>
+</ul>
+<figure class="ba"><img src="images/shots/taper-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/taper-after.png" alt="After"><figcaption>Taper drawn from the hand.</figcaption></figure>
+<figure class="ba"><img src="images/shots/trapezoid-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/trapezoid-after.png" alt="After"><figcaption>Trapezoid with a narrow base and a wide top.</figcaption></figure>
+
+<h3>Image</h3>
+<p><img class="icon" src="images/drawimg.png" alt=""> <b>Image</b>: pick a picture file. SAM embeds it in the animation.</p>
+
+<h3>Polygon</h3>
+<p><img class="icon" src="images/add_poly.png" alt=""> <b>Polygon</b>: click twice for the base stick. Then each click adds a vertex.</p>
+<ul>
+<li>Finish with <kbd>Enter</kbd>, <kbd>Esc</kbd>, a double click, or a click on the start point.</li>
+<li>Click an edge to insert a vertex.</li>
+<li>Drag a vertex to move it.</li>
+<li><kbd>Alt</kbd>+click a vertex to delete it.</li>
+</ul>
+<figure class="ba"><img src="images/shots/polygon-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/polygon-after.png" alt="After"><figcaption>Polygon: the base stick, four vertices, then <kbd>Enter</kbd>.</figcaption></figure>
+
+<h3>Multi-line</h3>
+<p><img class="icon" src="images/add_multiline.png" alt=""> <b>Multi-line</b>: each click adds a point.</p>
+<ul>
+<li><kbd>Enter</kbd> or a double click finishes. <kbd>Esc</kbd> cancels.</li>
+<li>Click a segment, or hold <kbd>Ctrl</kbd>, to insert a point.</li>
+<li><kbd>Alt</kbd>+click a point to delete it.</li>
+<li>With the Select tool, <kbd>Ctrl</kbd>+click or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+click vertices. Then use the taper sliders to set the width and curve of each vertex.</li>
+</ul>
+<figure class="ba"><img src="images/shots/multiline-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/multiline-after.png" alt="After"><figcaption>Multi-line: four points, then <kbd>Enter</kbd>.</figcaption></figure>
+
+<h3>Text</h3>
+<p><img class="icon" src="images/addtext.png" alt=""> <b>Text</b>: click twice to place an invisible stick. The text runs along it. Type the text in the box that opens.</p>
+<p>Change font, justification, spacing and wrap in the Text Editing and Text Placement tabs. The stick colour is the text colour.</p>
+<figure class="ba"><img src="images/shots/text-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/text-after.png" alt="After"><figcaption>Text on a new layer, font size 28.</figcaption></figure>
+
+<h3>Freehand</h3>
+<p><img class="icon" src="images/freehand.png" alt=""> <b>Freehand</b>: click twice to place an invisible stick. Then paint in Draw Mode. Press <kbd>Esc</kbd> or <kbd>Enter</kbd> to finish. See the chapter Freehand drawing.</p>
+<figure class="ba"><img src="images/shots/freehand-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/freehand-after.png" alt="After"><figcaption>Freehand: two brush strokes in Draw Mode.</figcaption></figure>
+
+<h3>Vector</h3>
+<p><img class="icon" src="images/vector_stick.png" alt=""> <b>Vector</b>: click twice to place the stick. Then draw shapes on it.</p>
+<ul>
+<li>Click for a sharp corner.</li>
+<li>Click and drag for a curve.</li>
+<li>Click the first point to close the shape.</li>
+<li>Right-click to end an open shape.</li>
+<li><kbd>Esc</kbd>, <kbd>Enter</kbd> or a double click finishes.</li>
+</ul>
+<figure class="ba"><img src="images/shots/vector-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/vector-after.png" alt="After"><figcaption>Vector: a closed triangle.</figcaption></figure>
+
+<h3>Convert to another type</h3>
+<p>You can change a stick to another type. Use <b>Convert to</b> in the Edit tab. It is one undo step.</p>
+
+<h2>Selecting and posing</h2>
+
+<h3>Select &amp; Move</h3>
+<p><img class="icon" src="images/freccia.png" alt=""> <b>Select &amp; Move</b>: drag the end of a stick to turn it around its start.</p>
+<ul>
+<li>Drag on an empty part of the canvas to select several figures with a rubber band.</li>
+<li>The <b>Selection</b> menu has: Deselect, Select inverse, Rectangle selection and Lasso selection.</li>
+<li>Hold <kbd>Space</kbd> and drag to move the selected figures.</li>
+<li><kbd>Del</kbd> deletes the selected stick. If it is the master stick, <kbd>Del</kbd> deletes the whole figure.</li>
+<li><kbd>Esc</kbd> clears a multi-selection.</li>
+</ul>
+<figure class="ba"><img src="images/shots/select-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/select-after.png" alt="After"><figcaption>Drag the elbow: the upper arm turns and the forearm follows.</figcaption></figure>
+
+<h3>Clamp</h3>
+<p><img class="icon" src="images/clamp.png" alt=""> <b>Clamp</b>: drag a stick end to turn only that stick. The sticks hanging from it move with its end but keep their own angle.</p>
+<figure class="ba"><img src="images/shots/clamp-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/clamp-after.png" alt="After"><figcaption>The same drag with Clamp: the forearm keeps its angle.</figcaption></figure>
+
+<h3>Plastic Move</h3>
+<p><img class="icon" src="images/manipulator.png" alt=""> <b>Plastic Move</b>: moves the end of a stick freely.</p>
+<ul>
+<li>Hold <kbd>Alt</kbd> to move only the handle. The shape stays. This does not apply to Line, Taper, Rectangle and Circle sticks: on them, <kbd>Alt</kbd> does a normal Plastic Move.</li>
+<li>Hold <kbd>Ctrl</kbd> to move the chain below as one rigid piece. This works on every stick type.</li>
+</ul>
+<figure class="ba"><img src="images/shots/plastic-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/plastic-after.png" alt="After"><figcaption>Plastic Move: the hand moves freely and the forearm stretches.</figcaption></figure>
+
+<h3>Elongate</h3>
+<p><img class="icon" src="images/elongate.png" alt=""> <b>Elongate</b>: changes the length of a stick. Drag, or type a number in the box.</p>
+<figure class="ba"><img src="images/shots/elongate-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/elongate-after.png" alt="After"><figcaption>Elongate: the left forearm gets longer.</figcaption></figure>
+
+<h3>Scale and Rotate figure</h3>
+<ul>
+<li><img class="icon" src="images/stickscale.png" alt=""> <b>Scale</b>: drag, or type a number.</li>
+<li><img class="icon" src="images/stickrotate.png" alt=""> <b>Rotate</b>: drag, or type a number. The figure turns around its master node.</li>
+</ul>
+<figure class="ba"><img src="images/shots/scale-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/scale-after.png" alt="After"><figcaption>Scale set to 130.</figcaption></figure>
+<figure class="ba"><img src="images/shots/rotate-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/rotate-after.png" alt="After"><figcaption>Rotate set to 30.</figcaption></figure>
+
+<h3>Master node, center, flip</h3>
+<ul>
+<li><img class="icon" src="images/tomaster.png" alt=""> <b>Set Master Node</b>: makes the selected stick the master.</li>
+<li><img class="icon" src="images/tocenter.png" alt=""> <b>Bring to Center</b>: moves the figure to the center of the canvas.</li>
+<li><img class="icon" src="images/fliph.png" alt=""> <b>Flip horizontal</b> and <img class="icon" src="images/flipv.png" alt=""> <b>Flip vertical</b>: mirror the figure.</li>
+</ul>
+<figure class="ba"><img src="images/shots/master-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/master-after.png" alt="After"><figcaption>Set Master Node on the head: the green master handle moves to the neck.</figcaption></figure>
+<figure class="ba"><img src="images/shots/flip-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/flip-after.png" alt="After"><figcaption>Flip: the raised arm goes to the other side.</figcaption></figure>
+
+<h3>Link and Split figures</h3>
+<ul>
+<li><img class="icon" src="images/linkstickfigure.png" alt=""> <b>Link figures</b>: joins two figures into one.</li>
+<li><img class="icon" src="images/unlinkstickfigure.png" alt=""> <b>Split figure</b>: splits a figure into two layers. The new layer starts at the selected stick.</li>
+</ul>
+<figure class="ba"><img src="images/shots/split-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/split-after.png" alt="After"><figcaption>Split figure at the right arm: the arm becomes a new layer.</figcaption></figure>
+
+<h3>Weld and Chop</h3>
+<ul>
+<li><img class="icon" src="images/welder.png" alt=""> <b>Weld</b>: merges a stick with its parent.</li>
+<li><img class="icon" src="images/chopchop.png" alt=""> <b>Chop</b>: cuts a stick in two halves.</li>
+</ul>
+<figure class="ba"><img src="images/shots/weld-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/weld-after.png" alt="After"><figcaption>Weld on the right forearm: the arm becomes one straight stick.</figcaption></figure>
+<figure class="ba"><img src="images/shots/chop-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/chop-after.png" alt="After"><figcaption>Chop on the right upper arm: a new joint in the middle.</figcaption></figure>
+
+<h3>Displace</h3>
+<p><img class="icon" src="images/move_stick.png" alt=""> <b>Displace</b>: moves the shape of a stick. The skeleton stays.</p>
+<ul>
+<li>Drag the stick, or its center square, to move the shape.</li>
+<li>Drag the round knob to turn the shape.</li>
+</ul>
+<figure class="ba"><img src="images/shots/displace-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/displace-after.png" alt="After"><figcaption>Displace: the head moves, its handles stay.</figcaption></figure>
+
+<h3>Copy and paste sticks</h3>
+<ul>
+<li><img class="icon" src="images/stick_copy.png" alt=""> <b>Copy sticks</b>: copies the selected stick and its children.</li>
+<li><img class="icon" src="images/stick_paste.png" alt=""> <b>Paste sticks</b>: pastes them as children at the free end of the selected stick.</li>
+<li><img class="icon" src="images/stick_paste_o.png" alt=""> <b>Paste sticks at origin</b>: pastes them at their original place.</li>
+</ul>
+<figure class="ba"><img src="images/shots/pastestick-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/pastestick-after.png" alt="After"><figcaption>Copy the left arm, then paste it on the right hand.</figcaption></figure>
+
+<h3>Freeze and Unfreeze</h3>
+<p><img class="icon" src="images/freeze_stick.png" alt=""> <b>Freeze</b> and <img class="icon" src="images/unfreeze_stick.png" alt=""> <b>Unfreeze</b>. You can select a frozen stick, but the tools do not move it. It still follows its parent. Its handles are hidden. To see them, check <b>Frozen handles</b>.</p>
+<figure class="ba"><img src="images/shots/freeze-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/freeze-after.png" alt="After"><figcaption>Freeze the right forearm: its handle disappears.</figcaption></figure>
+
+<h3>IK tool</h3>
+<p><img class="icon" src="images/ik.png" alt=""> <b>IK</b>: moves a chain of sticks like an arm.</p>
+<ol>
+<li>Click the first stick of the chain.</li>
+<li>Click the last stick (the target).</li>
+<li>Drag the end of the target. The chain follows.</li>
+</ol>
+<p>Click a target again to switch its chain on or off. <kbd>Alt</kbd>+click deletes the chain. The IK properties tab has a <b>Chain active</b> box.</p>
+<figure class="ba"><img src="images/shots/ik-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/ik-after.png" alt="After"><figcaption>IK chain on the right arm: drag the hand and the whole arm follows.</figcaption></figure>
+
+<h2>Stick Transform</h2>
+
+<h3>What it does</h3>
+<p>The Stick Transform tab moves, scales, rotates and flips the drawn shape of a stick. The skeleton does not move.</p>
+
+<h3>Local and Global</h3>
+<ul>
+<li><b>Local</b>: changes only the shape of this stick.</li>
+<li><b>Global</b>: changes this stick and its children.</li>
+</ul>
+<p>Click <b>Reset transform</b> to go back to the normal shape.</p>
+<figure class="ba"><img src="images/shots/transform-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/transform-after.png" alt="After"><figcaption>Stick Transform on the head: offset and rotation.</figcaption></figure>
+
+<h2>Style: fill, border, depth</h2>
+
+<h3>The Style panel</h3>
+<figure>
+<!-- <img src="images/style-panel.png" alt="The Style panel, Paint tab"> -->
+<figcaption>The Style panel, Paint tab.</figcaption>
+</figure>
+
+<h3>Fill</h3>
+<ul>
+<li><b>Fill swatch</b>: a square in the current fill. Click it to edit the fill of the current type (colour, gradient, pattern or image). Set the opacity with the slider.</li>
+<li><img class="icon" src="images/fillstickcolor.png" alt=""> <b>Apply to stick</b>: uses the fill on the selected stick.</li>
+<li><img class="icon" src="images/fillstickfigurecolor.png" alt=""> <b>Apply to figure</b>: uses the fill on the whole figure.</li>
+</ul>
+<figure class="ba"><img src="images/shots/fill-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/fill-after.png" alt="After"><figcaption>A new fill colour on the head.</figcaption></figure>
+
+<h3>Border</h3>
+<ul>
+<li><b>Border swatch</b>: a square with a hole, in the current border. Click it to edit the border of the current type. Set the opacity with the slider.</li>
+<li><img class="icon" src="images/borderthickness.png" alt=""> <b>Thickness</b>: border width of the stick.</li>
+<li><img class="icon" src="images/stickfigureborderthickness.png" alt=""> <b>Figure thickness</b>: border width of the whole figure.</li>
+<li><img class="icon" src="images/linestickcolor.png" alt=""> <b>Apply to stick</b> and <img class="icon" src="images/linestickfigurecolor.png" alt=""> <b>Apply to figure</b>.</li>
+</ul>
+<figure class="ba"><img src="images/shots/thickness-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/thickness-after.png" alt="After"><figcaption>Figure thickness set to 2.</figcaption></figure>
+
+<h3>Solid, gradient, pattern, image</h3>
+<p>Fill and border can use different kinds of paint:</p>
+<ul>
+<li><b>Solid colour</b>.</li>
+<li><b>Gradient</b>: linear or radial. Add colour stops. Each stop has its own opacity.</li>
+<li><b>Pattern</b>: pick one from the pattern library. Click <b>Import patterns</b> to add Photoshop <b>.pat</b> files or folders of PNG or JPG tiles. The library window has a <b>Rotation</b> box (-180 to 180 degrees) and a preview of the tile at its size and rotation. <b>OK</b> closes the window; your choices are already applied.</li>
+<li><b>Your own image</b>: click <b>Image...</b>.</li>
+</ul>
+
+<h3>Texture options</h3>
+<ul>
+<li><b>Tile</b>: repeat the texture, or not. Set the tile size.</li>
+<li><b>Texture follows stick</b>: the texture moves with the stick.</li>
+<li><b>Show texture handle</b>: shows an arrow on the canvas. Use it to aim and scale the texture.</li>
+</ul>
+
+<h3>Brush border</h3>
+<p>A brush border stamps the border with a brush tip, not a plain pen. You can import Photoshop <b>.abr</b> files and Krita <b>.bundle</b> files, or save your own brush. Settings: size jitter, angle jitter, spacing, roundness and hardness.</p>
+
+<h3>Depth</h3>
+<p>The Depth tab sets the drawing order. A higher depth value is in front.</p>
+<ul>
+<li><img class="icon" src="images/stickdepth.png" alt=""> <b>Stick depth</b> and <img class="icon" src="images/stickfiguredepth.png" alt=""> <b>Figure depth</b>: set a depth value.</li>
+<li><img class="icon" src="images/singletopstick.png" alt=""> <b>One step up</b> and <img class="icon" src="images/singlebottomstick.png" alt=""> <b>One step down</b>.</li>
+<li><img class="icon" src="images/sticktotop.png" alt=""> <b>To top</b> and <img class="icon" src="images/sticktobottom.png" alt=""> <b>To bottom</b>.</li>
+</ul>
+<figure class="ba"><img src="images/shots/depth-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/depth-after.png" alt="After"><figcaption>To bottom: the ball goes behind the body.</figcaption></figure>
+
+<h2>Freehand drawing</h2>
+
+<h3>Enter and leave Draw Mode</h3>
+<p>Select a freehand stick and click any paint tool below, or edit one of its layers: Draw Mode starts. To leave, press <kbd>Esc</kbd> or <kbd>Enter</kbd>, pick another toolbar tool, or select another stick.</p>
+
+<h3>Paint tools</h3>
+<ul>
+<li><img class="icon" src="images/36_brush.png" alt=""> <b>Brush</b>. Pen pressure can change size and opacity.</li>
+<li><img class="icon" src="images/36_eraser.png" alt=""> <b>Eraser</b>. Set its softness.</li>
+<li><img class="icon" src="images/36_rect.png" alt=""> <b>Rectangle</b> and <img class="icon" src="images/36_ellipse.png" alt=""> <b>Ellipse</b>.</li>
+<li><img class="icon" src="images/36_fill.png" alt=""> <b>Fill</b>.</li>
+<li><img class="icon" src="images/36_transform.png" alt=""> <b>Transform</b>: moves, scales or rotates the selected pixels.</li>
+<li><img class="icon" src="images/36_smudge.png" alt=""> <b>Smudge</b>: drag the painted pixels with the brush. Set the <b>Force</b>.</li>
+<li><img class="icon" src="images/36_blur.png" alt=""> <b>Blur</b>: softens the pixels under the brush. Set the <b>Intensity</b>.</li>
+<li><img class="icon" src="images/36_magnet.png" alt=""> <b>Magnet</b>: hold the button to pull the painted pixels toward the brush. A negative <b>Intensity</b> pushes them away.</li>
+</ul>
+<p>The size and tip of the brush set the area of Smudge, Blur and Magnet. They work on the active layer and drop the pixel selection.</p>
+
+<h3>Paint with a pattern</h3>
+<p>In the Style column, set the <b>Fill type</b> to <b>Pattern</b> (or <b>Image</b>) and pick a tile. The Brush then paints the pattern through its shape, and Fill fills with it. The <b>Pixel screentones</b> folder in the pattern library holds retro 1-bit screentones. Set the Fill type back to <b>Color</b> for normal painting. The Eraser, Smudge, Blur and Magnet ignore the pattern.</p>
+
+<h3>Select pixels</h3>
+<ul>
+<li><img class="icon" src="images/36_rectangle_selection.png" alt=""> <b>Select</b>: a rectangle.</li>
+<li><img class="icon" src="images/36_select.png" alt=""> <b>Lasso</b>: draw around the area.</li>
+<li><img class="icon" src="images/36_poly_selection.png" alt=""> <b>Polygon selection</b>: <kbd>Enter</kbd> closes it. <kbd>Esc</kbd> drops it.</li>
+<li><b>Magic wand</b>: click to select connected pixels of a similar colour. Hold <kbd>Shift</kbd> to add. Hold <kbd>Alt</kbd> to subtract. Set the <b>Tolerance</b>.</li>
+</ul>
+<p>In Draw Mode, the Selection menu has: Deselect pixels (<kbd>Ctrl</kbd>+<kbd>D</kbd>), Select inverse pixels, Smooth selection, Grow selection and Shrink selection.</p>
+
+<h3>Layers and masks</h3>
+<p>A freehand stick has its own layers.</p>
+<ul>
+<li>Check a layer to show it.</li>
+<li>Double-click a layer to rename it.</li>
+<li>Move a layer up or down.</li>
+<li>Copy a layer and paste it into another stick.</li>
+<li>Use masks to hide parts of a layer.</li>
+</ul>
+
+<h2>Vector shapes</h2>
+
+<h3>The Vector Shapes tab</h3>
+<p>The tab lists the shapes of a vector stick, like layers. Select a shape to edit it.</p>
+
+<h3>Draw and paint</h3>
+<ul>
+<li><img class="icon" src="images/36_pen.png" alt=""> <b>Pen</b>: draw more shapes.</li>
+<li><b>Rectangle</b> and <b>Ellipse</b>: draw basic shapes.</li>
+<li><b>Lasso</b> and <b>Rectangle select</b>: select points.</li>
+<li><img class="icon" src="images/36_fill.png" alt=""> <b>Fill</b>, <img class="icon" src="images/36_border.png" alt=""> <b>Border</b> and <img class="icon" src="images/36_fillandstroke.png" alt=""> <b>Fill and border</b>: paint a shape.</li>
+<li><b>Transform</b>: move, scale or rotate the selected shape.</li>
+<li><img class="icon" src="images/36_magnet.png" alt=""> <b>Magnet</b>: hold the button near the selected shape to pull its points toward the cursor. A negative <b>Intensity</b> pushes them away. <b>Radius</b> sets the reach.</li>
+<li><img class="icon" src="images/36_smudge.png" alt=""> <b>Smudge</b>: drag across the selected shape to push its points along. <b>Size</b> and <b>Opacity</b> are the freehand brush's; Opacity sets how far the points follow the cursor.</li>
+</ul>
+
+<h3>Edit points</h3>
+<ul>
+<li><b>Sharp</b> and <b>Curved</b>: change the selected points.</li>
+<li><kbd>Ctrl</kbd>+drag moves points and curve handles.</li>
+<li><kbd>Del</kbd> deletes the selected points.</li>
+</ul>
+
+<h3>Masks and depth</h3>
+<p>A shape can mask another shape. A shape can also have its own depth, so it can be in front of or behind other parts of the stick.</p>
+
+<h2>Layers</h2>
+
+<h3>The layer list</h3>
+<p>Each figure in the current frame is one layer. Click a layer to select its figure.</p>
+<ul>
+<li><img class="icon" src="images/addstickfigure.png" alt=""> <b>New layer</b>.</li>
+<li><img class="icon" src="images/removestickfigure.png" alt=""> <b>Delete layer</b>.</li>
+<li><img class="icon" src="images/copystickfigure.png" alt=""> <b>Copy figure</b> and <img class="icon" src="images/pastestickfigure.png" alt=""> <b>Paste figure</b>.</li>
+<li>To rename a layer, type in the name box.</li>
+</ul>
+<figure class="ba"><img src="images/shots/newlayer-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/newlayer-after.png" alt="After"><figcaption>New layer: an empty row is added.</figcaption></figure>
+
+<h3>Layer order</h3>
+<ul>
+<li><img class="icon" src="images/top.png" alt=""> <b>One step up</b> and <img class="icon" src="images/bottom.png" alt=""> <b>one step down</b>.</li>
+<li><img class="icon" src="images/toptop.png" alt=""> <b>To top</b> and <img class="icon" src="images/bottombottom.png" alt=""> <b>to bottom</b>.</li>
+</ul>
+
+<h3>Layer options</h3>
+<p>Right-click a layer and choose <b>Layer options...</b>. You can set:</p>
+<ul>
+<li><b>Layer opacity</b>.</li>
+<li><b>Outer shadow</b> and <b>Inner shadow</b>: colour, distance, direction and size. Direction 0 is right. Direction 90 is down.</li>
+<li><b>Glow</b>.</li>
+<li><b>Outline</b>: inside or outside, and size.</li>
+<li><b>Colorize</b>, <b>Blur</b> and <b>Pixelate</b>.</li>
+</ul>
+<p>Options belong to one frame. Inbetweens blend them. Check <b>Fast move</b> to hide the effects while you drag. This makes dragging faster.</p>
+
+<h2>Animating</h2>
+
+<h3>The frame list</h3>
+<figure>
+<!-- <img src="images/frame-list.png" alt="The frame list"> -->
+<figcaption>The frame list.</figcaption>
+</figure>
+<p>Click a frame to go to it. Each frame has its own pose.</p>
+
+<h3>Add, delete, duplicate, copy, paste</h3>
+<ul>
+<li><img class="icon" src="images/blank.png" alt=""> <b>Add frame</b>.</li>
+<li><img class="icon" src="images/removeframe.png" alt=""> <b>Delete frame</b>.</li>
+<li><img class="icon" src="images/duplicate.png" alt=""> <b>Duplicate frame</b>.</li>
+<li><img class="icon" src="images/cpyframe.png" alt=""> <b>Copy frame</b> and <img class="icon" src="images/pasteframe.png" alt=""> <b>Paste frame</b>.</li>
+</ul>
+<p><kbd>Shift</kbd>+click frames to select a block. If you paste several frames, SAM inserts them as new frames. If you paste one frame, its figures merge into the current frame as layers.</p>
+<figure class="ba"><img src="images/shots/addframe-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/addframe-after.png" alt="After"><figcaption>Add frame: a new empty frame.</figcaption></figure>
+
+<h3>Inbetweens</h3>
+<p><img class="icon" src="images/interpolate.png" alt=""> <b>Generate inbetweens</b> makes the frames between two poses.</p>
+<ol>
+<li>Select the start frame and the end frame.</li>
+<li>Check that both frames have the same figures.</li>
+<li>Set <b>Frames to generate</b>.</li>
+<li>Click the button.</li>
+</ol>
+<figure class="ba"><img src="images/shots/inbetween-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/inbetween-after.png" alt="After"><figcaption>Three inbetweens between frame 0 and the posed frame 1.</figcaption></figure>
+
+<h3>Onion skins</h3>
+<p><img class="icon" src="images/onion.png" alt=""> <b>Onion skins</b> show faded copies of the previous frames. Set how many. They help you see how things move. They are never in the exported video.</p>
+<figure class="ba"><img src="images/shots/onion-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/onion-after.png" alt="After"><figcaption>Onion skins set to 1: the previous pose shows in grey.</figcaption></figure>
+
+<h3>Play preview</h3>
+<p><img class="icon" src="images/play.png" alt=""> <b>Play</b> shows your animation. Set the speed in the frames-per-second box.</p>
+
+<h3>Camera effects</h3>
+<p>These tools act on the whole scene of the frame. Use them for zoom, pan, shake or rotation effects.</p>
+<ul>
+<li><img class="icon" src="images/scale_camera.png" alt=""> <b>Zoom Scene</b>.</li>
+<li><img class="icon" src="images/move_camera.png" alt=""> <b>Move Scene</b>.</li>
+<li><img class="icon" src="images/rotate_camera.png" alt=""> <b>Rotate Scene</b>.</li>
+</ul>
+
+<h3>View tools</h3>
+<p>These tools change only what you see. They do not change the animation or the video.</p>
+<ul>
+<li><img class="icon" src="images/scalescene.png" alt=""> <b>Zoom View</b>: drag right or up to zoom in. Hold <kbd>Shift</kbd> for 10% steps.</li>
+<li><img class="icon" src="images/scenerotate.png" alt=""> <b>Rotate View</b>: hold <kbd>Shift</kbd> to snap to 15 degrees.</li>
+<li><img class="icon" src="images/movescene.png" alt=""> <b>Pan View</b>.</li>
+<li><img class="icon" src="images/scenereset.png" alt=""> <b>Reset View</b>.</li>
+</ul>
+
+<h3>Undo and redo</h3>
+<p><img class="icon" src="images/undo.png" alt=""> <b>Undo</b> (<kbd>Ctrl</kbd>+<kbd>Z</kbd>) and <img class="icon" src="images/redo.png" alt=""> <b>Redo</b> (<kbd>Ctrl</kbd>+<kbd>Y</kbd>).</p>
+
+<h2>Libraries</h2>
+
+<h3>What a library is</h3>
+<p>A library stores figures so you can use them again. A library file ends in <b>.samlib</b>. Use the Libraries tab.</p>
+
+<h3>Manage libraries</h3>
+<ul>
+<li><img class="icon" src="images/addlibrary.png" alt=""> <b>Create library</b>.</li>
+<li><img class="icon" src="images/openlib.png" alt=""> <b>Open library</b>.</li>
+<li><img class="icon" src="images/savecurrentlib.png" alt=""> <b>Save</b> and <img class="icon" src="images/savenewlib.png" alt=""> <b>Save as</b>.</li>
+<li><img class="icon" src="images/refreshlibs.png" alt=""> <b>Refresh folder</b>: looks again for library files.</li>
+<li><img class="icon" src="images/removelib.png" alt=""> <b>Remove library from list</b>. This does not delete the file.</li>
+</ul>
+
+<h3>Use figures</h3>
+<ul>
+<li><img class="icon" src="images/scenetolib.png" alt=""> <b>Add figure to library</b>.</li>
+<li><img class="icon" src="images/libtoscene.png" alt=""> <b>Insert figure from library into the scene</b>.</li>
+<li><img class="icon" src="images/removestickfromlib.png" alt=""> <b>Remove figure from library</b>.</li>
+</ul>
+
+<h2>Files, import and export</h2>
+
+<h3>Save and load</h3>
+<p>Use the <b>File</b> menu.</p>
+<ul>
+<li><b>New Blank Animation</b>.</li>
+<li><b>Save Animation</b> and <b>Save Animation As</b>.</li>
+<li><b>Load Animation</b>: opens <b>.sam</b> files. Old <b>.mAnim</b> files open too.</li>
+</ul>
+<p>SAM saves automatically at the autosave interval. If you close SAM with unsaved work, it asks you to save.</p>
+
+<h3>Stick figures</h3>
+<p><b>Save StickFigure</b> and <b>Load StickFigure</b> use <b>.stck</b> files. SAM can also load Pivot Animator <b>.stk</b> files (Pivot 2 and 5), Stick Nodes <b>.nodes</b> files, and SAM libraries. In these other formats, gradients and textures become flat colours.</p>
+
+<h3>Animation Settings</h3>
+<p>Open <b>Animation Settings</b> to change:</p>
+<ul>
+<li>Canvas width and height. Use <b>Lock aspect ratio</b> to keep the shape.</li>
+<li>Frames per second.</li>
+<li>Autosave interval.</li>
+<li>Handles size.</li>
+<li>What happens to the figures when you resize: <b>No repositioning</b>, <b>Reposition</b>, or <b>Rescale and reposition</b>.</li>
+</ul>
+
+<h3>Export images</h3>
+<p><b>Export as image sequence</b> saves each frame as a PNG file.</p>
+
+<h3>Export video</h3>
+<ul>
+<li>Windows: <b>Export video as MP4</b> or <b>AVI</b> works directly.</li>
+<li><b>Export video using FFMPEG</b>: formats are MP4 (H264), AVI (MPEG-4), WMV and GIF. Set the frames per second. Click <b>Select Folder</b> to choose where to save.</li>
+<li>If SAM cannot find FFmpeg, click <b>Locate FFmpeg...</b> and pick it.</li>
+<li>Linux: all video export needs FFmpeg. Install it with your package manager.</li>
+</ul>
+
+<h2>Keyboard and mouse shortcuts</h2>
+
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Undo</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>Redo</td></tr>
+<tr><td><kbd>F1</kbd></td><td>Open this manual</td></tr>
+<tr><td><kbd>Del</kbd></td><td>Delete the stick, the figure, or the selected vertices</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Cancel drawing, finish a polygon, clear a multi-selection, leave Draw Mode</td></tr>
+<tr><td><kbd>Enter</kbd></td><td>Finish a polygon or multi-line, leave Draw Mode</td></tr>
+<tr><td><kbd>Space</kbd> (hold)</td><td>Drag the selected figures</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>D</kbd></td><td>Deselect pixels (Draw Mode)</td></tr>
+<tr><td><kbd>Alt</kbd>+click</td><td>Delete a vertex or point</td></tr>
+<tr><td><kbd>Shift</kbd> with Zoom View</td><td>10% steps</td></tr>
+<tr><td><kbd>Shift</kbd> with Rotate View</td><td>15 degree steps</td></tr>
+<tr><td><kbd>Shift</kbd>+click frames</td><td>Select a block of frames</td></tr>
+</table>
+
+<h2>Help menu</h2>
+
+<h3>Menu items</h3>
+<ul>
+<li><b>User manual</b>: opens this page (<kbd>F1</kbd>).</li>
+<li><b>About</b> and <b>About Qt</b>.</li>
+<li><b>Third-party notices</b>.</li>
+<li><b>Terms and Conditions</b>.</li>
+</ul>
+
+<h3>Updates</h3>
+<p>SAM checks for a new version when it starts. If there is one, it offers to open the download page.</p>
+
+<h2>Command line (samctl)</h2>
+
+<h3>What it is</h3>
+<p>The <b>samctl</b> program lets you control SAM from a terminal or a script. It connects to an open SAM window. If there is none, it starts SAM without a window, so it also works on a computer with no screen.</p>
+<p>Run <b>samctl</b> with no options to type commands. Use <b>-c "command"</b> to run one command, or give it a script file with one command on each line.</p>
+
+</main>
+</div>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  var used = {}, ol = document.createElement("ol"), ul = null, chapter = 0;
+  document.querySelectorAll("main h2, main h3").forEach(function (h) {
+    var slug = h.textContent.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "section", id = slug, n = 1;
+    while (used[id]) id = slug + "-" + (++n);
+    used[id] = 1; h.id = id;
+    var li = document.createElement("li"), a = document.createElement("a");
+    a.href = "#" + id; a.textContent = h.textContent; li.appendChild(a);
+    if (h.tagName === "H2") { ol.appendChild(li); ul = null; chapter++; }
+    else {
+      if (!ul) { ul = document.createElement("ul"); ol.lastChild.appendChild(ul); }
+      ul.appendChild(li);
+    }
+  });
+  document.querySelector("nav").appendChild(ol);
+});
+</script>
+</body>
+</html>

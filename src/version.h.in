@@ -7,4 +7,7 @@
 /** @brief The version of this build, e.g. 1.2.0: the value of VERSION in SAM.pro. */
 #define APP_VERSION \"$$VERSION\"
 
+/** @brief Debug builds only: the user manual in the source tree (SOURCE_MANUAL in SAM.pro), empty otherwise. */
+#define SOURCE_MANUAL \"$$SOURCE_MANUAL\"
+
 #endif // VERSION_H

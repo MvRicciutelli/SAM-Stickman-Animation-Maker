@@ -339,6 +339,8 @@ QMenu::indicator:checked {
     <property name="title">
      <string>Help</string>
     </property>
+    <addaction name="actionUserManual"/>
+    <addaction name="separator"/>
     <addaction name="actionAbout"/>
     <addaction name="actionAboutQt"/>
     <addaction name="actionThirdPartyNotices"/>
@@ -406,6 +408,14 @@ QMenu::indicator:checked {
   <action name="actionTerms_and_Conditions">
    <property name="text">
     <string>Terms and Conditions</string>
+   </property>
+  </action>
+  <action name="actionUserManual">
+   <property name="text">
+    <string>User manual</string>
+   </property>
+   <property name="shortcut">
+    <string>F1</string>
    </property>
   </action>
   <action name="actionAbout">
