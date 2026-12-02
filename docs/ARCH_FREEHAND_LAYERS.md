@@ -71,6 +71,9 @@ v13 files through `RejectNewerVersion()`.
 `FREEHAND_LAYERS_VERSION` went 1 to 2 (`FREEHAND_LAYERS_ORIGIN`): each layer writes `qint32` x, y of
 its origin after `mask_inverted`; format 1 reads origin 0.
 
+`FREEHAND_LAYERS_VERSION` went 2 to 3 (`FREEHAND_LAYERS_MORPH`): the morph rig follows the depth switch; see
+`ARCH_MORPH.md`.
+
 Load-time repair `FitFreehandLayersToGrid()` (after `BreakBadMasks()`): a layer partly outside the grid
 keeps the inside part (origin moved), one wholly outside becomes null; an unset grid is derived first.
 

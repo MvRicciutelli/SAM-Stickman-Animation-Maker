@@ -159,6 +159,14 @@ void Widget::on_someBtn_clicked(){
 - Layer edits need draw mode and are `BeginLayerEdit()` -> mutate -> `EndLayerEdit()`; the panel is `BuildLayerSection<Layer>()`, shared with the vector panel.
 - Smudge/blur/magnet dab through `FilterDab()`, which opens its own painter: `PaintStrokeSegment()` must not hold one open on the canvas for them. Both magnets (draw and vector) run on `MyView::magnet_timer` ticks, not mouse moves: a new held tool must clear its gesture state on every exit so `MagnetTick()` stops the timer.
 
+**Morph rig (FREEHAND)** (`docs/ARCH_MORPH.md`)
+- `StickData::morph_vertices` is in freehand GRID pixels. Only `CroppedFreehand()` and the `EnterDrawMode()` bake remap it: never add a third re-grid site without remapping the rig.
+- `parent` < own index always (one forward pass per tree walk); remove only through `RemoveMorphSubtree()`.
+- `CopyFrom()`'s `morph_vertices` line and `MorphVertex::operator==` (the skin cache key) must list every field.
+- The morph tools store no `StickData*`: the selection is `StickGraphicsItem::morph_selected`, re-checked every event; `SetMorphVertexParams()` re-reads the vertex AFTER `StoreUndo()` (the snapshot shares the `QList`).
+- Skinned pixels are painted only by `PaintFreehandLayers()` via `CachedMorphedLayer()`; `FreehandGridToScene()` is the one grid-to-scene map.
+- `DeformImage()` never writes fully transparent samples and draws moved cells AFTER the still ones, or later cells erase moved pixels; moved triangles go turned-over first, then least moved first, or a fold hides the vertex's own pixels.
+
 **Variations (stick and layer)** (`docs/ARCH_VARIATIONS.md`)
 - The live record IS the shown variation: the snapshot at `active` is `nullptr`, and empty `names` = one implicit variation (no creation site sets anything up). `VariationList` is non-copyable; copy through `CopyFrom()`.
 - Edit variations ONLY through `MyView::EditVariations()`/`EditStickVariations()` (edit on pure data, then `RestoreFrameSnapshot()` rebuilds the frame, one undo step). Never mutate a variation list on a live `StickFigure`/stick.
@@ -277,6 +285,13 @@ release/tst_characterization.exe
   slot would segfault on the dangling global. See `Restore` in `ApplyingAGradientEnablesTheStyleCheckBoxes`.
 - `QT_QPA_PLATFORM=offscreen` works but has an empty `QFontDatabase::families()`: font-dependent tests
   must skip (see `TextStickRendersTextAndPreviewSkeleton`).
+- A test that frees sticks itself (`StickFigure::DeleteStick()`, `Weld()`) must remove them from
+  `Frame::total_sticks` first, as the app paths do: the next `StoreUndo()` runs `UpdateFrameOrder()`, which
+  writes `order` into every listed stick (heap corruption that crashes a LATER slot).
+- A throwaway `MyView` replaces the global `stick_library_buffer` in its constructor and frees it in its
+  destructor: save and restore the global from a destructor (see `ViewDestructorHandlesImageStickWithoutCrash`).
+- The Debug test build run under gdb (`gdb -batch -ex run --args debug/tst_characterization.exe -o out.txt,txt`)
+  is the use-after-free check here: the Windows debug heap traps writes to freed memory. MinGW has no ASan.
 
 ## Known unresolved items
 
@@ -311,6 +326,7 @@ release/tst_characterization.exe
 - `StickGraphicsItem::onion_render` is a static shared with the `ImageExport` worker thread: an export running while onion skins render can paint a frame grey. `static thread_local` segfaulted the MinGW 11.2 test build; fix = a per-view flag on the onion render views.
 - Measured perf follow-ups not done: `UpdateBr()` mode 1 unions old+new rect so a bounding rect grows during a drag (and vector pen hover); parallel PREVIEW render in `ImageExport`. `QGraphicsScene::NoIndex` on the throwaway render scenes was measured at 6.6% and not applied.
 - A jittered brush border on a cached stick (`SyncCacheMode()`) re-randomizes only when re-rendered, not on every repaint.
+- "Paste sticks" (`MyView::PasteStickBranch()` / `GraftStickBranch()`) gives the pasted clones the source sticks' `order` and does not call `UpdateFrameOrder()`; a snapshot of that frame taken before the next `StoreUndo()` (frame copy via `ExtractFrameData()`) rebuilds `total_sticks` with one stick twice and one missing (found by `MorphRigMemorySafety`; the test walks `stick_list` instead). Not fixed: outside the morph change.
 
 ## Tooling
 

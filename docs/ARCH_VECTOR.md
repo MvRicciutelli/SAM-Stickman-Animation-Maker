@@ -226,7 +226,7 @@ mask and the undo of that delete. No counterproof was done for it.
 `MyView::vector_tool` (`VectorTool`: `VT_NONE`, `VT_PEN`, `VT_LASSO`, `VT_FILL`,
 `VT_STROKE`, `VT_TRANSFORM`, `VT_MAGNET`, `VT_SMUDGE`, `VT_FILL_STROKE` (both buckets in one click), `VT_RECT`/`VT_ELLIPSE`
 (drag a box: `VG_SHAPE` adds a closed shape at the drag threshold, one undo step, with
-`NewVectorShape()`'s Style paint, and rebuilds its anchors from the box on every move); `VT_PEN` is "vector draw mode") is modal like draw mode:
+`NewVectorShape()`'s Style paint, and rebuilds its anchors from the box on every move); `VT_PEN` is "vector draw mode"; `VT_MORPH_ADD`/`VT_MORPH_MOVE`/`VT_MORPH_EDIT` are appended and act on FREEHAND sticks, see `ARCH_MORPH.md`) is modal like draw mode:
 `VectorMousePress/Move/Release/KeyPress` run before the tool switch. **No
 `StickData*` is stored**: `VectorStick()` re-derives the current stick on every
 use (the `PolySessionStick()` rule), and gesture state is indices
@@ -317,7 +317,7 @@ empty step; release ends with `VectorEdited()` when something moved. Ctrl+press 
 are in SCREEN pixels, converted like the pick radius. ponytail: handles keep their length, so anchors pulled
 together can loop the curve; no reach circle is drawn. `VectorMagnetPullsAndPushesTheCurrentShapesAnchors`
 pins it. The step itself is `MyView::MoveCurrentShapeNodes(centre, radius_px, core, move)`, shared with the
-smudge: current visible shape, screen-pixel radius, weight `(1 - t^2)^2` beyond the `core` fraction (the
+smudge: current visible shape, screen-pixel radius, weight `(1 - t^2)^2` beyond the `core` fraction (that is `CoreFalloff()`, `morphrig.h`; the
 magnet passes 0), lazy undo, scene space through `PolygonTransform()`.
 
 **The Smudge tool** (`VT_SMUDGE`, after `VT_MAGNET`; gesture `VG_SMUDGE`) uses the FREEHAND brush: size =

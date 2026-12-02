@@ -378,6 +378,24 @@ th { background:var(--panel); }
 <li>Use masks to hide parts of a layer.</li>
 </ul>
 
+<h3>Morph vertices (bending a drawing)</h3>
+<p>Morph vertices are a small skeleton inside a freehand drawing. When you pose it in a frame, the drawing bends with it. You can build several separate skeletons in one stick. The Draw Mode tab has three buttons for them:</p>
+<ul>
+<li><b>Add morph vertices</b>: click to place a vertex that starts a new, separate skeleton. <kbd>Ctrl</kbd>+click places a vertex linked to the selected one. Click a vertex to select it, then <kbd>Ctrl</kbd>+click to branch from it.</li>
+<li><b>Move morph vertices</b>: drag a vertex to turn it around its parent. The vertices after it follow, and the drawing bends. <kbd>Ctrl</kbd>+drag moves that vertex alone.</li>
+<li><b>Edit morph vertices</b>: drag a vertex to change the resting position of the skeleton. The drawing does not bend.</li>
+</ul>
+<p>Add and Edit show the drawing unbent, so you place the vertices on the original picture. Move shows the bent drawing.</p>
+<p>Tip: if the drawing creases sharply in front of a vertex you moved far, raise that vertex's <b>Size</b>. A vertex that travels more than about two thirds of its Size folds the drawing ahead of it.</p>
+<p>For the selected vertex, the row under the buttons has <b>Weight</b> and <b>Size</b>. <b>Weight</b> is how strongly the pixels follow the vertex (the inner dashed circle). <b>Size</b> is how far its reach goes (the outer circle).</p>
+<p><kbd>Delete</kbd> removes the selected vertex and the ones after it. <kbd>Esc</kbd> leaves the tool.</p>
+<ul>
+<li>Vertices and circles show only while one of these tools is active, on the selected stick.</li>
+<li>A pose belongs to its frame. Change frames to pose the next one.</li>
+<li><b>Generate inbetweens</b> blends the poses when both frames have the same skeleton.</li>
+<li>Painting in Draw Mode paints the unbent drawing.</li>
+</ul>
+
 <h2>Vector shapes</h2>
 
 <h3>The Vector Shapes tab</h3>
