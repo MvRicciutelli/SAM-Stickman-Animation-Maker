@@ -2800,6 +2800,13 @@ private slots:
     // unconditionally, and this is where it would fault if `scene` weren't still valid.
     void ViewDestructorHandlesImageStickWithoutCrash()
     {
+        // MyView's constructor replaces the global library buffer and its destructor frees it: without
+        // this the suite's own view kept a dangling stick_library_buffer, and every later library add
+        // wrote into freed memory. Restored from a destructor, so an early return restores it too
+        struct KeepLibrary {
+            FrameData *library = stick_library_buffer;
+            ~KeepLibrary() { stick_library_buffer = library; }
+        } keep_library;
         MyView *throwaway_view = new MyView();
         throwaway_view->setScene(scene);
         throwaway_view->my_animation->scene = scene;
@@ -4884,12 +4891,15 @@ private slots:
         QCOMPARE(grandchild->ik_role, (qint32)StickData::IK_TARGET_ON);
 
         int child_idx = CurrentStickFigure()->stick_list.indexOf(child);
-        CurrentStickFigure()->DeleteStick(child_idx); // cancella il nodo di mezzo
+        // as the delete-key flow does (MyView::DeleteWholeStick()): the frame forgets the branch
+        // first, or the next StoreUndo()'s UpdateFrameOrder() writes into the freed sticks
+        CurrentFrame()->total_sticks.removeAll(child);
+        CurrentFrame()->total_sticks.removeAll(grandchild);
+        CurrentStickFigure()->DeleteStick(child_idx); // the middle node, and the grandchild with it
 
+        // the grandchild is freed with its parent: only the survivor can be read
         QCOMPARE(master->ik_role, (qint32)StickData::IK_NONE);
-        QCOMPARE(grandchild->ik_role, (qint32)StickData::IK_NONE);
         QVERIFY(master->ik_target == nullptr);
-        QVERIFY(grandchild->ik_start == nullptr);
     }
 
     // FABRIK: dragging the target with the select tool reshapes the whole chain, and
@@ -5090,6 +5100,8 @@ private slots:
 
         QList<StickData*> welded = figure->Weld(child); // assorbe il target grandchild
         QVERIFY(welded.contains(grandchild));
+        for (StickData *s : welded) // freed by Weld(): the frame must forget them (as ChopAndWeld does)
+            CurrentFrame()->total_sticks.removeAll(s);
         QCOMPARE(child->ik_role, (qint32)StickData::IK_TARGET_ON);
         QCOMPARE(master->ik_target, child);
         QCOMPARE(child->ik_start, master);
@@ -5106,7 +5118,8 @@ private slots:
         start->ik_role = StickData::IK_START;
         CommitIkChain(start, target); // catena a 2 stick: start->target
 
-        figure->Weld(start); // assorbe il target dentro lo start
+        for (StickData *s : figure->Weld(start)) // assorbe il target dentro lo start; freed sticks leave the frame
+            CurrentFrame()->total_sticks.removeAll(s);
         QCOMPARE(figure->stick_list.count(), 1);
         QCOMPARE(start->ik_role, (qint32)StickData::IK_NONE);
         QCOMPARE(start->ik_target, static_cast<StickData*>(nullptr));
@@ -11814,6 +11827,666 @@ private slots:
         MergeStickFigures(figure, figure->master_stick, branch);
         view->AddHandles(figure);
         QCOMPARE(figure->variations.names, QStringList({"Variation 1", "layer b"}));
+    }
+
+    // ---- Morph rig (morphrig.h, FREEHAND sticks): chain rules, skin, stream, tools, memory, bench ----
+private:
+    static bool Near(const QPointF &a, const QPointF &b, double tolerance = 1.5)
+    {
+        return QLineF(a, b).length() <= tolerance;
+    }
+
+    // A FREEHAND made from a drawn stick, outside draw mode: one layer on a 100x100 grid holding a
+    // horizontal red bar (grid x 5..95, y 45..55), painted 1 scene unit per grid pixel; no rig yet
+    StickData *BarFreehand(QPointF origin)
+    {
+        StickData *stick = DrawStick(origin, origin + QPointF(0, 100));
+        stick->stick_type = StickData::FREEHAND;
+        QImage image(100, 100, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter(&image).fillRect(QRect(5, 45, 90, 10), Qt::red);
+        FreehandLayer layer;
+        layer.name = "Layer 1";
+        layer.image = image;
+        stick->freehand_layers = { layer };
+        stick->freehand_grid = QSize(100, 100);
+        stick->img_w_scale = stick->img_h_scale = 1;
+        stick->img_offset = QPointF();
+        stick->img_angle_offset = 0;
+        stick->RebuildFreehandComposite();
+        stick->view->Refresh(0);
+        return stick;
+    }
+
+    // paints the whole scene once, as the canvas would (paint() of every item on the GUI thread)
+    void RenderScene()
+    {
+        QImage target(400, 300, QImage::Format_ARGB32_Premultiplied);
+        target.fill(Qt::transparent);
+        QPainter p(&target);
+        scene->render(&p);
+    }
+
+    // the vertex rig used by several slots: root -> a -> b, a -> c, and a second root
+    static QList<MorphVertex> TwoRigs()
+    {
+        auto vertex = [](QPointF at, int parent){
+            MorphVertex v;
+            v.rest = v.pos = at;
+            v.parent = parent;
+            return v;
+        };
+        return { vertex(QPointF(0, 0), -1), vertex(QPointF(10, 0), 0), vertex(QPointF(20, 0), 1),
+                 vertex(QPointF(50, 50), -1), vertex(QPointF(10, 10), 1) };
+    }
+
+private slots:
+    // The stick chain rule on vertices (StickGraphicsItem::Rotate()/Manipulate()): a dragged vertex
+    // turns about its parent at fixed length and its subtree translates (children keep their angle),
+    // Ctrl moves it alone, a root translates its whole tree and never the other rig; the rest edit
+    // moves rest and pose together; subtree removal renumbers the parents; repair and compatibility.
+    void MorphRigChainRules()
+    {
+        QList<MorphVertex> rig = TwoRigs();
+        QCOMPARE(MorphSubtree(rig, 1), QList<int>({ 1, 2, 4 }));
+        QCOMPARE(MorphSubtree(rig, 3), QList<int>({ 3 }));
+        QVERIFY(MorphSubtree(rig, 9).isEmpty());
+        QVERIFY(!MorphPosed(rig));
+
+        MoveMorphVertex(rig, 1, QPointF(0, 30), false, false); // a points down, length 10 kept
+        QVERIFY(Near(rig[1].pos, QPointF(0, 10), 1e-9));
+        QVERIFY(Near(rig[2].pos, QPointF(10, 10), 1e-9));     // translated by (-10, 10)
+        QVERIFY(Near(rig[4].pos, QPointF(0, 20), 1e-9));
+        QCOMPARE(rig[0].pos, QPointF(0, 0));
+        QCOMPARE(rig[3].pos, QPointF(50, 50));
+        QCOMPARE(rig[1].rest, QPointF(10, 0));                 // the pose leaves the rest alone
+        QVERIFY(MorphPosed(rig));
+        // a's bone turned +90 degrees about the root: T_a takes the rest point (20, 0) to (0, 20)
+        QVERIFY(Near(MorphBoneTransform(rig, 1).map(QPointF(20, 0)), QPointF(0, 20), 1e-9));
+        // b kept its direction from a: no turn, a translation
+        QVERIFY(Near(MorphBoneTransform(rig, 2).map(QPointF(20, 0)), QPointF(10, 10), 1e-9));
+
+        MoveMorphVertex(rig, 2, QPointF(30, 30), true, false); // Ctrl: b alone
+        QCOMPARE(rig[2].pos, QPointF(30, 30));
+        QVERIFY(Near(rig[1].pos, QPointF(0, 10), 1e-9));
+        MoveMorphVertex(rig, 0, QPointF(5, 5), false, false);  // the root drags its tree only
+        QVERIFY(Near(rig[1].pos, QPointF(5, 15), 1e-9));
+        QVERIFY(Near(rig[2].pos, QPointF(35, 35), 1e-9));
+        QCOMPARE(rig[3].pos, QPointF(50, 50));
+
+        QList<MorphVertex> setup = TwoRigs();
+        MoveMorphVertex(setup, 3, QPointF(60, 50), false, true); // rest edit of the second root
+        QCOMPARE(setup[3].rest, QPointF(60, 50));
+        QCOMPARE(setup[3].pos, QPointF(60, 50));
+        QVERIFY(!MorphPosed(setup));                            // an unposed rig stays unposed
+
+        RemoveMorphSubtree(rig, 1); // a, b and c go
+        QCOMPARE(rig.size(), 2);
+        QCOMPARE(rig[0].parent, -1);
+        QCOMPARE(rig[1].parent, -1);
+        QCOMPARE(rig[1].pos, QPointF(50, 50));
+        QList<MorphVertex> branches = TwoRigs();
+        RemoveMorphSubtree(branches, 3); // c (index 4, parent a = 1) keeps its parent, now at index 3
+        QCOMPARE(branches.size(), 4);
+        QCOMPARE(branches[3].parent, 1);
+        RemoveMorphSubtree(branches, 7); // out of range: nothing
+        QCOMPARE(branches.size(), 4);
+
+        QVERIFY(MorphRigsCompatible(TwoRigs(), setup));
+        QVERIFY(!MorphRigsCompatible(TwoRigs(), branches));
+        QList<MorphVertex> bad = TwoRigs();
+        bad[1].parent = 3;  // a parent after its child
+        bad[2].parent = -7;
+        bad[3].weight = 4;
+        bad[4].size = -2;
+        RepairMorphRig(bad);
+        QCOMPARE(bad[1].parent, -1);
+        QCOMPARE(bad[2].parent, -1);
+        QCOMPARE(bad[3].weight, 1.0);
+        QCOMPARE(bad[4].size, 0.0);
+    }
+
+    // The skin: an unposed rig returns the very image; a bone turned 90 degrees carries the pixels
+    // near its tip and leaves a hole where they were; zero weights move nothing even when posed; a
+    // fold keeps the most moved part on top; a squeezed band averages what it covers.
+    void MorphDeformMovesPixels()
+    {
+        QImage image(64, 64, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter(&image).fillRect(QRect(38, 28, 8, 8), Qt::red); // around the tip (42, 32)
+        MorphVertex root, tip;
+        root.rest = root.pos = QPointF(10, 32);
+        root.size = 12;
+        tip.rest = tip.pos = QPointF(42, 32);
+        tip.parent = 0;
+        tip.size = 40; // the block sits in the near-full part of the falloff (weight > 0.95)
+        QList<MorphVertex> rig = { root, tip };
+        QPoint at;
+        const QImage same = DeformImage(image, QPoint(3, 4), rig, &at);
+        QCOMPARE(same.cacheKey(), image.cacheKey());
+        QCOMPARE(at, QPoint(3, 4));
+
+        MoveMorphVertex(rig, 1, QPointF(10, 80), false, false); // the tip swings down to (10, 64)
+        QVERIFY(Near(rig[1].pos, QPointF(10, 64), 1e-9));
+        const QImage moved = DeformImage(image, QPoint(), rig, &at);
+        auto alpha = [&](const QImage &img, const QPoint &origin, QPoint grid){
+            const QPoint px = grid - origin;
+            return img.valid(px) ? qAlpha(img.pixel(px)) : 0;
+        };
+        QVERIFY(alpha(moved, at, QPoint(10, 64)) > 200); // the block landed with the tip
+        QCOMPARE(alpha(moved, at, QPoint(42, 32)), 0);   // and left its place
+        QVERIFY(moved.height() + at.y() > 64);           // the result grew past the source
+
+        rig[0].weight = rig[1].weight = 0;
+        const QImage still = DeformImage(image, QPoint(), rig, &at);
+        QCOMPARE(at, QPoint(0, 0));
+        QCOMPARE(still, image);                          // pixel for pixel
+
+        // A fold: a vertex moved 1.2 and 1.75 x its size turns the cells ahead of it over. The vertex's
+        // own pixels must stay on top in every direction (mesh order hid them moving right or down).
+        QImage ramp(256, 256, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < 256; y++)
+            for (int x = 0; x < 256; x++)
+                ramp.setPixel(x, y, qRgba(x, y, 0, 255));
+        for (double travel : {48.0, 70.0}) {
+            for (const QPointF &dir : {QPointF(1, 0), QPointF(-1, 0), QPointF(0, 1), QPointF(0, -1)}) {
+                MorphVertex v;
+                v.rest = v.pos = QPointF(128, 128);
+                v.size = 40;
+                QList<MorphVertex> fold = { v };
+                MoveMorphVertex(fold, 0, v.rest + dir * travel, true, false);
+                const QImage folded = DeformImage(ramp, QPoint(), fold, &at);
+                const QRgb landed = folded.pixel(fold[0].pos.toPoint() - at);
+                QVERIFY2(qAbs(qRed(landed) - 128) <= 3 && qAbs(qGreen(landed) - 128) <= 3,
+                         qPrintable(QString("travel %1 dir (%2, %3): shows (%4, %5)").arg(travel)
+                                    .arg(dir.x()).arg(dir.y()).arg(qRed(landed)).arg(qGreen(landed))));
+            }
+        }
+
+        // A squeeze: 4 px black and white columns, a vertex moved 0.6 x its size to the right. Output
+        // pixels 95-97 of its row each cover 3-9 source pixels, so they must average both colours; one
+        // bilinear sample per pixel drew them pure white (255, 255, 240): the jagged band.
+        QImage stripes(128, 64, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < 64; y++)
+            for (int x = 0; x < 128; x++)
+                stripes.setPixel(x, y, (x / 4) % 2 ? qRgba(255, 255, 255, 255) : qRgba(0, 0, 0, 255));
+        MorphVertex squeezer;
+        squeezer.rest = squeezer.pos = QPointF(64, 32);
+        squeezer.size = 40;
+        QList<MorphVertex> squeeze = { squeezer };
+        MoveMorphVertex(squeeze, 0, QPointF(88, 32), true, false);
+        const QImage squeezed = DeformImage(stripes, QPoint(), squeeze, &at);
+        for (int x = 95; x <= 97; x++) {
+            const int red = qRed(squeezed.pixel(QPoint(x, 32) - at));
+            QVERIFY2(red >= 30 && red <= 235, qPrintable(QString("x %1: %2").arg(x).arg(red)));
+        }
+    }
+
+    // The rig is a property of the stick: the FREEHAND trailer (FREEHAND_LAYERS_MORPH) streams it,
+    // cropped with the layers; Clone()/CopyFrom() copy it; a format-2 trailer loads with no rig; a
+    // bad parent from a file becomes a root; inbetweens blend identical rigs.
+    void MorphRigRoundTrip()
+    {
+        StickData source;
+        source.stick_type = StickData::FREEHAND;
+        source.my_line = QLineF(20, 20, 20, 60);
+        QImage image(10, 10, QImage::Format_ARGB32);
+        image.fill(Qt::transparent);
+        QPainter(&image).fillRect(QRect(2, 3, 4, 5), Qt::blue); // the crop moves the grid by (2, 3)
+        FreehandLayer layer;
+        layer.image = image;
+        source.freehand_layers = { layer };
+        source.RebuildFreehandComposite();
+        source.morph_vertices = TwoRigs();
+        source.morph_vertices[2].pos = QPointF(25, 5);
+        source.morph_vertices[4].weight = 0.25;
+        source.morph_vertices[4].size = 7;
+
+        QByteArray bytes;
+        {
+            QDataStream out(&bytes, QIODevice::WriteOnly);
+            out << source;
+        }
+        StickData loaded;
+        {
+            QDataStream in(&bytes, QIODevice::ReadOnly);
+            in >> loaded;
+            QCOMPARE(in.status(), QDataStream::Ok);
+            QVERIFY(in.atEnd());
+        }
+        const QList<MorphVertex> cropped = source.CroppedFreehand().morph_vertices;
+        QCOMPARE(loaded.morph_vertices, cropped);
+        QCOMPARE(cropped[0].rest, QPointF(-2, -3)); // it rides its pixels
+        QCOMPARE(loaded.morph_vertices[4].weight, 0.25);
+        StickData *copy = source.Clone();
+        QCOMPARE(copy->morph_vertices, source.morph_vertices);
+        delete copy;
+        StickData copied;
+        copied.CopyFrom(source);
+        QCOMPARE(copied.morph_vertices, source.morph_vertices);
+        StickData applied;
+        applied.CopyFrom(source);
+        applied.CropFreehandLayers();
+        QCOMPARE(applied.morph_vertices, cropped);
+
+        // a format-2 trailer (no rig): a v14 record with an empty rig ends with the rig count, and its
+        // trailer starts after the "no composite" pair (0, -1)
+        StickData old;
+        old.CopyFrom(source);
+        old.morph_vertices.clear();
+        old.version = 14;
+        QByteArray old_bytes;
+        {
+            QDataStream out(&old_bytes, QIODevice::WriteOnly);
+            out << old;
+        }
+        const QByteArray head = QByteArray::fromHex("00000000ffffffff00000003");
+        const int at = old_bytes.indexOf(head);
+        QVERIFY(at >= 0);
+        QCOMPARE(old_bytes.lastIndexOf(head), at);
+        old_bytes[at + head.size() - 1] = char(StickData::FREEHAND_LAYERS_ORIGIN);
+        old_bytes.chop(4);
+        StickData old_loaded;
+        {
+            QDataStream in(&old_bytes, QIODevice::ReadOnly);
+            in >> old_loaded;
+            QCOMPARE(in.status(), QDataStream::Ok);
+            QVERIFY(in.atEnd());
+        }
+        QVERIFY(old_loaded.morph_vertices.isEmpty());
+        QCOMPARE(old_loaded.freehand_layers.size(), 1);
+
+        // a corrupt parent is repaired on load
+        StickData corrupt;
+        corrupt.CopyFrom(source);
+        corrupt.morph_vertices[1].parent = 4;
+        QByteArray corrupt_bytes;
+        {
+            QDataStream out(&corrupt_bytes, QIODevice::WriteOnly);
+            out << corrupt;
+        }
+        StickData repaired;
+        {
+            QDataStream in(&corrupt_bytes, QIODevice::ReadOnly);
+            in >> repaired;
+        }
+        QCOMPARE(repaired.morph_vertices[1].parent, -1);
+
+        // inbetweens: identical trees blend linearly, others keep the base frame's rig
+        StickData end;
+        end.CopyFrom(source);
+        end.morph_vertices[2].pos = QPointF(45, 5);
+        StickData mid;
+        mid.CopyFrom(source);
+        InterpolateStickData(mid, source, end, 0.5f);
+        QCOMPARE(mid.morph_vertices[2].pos, QPointF(35, 5));
+        end.morph_vertices.removeLast();
+        StickData kept;
+        kept.CopyFrom(source);
+        InterpolateStickData(kept, source, end, 0.5f);
+        QCOMPARE(kept.morph_vertices, source.morph_vertices);
+    }
+
+    // The three tools through real mouse events on the canvas: Add starts a new rig and Ctrl builds
+    // a chain from the selected vertex (rest view, one undo step per vertex); Edit moves the rest setup without posing; Move
+    // turns a vertex about its parent (chain follows, pixels deform), Ctrl moves it alone; the
+    // weight/size edit is one step; Delete takes the subtree; undo brings it back; Esc leaves.
+    void MorphToolsViaRealMouseEvents()
+    {
+        AddFrame();
+        view->resize(800, 600);
+        StickData *stick = BarFreehand(QPointF(300, 150));
+        view->ClearUndo();
+        const QTransform to_scene = stick->view->FreehandGridToScene();
+        auto at = [&](const QPointF &grid){ return view->mapFromScene(to_scene.map(grid)); };
+        auto click = [&](const QPointF &grid, Qt::KeyboardModifiers mods = Qt::NoModifier){
+            QTest::mousePress(view->viewport(), Qt::LeftButton, mods, at(grid));
+            QTest::mouseRelease(view->viewport(), Qt::LeftButton, mods, at(grid));
+        };
+        auto drag = [&](const QPointF &from, const QPointF &to, Qt::KeyboardModifiers mods = Qt::NoModifier){
+            QTest::mousePress(view->viewport(), Qt::LeftButton, mods, at(from));
+            for (int k = 1; k <= 4; k++) {
+                const QPoint p = at(from + (to - from) * k / 4.0);
+                QMouseEvent move(QEvent::MouseMove, QPointF(p), QPointF(view->viewport()->mapToGlobal(p)),
+                                 Qt::NoButton, Qt::LeftButton, mods);
+                QApplication::sendEvent(view->viewport(), &move);
+            }
+            QTest::mouseRelease(view->viewport(), Qt::LeftButton, mods, at(to));
+        };
+        auto rig = [this]() -> const QList<MorphVertex> & { return view->MorphStick()->morph_vertices; };
+
+        view->SetVectorTool(MyView::VT_MORPH_ADD);
+        QCOMPARE(view->vector_tool, int(MyView::VT_MORPH_ADD));
+        QVERIFY(stick->view->MorphRestView());
+        click(QPointF(10, 50));
+        click(QPointF(50, 50), Qt::ControlModifier); // Ctrl: continues the chain from the selected one
+        click(QPointF(90, 50), Qt::ControlModifier);
+        click(QPointF(50, 90)); // a plain click: a second rig
+        QCOMPARE(rig().size(), 4);
+        QCOMPARE(rig()[0].parent, -1);
+        QCOMPARE(rig()[1].parent, 0);
+        QCOMPARE(rig()[2].parent, 1);
+        QCOMPARE(rig()[3].parent, -1);
+        QVERIFY(Near(rig()[2].rest, QPointF(90, 50)));
+        QCOMPARE(view->undo_stack.count(), 4);
+        click(QPointF(50, 50)); // on a vertex: picks it, adds nothing
+        QCOMPARE(rig().size(), 4);
+        QCOMPARE(stick->view->morph_selected, 1);
+        QCOMPARE(view->undo_stack.count(), 4);
+        RenderScene();
+
+        view->SetVectorTool(MyView::VT_MORPH_EDIT);
+        drag(QPointF(90, 50), QPointF(50, 0)); // the chain rule on the rest setup: b turns about a, length 40
+        QVERIFY(Near(rig()[2].rest, QPointF(50, 10)));
+        QVERIFY(!MorphPosed(rig()));            // no pose appears
+        QCOMPARE(view->undo_stack.count(), 5);
+        drag(QPointF(50, 10), QPointF(80, 50), Qt::ControlModifier); // Ctrl: b alone, anywhere
+        QVERIFY(Near(rig()[2].rest, QPointF(80, 50)));
+        QVERIFY(Near(rig()[1].rest, QPointF(50, 50)));
+        QVERIFY(!MorphPosed(rig()));
+        QCOMPARE(view->undo_stack.count(), 6);
+
+        view->SetVectorTool(MyView::VT_MORPH_MOVE);
+        QVERIFY(!view->MorphStick()->view->MorphRestView());
+        drag(QPointF(80, 50), QPointF(50, 95)); // turns about (50, 50): length 30 kept
+        QVERIFY(Near(rig()[2].pos, QPointF(50, 80)));
+        QVERIFY(Near(rig()[2].rest, QPointF(80, 50)));
+        QCOMPARE(view->undo_stack.count(), 7);
+        // the pixels near the turned tip follow it (straight from the view's skin cache)
+        RenderScene();
+        StickGraphicsItem *item = view->MorphStick()->view;
+        QCOMPARE(item->morph_cache.size(), 1);
+        const auto &skin = item->morph_cache[0];
+        const QPoint below = QPoint(50, 77) - skin.origin;
+        QVERIFY(skin.image.valid(below) && qAlpha(skin.image.pixel(below)) > 0);
+        drag(QPointF(50, 50), QPointF(45, 45), Qt::ControlModifier); // a alone
+        QVERIFY(Near(rig()[1].pos, QPointF(45, 45)));
+        QVERIFY(Near(rig()[2].pos, QPointF(50, 80)));
+        QCOMPARE(view->undo_stack.count(), 8);
+
+        view->SelectMorphVertex(2);
+        QVERIFY(view->SetMorphVertexParams(50, 30));
+        QVERIFY(view->SetMorphVertexParams(60, 30)); // joins the same step
+        QVERIFY(!view->SetMorphVertexParams(60, 30)); // nothing changed
+        QCOMPARE(view->undo_stack.count(), 9);
+        QCOMPARE(rig()[2].weight, 0.6);
+        QCOMPARE(rig()[2].size, 30.0);
+
+        click(QPointF(45, 45)); // pick a (posed position)
+        QCOMPARE(view->MorphStick()->view->morph_selected, 1);
+        QTest::keyClick(view, Qt::Key_Delete);
+        QCOMPARE(rig().size(), 2); // a and b went; the second rig is now index 1
+        QCOMPARE(rig()[1].parent, -1);
+        QCOMPARE(view->undo_stack.count(), 10);
+        view->Undo(); // the frame is rebuilt: everything is read afresh through MorphStick()
+        QCOMPARE(view->vector_tool, int(MyView::VT_MORPH_MOVE));
+        QCOMPARE(rig().size(), 4);
+        RenderScene();
+
+        QTest::keyClick(view, Qt::Key_Escape);
+        QCOMPARE(view->vector_tool, int(MyView::VT_NONE));
+        QVERIFY(!view->MorphStick()->view->MorphOverlayShown());
+    }
+
+    // No loose ends, no dangling references: rigs copied through every copy path are equal and
+    // independent; deleting the vertex, the figure or the frame, or undoing under a gesture with a
+    // morph tool active, leaves the next events, keys and paints safe; the scene item count and the
+    // skin cache come back to where they were.
+    void MorphRigMemorySafety()
+    {
+        // a canvas tool armed by an earlier slot would take the clicks that find no morph stick
+        view->SetTool(NOTOOL);
+        AddFrame();
+        view->resize(800, 600);
+        StickData *stick = BarFreehand(QPointF(300, 150));
+        stick->morph_vertices = TwoRigs();
+        for (MorphVertex &v : stick->morph_vertices) {
+            v.rest += QPointF(30, 40);
+            v.pos = v.rest;
+        }
+        stick->morph_vertices[2].pos += QPointF(0, 15); // posed
+        const QList<MorphVertex> original = stick->morph_vertices;
+
+        // stick branch copy/paste
+        view->my_animation->UpdateSelection(stick);
+        QVERIFY(view->CopyStickBranch().isEmpty());
+        QVERIFY(view->PasteStickBranch().isEmpty());
+        StickData *pasted = CurrentStickFigure()->current_stick;
+        QVERIFY(pasted != nullptr);
+        QCOMPARE(pasted->morph_vertices, original);
+        pasted->morph_vertices[0].pos = QPointF(-99, -99);
+        StickData *live = nullptr;
+        for (StickData *s : CurrentFrame()->total_sticks)
+            if (s->stick_type == StickData::FREEHAND && s != pasted)
+                live = s;
+        QVERIFY(live != nullptr);
+        QCOMPARE(live->morph_vertices, original); // the paste does not share storage that writes back
+
+        // frame copy/paste, then delete the pasted frame
+        const int index = CurrentFrame()->frame_number;
+        FrameData *buffer = ExtractFrameData(*CurrentFrame());
+        view->InsertFrames(index + 1, { buffer->Clone() });
+        Frame *copy_frame = view->my_animation->frame_list[index + 1];
+        int rigs = 0;
+        StickData cropped_source;
+        cropped_source.CopyFrom(*stick);
+        const QList<MorphVertex> cropped = cropped_source.CroppedFreehand().morph_vertices; // written cropped
+        // stick_list, not total_sticks: "Paste sticks" leaves the pasted clones' order equal to the
+        // originals' (no UpdateFrameOrder()), so a rebuilt total_sticks can miss one of them
+        for (StickFigure *figure : copy_frame->stick_figures)
+            for (StickData *s : figure->stick_list)
+                if (s->stick_type == StickData::FREEHAND && (s->morph_vertices == original || s->morph_vertices == cropped)) {
+                    s->morph_vertices.clear(); // editing the copy...
+                    rigs++;
+                }
+        QVERIFY(rigs >= 1);
+        QVERIFY(view->DeleteFrames(index + 1, 1));
+        view->MoveToFrame(view->my_animation->frame_list[index]);
+        bool found = false;
+        for (StickFigure *figure : CurrentFrame()->stick_figures)
+            for (StickData *s : figure->stick_list)
+                found = found || s->morph_vertices == original; // ...left the source frame's alone
+        QVERIFY(found);
+        delete buffer;
+
+        // the library copy is cropped, its rig with it
+        live = view->MorphStick() ? view->MorphStick() : live;
+        view->my_animation->UpdateSelection(live);
+        StickFigure *library = view->AddStickFigureToLibrary("morph rig");
+        QVERIFY(library != nullptr);
+        bool library_rig = false;
+        for (StickData *s : library->stick_list)
+            library_rig = library_rig || (s->stick_type == StickData::FREEHAND && s->morph_vertices.size() == original.size());
+        QVERIFY(library_rig);
+
+        // loose ends, on a fresh frame (no pasted clones): create -> pose -> delete -> undo leaves the
+        // scene as it was
+        AddFrame();
+        StickData *rigged = BarFreehand(QPointF(300, 150));
+        rigged->morph_vertices = original;
+        view->my_animation->UpdateSelection(rigged);
+        view->SetVectorTool(MyView::VT_MORPH_MOVE);
+        QCOMPARE(view->vector_tool, int(MyView::VT_MORPH_MOVE));
+        // the baseline after one neutral restore: the DrawStick() fixture adds handles the app's own
+        // AddHandles() (run by every restore) does not, so only restored scenes compare
+        view->StoreUndo();
+        view->Undo();
+        RenderScene();
+        const int items = scene->items().size();
+        view->MorphStick()->view->morph_selected = 1;
+        QVERIFY(view->DeleteSelectedMorphVertex());
+        RenderScene();
+        view->Undo();
+        RenderScene();
+        QCOMPARE(scene->items().size(), items);
+        QCOMPARE(view->MorphStick()->morph_vertices, original);
+        QVERIFY(view->MorphStick()->view->morph_cache.size() <= 1);
+        view->MorphStick()->morph_vertices.clear(); // no rig: the skin cache empties at the next paint
+        view->MorphStick()->view->Refresh(0);
+        RenderScene();
+        QVERIFY(view->MorphStick()->view->morph_cache.isEmpty());
+        view->Undo();
+        view->Redo();
+
+        // a gesture whose vertex is undone away under it: the next events and paint stay safe
+        StickData *s = view->MorphStick();
+        QVERIFY(s != nullptr);
+        s->morph_vertices = original;
+        const QTransform to_scene = s->view->FreehandGridToScene();
+        const QPoint on_b = view->mapFromScene(to_scene.map(original[2].pos));
+        QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, on_b); // picks b: a gesture is on
+        view->Undo(); // the frame is rebuilt mid-gesture, back to before the freehand was drawn
+        QTest::mouseMove(view->viewport(), on_b + QPoint(20, 20));
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, on_b + QPoint(20, 20));
+        RenderScene();
+        view->Redo(); // back to the freehand (the move found no vertex to drag, or its own step was undone)
+        RenderScene();
+        StickData *now = view->MorphStick();
+        QVERIFY(now != nullptr);
+        QVERIFY(now->view->morph_selected >= -1 && now->view->morph_selected < now->morph_vertices.size());
+        // Delete with a vertex selected: the morph tool takes the key (b has no children)
+        now->morph_vertices = original;
+        view->SelectMorphVertex(2);
+        QTest::keyClick(view, Qt::Key_Delete);
+        QCOMPARE(view->MorphStick()->morph_vertices.size(), original.size() - 1);
+        RenderScene();
+
+        // the layer goes (the layer delete as the app runs it: its row selected, another layer kept)
+        // with the tool on and a vertex selected: the next press finds no morph stick and leaves
+        StickFigure *doomed = CurrentStickFigure();
+        view->SelectMorphVertex(1);
+        AddStick();
+        view->my_animation->UpdateSelection(doomed);
+        QCOMPARE(view->vector_tool, int(MyView::VT_MORPH_MOVE));
+        my_stick_figure_widget_list->clearSelection();
+        doomed->linked_item->setSelected(true);
+        view->DeleteStickFigure();
+        QCOMPARE(CurrentFrame()->stick_figures.count(), 1);
+        QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, on_b);
+        QTest::mouseMove(view->viewport(), on_b + QPoint(5, 5));
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, on_b + QPoint(5, 5));
+        QCOMPARE(view->vector_tool, int(MyView::VT_NONE));
+        RenderScene();
+
+        // a frame with a rig, the tool on and a vertex selected is deleted: the next press and paint are safe
+        AddFrame();
+        StickData *other = BarFreehand(QPointF(300, 150));
+        other->morph_vertices = original;
+        view->SetVectorTool(MyView::VT_MORPH_MOVE);
+        QCOMPARE(view->vector_tool, int(MyView::VT_MORPH_MOVE));
+        view->SelectMorphVertex(2);
+        QVERIFY(view->DeleteFrames(CurrentFrame()->frame_number, 1));
+        QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, on_b);
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, on_b);
+        RenderScene();
+        if (StickData *left = view->MorphStick())
+            QVERIFY(left->view->morph_selected < left->morph_vertices.size());
+        view->ExitVectorMode();
+        view->MoveToFrame(view->my_animation->frame_list.last());
+        view->SetTool(NOTOOL);
+    }
+
+    // ---- Morph benchmarks: print BENCH lines, assert nothing about absolute times ----
+    void BenchMorphDrag()
+    {
+        AddFrame();
+        view->resize(800, 600);
+        StickData *stick = DrawStick(QPointF(960, 100), QPointF(960, 200));
+        stick->stick_type = StickData::FREEHAND;
+        const QSize grid(1920, 1080);
+        QList<FreehandLayer> layers;
+        for (int l = 0; l < 3; l++) {
+            QImage image(grid, QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            QPainter p(&image);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setBrush(QColor(60 * l, 120, 200 - 50 * l));
+            p.setPen(Qt::NoPen);
+            p.drawEllipse(QRectF(200 + 300 * l, 250, 900, 500)); // about a third of the grid each
+            FreehandLayer layer;
+            layer.image = image;
+            layers << layer;
+        }
+        stick->freehand_layers = layers;
+        stick->freehand_grid = grid;
+        stick->img_w_scale = stick->img_h_scale = 19.2f; // 1920 scene units wide, 1 per grid pixel
+        stick->img_offset = QPointF();
+        stick->img_angle_offset = 0;
+        stick->RebuildFreehandComposite();
+        for (int i = 0; i < 10; i++) { // a chain across the drawing
+            MorphVertex v;
+            v.rest = v.pos = QPointF(300 + 140 * i, 500);
+            v.parent = i - 1;
+            v.size = 120;
+            stick->morph_vertices << v;
+        }
+        stick->view->Refresh(0);
+        QImage target(1920, 1080, QImage::Format_ARGB32_Premultiplied);
+        const int steps = 100;
+        QElapsedTimer timer;
+        qint64 skin_ns = 0, render_ns = 0;
+        QVector<MorphSkin> skins(stick->freehand_layers.size()); // kept across the drag, as the view keeps them
+        for (int k = 0; k < steps; k++) {
+            const QPointF pivot = stick->morph_vertices[4].pos;
+            const double turn = 0.4 * std::sin(k * 0.1);
+            MoveMorphVertex(stick->morph_vertices, 5, pivot + QPointF(140 * std::cos(turn), 140 * std::sin(turn)), false, false);
+            timer.start();
+            for (int l = 0; l < stick->freehand_layers.size(); l++) {
+                QPoint at;
+                const FreehandLayer &layer = stick->freehand_layers[l];
+                DeformImage(layer.image, layer.origin, stick->morph_vertices, &at, &skins[l]);
+            }
+            skin_ns += timer.nsecsElapsed();
+            stick->view->Refresh(1);
+            timer.start();
+            target.fill(Qt::transparent);
+            QPainter p(&target);
+            scene->render(&p, QRectF(target.rect()), stick->view->boundingRect());
+            p.end();
+            render_ns += timer.nsecsElapsed();
+        }
+        qint64 cache_bytes = 0;
+        for (const auto &entry : stick->view->morph_cache)
+            cache_bytes += entry.image.sizeInBytes();
+        QWARN(qPrintable(QString("BENCH morph drag: 3 layers %1x%2, 10 vertices, %3 steps: skin %4 ms/step, render %5 ms/step, cache %6 KB in %7 entries")
+                         .arg(grid.width()).arg(grid.height()).arg(steps)
+                         .arg(skin_ns / 1e6 / steps, 0, 'f', 2).arg(render_ns / 1e6 / steps, 0, 'f', 2)
+                         .arg(cache_bytes / 1024).arg(stick->view->morph_cache.size())));
+        QVERIFY(stick->view->morph_cache.size() <= stick->freehand_layers.size());
+        view->SetTool(NOTOOL);
+    }
+
+    void MemBenchMorph()
+    {
+        AddFrame();
+        view->resize(800, 600);
+        StickData *stick = BarFreehand(QPointF(300, 150));
+        stick->morph_vertices = TwoRigs();
+        for (MorphVertex &v : stick->morph_vertices) {
+            v.rest = v.pos = v.rest + QPointF(30, 40);
+            v.size = 30;
+        }
+        view->my_animation->UpdateSelection(stick);
+        view->SetVectorTool(MyView::VT_MORPH_MOVE);
+        const qint64 base = BenchPrivateBytes();
+        for (int k = 0; k < 200; k++) {
+            view->StoreUndo();
+            StickData *s = view->MorphStick();
+            MoveMorphVertex(s->morph_vertices, 2, s->morph_vertices[1].pos + QPointF(10 * std::cos(k * 0.05), 10 * std::sin(k * 0.05)), false, false);
+            s->view->Refresh(1);
+            RenderScene();
+            if (k % 10 == 9)
+                view->Undo();
+        }
+        StickData *s = view->MorphStick();
+        qint64 cache_bytes = 0;
+        for (const auto &entry : s->view->morph_cache)
+            cache_bytes += entry.image.sizeInBytes();
+        QWARN(qPrintable(QString("BENCH morph memory: 200 pose steps + 20 undos: proc=+%1 KB, cache %2 KB in %3 entries")
+                         .arg((BenchPrivateBytes() - base) / 1024).arg(cache_bytes / 1024).arg(s->view->morph_cache.size())));
+        QVERIFY(s->view->morph_cache.size() <= s->freehand_layers.size());
+        view->ExitVectorMode();
+        view->SetTool(NOTOOL);
     }
 };
 
