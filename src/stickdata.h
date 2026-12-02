@@ -14,6 +14,7 @@
 #include <QStringList>
 #include <QTransform>
 #include <vectorshape.h> // VectorShape: the shape layers of a VECTOR stick
+#include <morphrig.h>    // MorphVertex: the morph rig of a FREEHAND stick
 #include <variations.h>  // VariationList: the stick's named alternatives
 
 class StickGraphicsItem; // defined in stick.h; forward-declared to avoid a header cycle
@@ -268,11 +269,12 @@ public:
     /// The formats of a FREEHAND stick's layer list (record version 12 on), named like
     /// VectorShapesFormat: the gates compare against these names.
     enum FreehandLayersFormat : qint32 {
-        FREEHAND_LAYERS_BASE = 1,  ///< image, name, visibility, depth offset, mask, inversion; then the depth switch
-        FREEHAND_LAYERS_ORIGIN = 2 ///< + each layer's origin on the grid (qint32 x, y) after its inversion
+        FREEHAND_LAYERS_BASE = 1,   ///< image, name, visibility, depth offset, mask, inversion; then the depth switch
+        FREEHAND_LAYERS_ORIGIN = 2, ///< + each layer's origin on the grid (qint32 x, y) after its inversion
+        FREEHAND_LAYERS_MORPH = 3   ///< + the morph rig after the depth switch (morph_vertices)
     };
     /// Format of a FREEHAND stick's layer list, written at its head.
-    static constexpr qint32 FREEHAND_LAYERS_VERSION = FREEHAND_LAYERS_ORIGIN;
+    static constexpr qint32 FREEHAND_LAYERS_VERSION = FREEHAND_LAYERS_MORPH;
     qint32 version = CURRENT_VERSION; ///< serialization format version of this record; 2 adds the
                                      ///< IK fields below, 3 adds TEXT's text_v_stretch, 4 adds
                                      ///< brush_follows_stick, 5 adds texture_tiled, 6 adds
@@ -531,6 +533,15 @@ public:
     QSize freehand_grid;
 
     /**
+     * @brief FREEHAND only: the morph rig, any number of trees (MorphVertex, grid pixels).
+     *
+     * Posing it deforms every layer when painted (StickGraphicsItem::PaintFreehandLayers()); the
+     * layers themselves stay the rest drawing. A property of the stick like the layers: copied by
+     * CopyFrom(), cropped with them (CroppedFreehand()), re-gridded by MyView::EnterDrawMode().
+     */
+    QList<MorphVertex> morph_vertices;
+
+    /**
      * @brief freehand_grid, or while it is unset the composite's size, else the layers' joint
      *        extent from (0,0). Empty when there is nothing at all.
      */
@@ -574,6 +585,7 @@ public:
         QPointF img_offset;           ///< the placement that keeps every pixel where it was drawn
         float img_w_scale = 1;        ///< likewise
         float img_h_scale = 1;        ///< likewise
+        QList<MorphVertex> morph_vertices; ///< the rig moved with the grid, so it stays on its pixels
     };
 
     /**

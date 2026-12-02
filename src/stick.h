@@ -97,6 +97,13 @@ public:
     QImage OnionGreyImg();
 
     /**
+     * @brief FREEHAND: where a grid pixel is painted, the same chain paint() applies (grid -> painted
+     *        size, img_offset, img_angle_offset, the stick's frame).
+     * @return grid pixels -> scene; the identity when there is no usable image.
+     */
+    QTransform FreehandGridToScene() const;
+
+    /**
      * @brief Paints the stick according to its StickData (type, pen, brush, image).
      */
     void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *widget);
@@ -442,6 +449,7 @@ public:
 
     // ------- VECTOR UI-only state, same rules as the POLYGON state above ---------------
     QSet<QPair<int,int>> selected_vector_nodes; ///< (shape, node) picked with Ctrl or the lasso; drawn orange, handles shown
+    int morph_selected = -1; ///< FREEHAND: the selected morph vertex (index into StickData::morph_vertices), -1 none; drawn orange
     int vector_active_shape = -1;     ///< shape being drawn by MyView's vector mode (its handles show), -1 when none
     bool vector_preview_active = false; ///< true while the next segment follows the mouse in vector mode
     QPointF vector_preview_point;     ///< the cursor end of that segment, SCENE coordinates
@@ -519,6 +527,38 @@ public:
      *        chain changed. A layer with no mask is returned as it is, with no copy.
      */
     QImage CachedFreehandLayer(int index);
+
+    /// @brief One layer (or, at index -1, the composite) deformed by the morph rig, keyed by every input
+    ///        DeformImage() reads: the source's cacheKey() and origin, and the whole rig by value.
+    struct MorphLayerCache {
+        QImage image;
+        QPoint origin;               ///< where image's top-left sits on the grid
+        qint64 source_key = 0;
+        QPoint source_origin;
+        QList<MorphVertex> rig;
+        MorphSkin skin;              ///< the pose-independent part, reused by every pose of a drag
+    };
+    QHash<int, MorphLayerCache> morph_cache; ///< per layer index; freed when the view leaves its scene
+
+    /**
+     * @brief DeformImage() of @p source (placed at @p origin), reused while neither it nor the rig changed.
+     * @param index the layer index the entry is kept under.
+     * @param out_origin receives where the result sits on the grid.
+     */
+    QImage CachedMorphedLayer(int index, const QImage &source, const QPoint &origin, QPoint *out_origin);
+
+    /// @brief True while this stick shows its rest drawing and rig: a morph setup tool (add, edit) is on it.
+    bool MorphRestView() const;
+
+    /// @brief True while a morph tool is active on this stick (live canvas, GUI thread): the rig overlay shows.
+    bool MorphOverlayShown() const;
+
+    /**
+     * @brief Draws the morph rig: 1 px bones, 1 px influence circles (size, size x weight) and the
+     *        vertex squares, at the rest or posed positions as the view shows them.
+     * @param painter the painter, in scene coordinates.
+     */
+    void PaintMorphOverlay(QPainter *painter);
 
     /**
      * @brief The active layer of the freehand being painted: MyView's working canvas, cut by the

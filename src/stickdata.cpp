@@ -330,6 +330,7 @@ void StickData::CopyFrom(const StickData &source)
     vector_depth_enabled = source.vector_depth_enabled;
     freehand_layers = source.freehand_layers;
     freehand_grid = source.freehand_grid;
+    morph_vertices = source.morph_vertices;
     text = source.text;
     text_font = source.text_font;
     text_align = source.text_align;
@@ -674,6 +675,7 @@ StickData::FreehandCrop StickData::CroppedFreehand() const
     crop.img_offset = img_offset;
     crop.img_w_scale = img_w_scale;
     crop.img_h_scale = img_h_scale;
+    crop.morph_vertices = morph_vertices;
     if (crop.grid.isEmpty())
         return crop;
     QRect used;
@@ -690,6 +692,10 @@ StickData::FreehandCrop StickData::CroppedFreehand() const
     for (FreehandLayer &layer : crop.layers)
         if (!layer.image.isNull())
             layer.origin -= used.topLeft();
+    for (MorphVertex &v : crop.morph_vertices) { // the rig rides its pixels
+        v.rest -= used.topLeft();
+        v.pos -= used.topLeft();
+    }
     crop.grid = used.size();
     const double len = my_line.length();
     const int old_max = qMax(old_grid.width(), old_grid.height());
@@ -713,6 +719,7 @@ void StickData::CropFreehandLayers()
     const FreehandCrop crop = CroppedFreehand();
     freehand_layers = crop.layers;
     freehand_grid = crop.grid;
+    morph_vertices = crop.morph_vertices;
     img_offset = crop.img_offset;
     img_w_scale = crop.img_w_scale;
     img_h_scale = crop.img_h_scale;
@@ -1341,6 +1348,20 @@ void InterpolateStickData(StickData &target, const StickData &start, const Stick
             shape.depth_offset = Mix(a.depth_offset, b.depth_offset, t);
         }
     }
+    // morph rig: the same linear rule as the stick's own points, only between identical trees
+    // (same count, same parents); otherwise the base frame's rig stays
+    if (MorphRigsCompatible(start.morph_vertices, end.morph_vertices)
+            && MorphRigsCompatible(target.morph_vertices, start.morph_vertices)) {
+        for (int i = 0; i < target.morph_vertices.size(); i++) {
+            MorphVertex &v = target.morph_vertices[i];
+            const MorphVertex &a = start.morph_vertices[i];
+            const MorphVertex &b = end.morph_vertices[i];
+            v.rest = MixPoint(a.rest, b.rest, t);
+            v.pos = MixPoint(a.pos, b.pos, t);
+            v.weight = Mix(a.weight, b.weight, t);
+            v.size = Mix(a.size, b.size, t);
+        }
+    }
 }
 
 /**
@@ -1477,10 +1498,12 @@ static void ReadVectorShapes(QDataStream &stream, StickData &stick_data)
 /// @details A FREEHAND stick's layers (record v12 on): their own format version, the count, then
 /// per layer the image (through the image table, so a .sam v3 stores a repeated one once), name,
 /// visibility, depth offset, mask, inversion and (FREEHAND_LAYERS_ORIGIN) its origin on the grid;
-/// the per-layer depth switch after the last one. An empty list is written as such: the reader then
-/// rebuilds one layer from the composite (EnsureFreehandLayers()).
+/// the per-layer depth switch after the last one, then (FREEHAND_LAYERS_MORPH) the morph rig. An empty
+/// list is written as such: the reader then rebuilds one layer from the composite (EnsureFreehandLayers()).
 /// @param layers the list to write: the stick's own, or its cropped copy (StickData::CroppedFreehand()).
-static void WriteFreehandLayers(QDataStream &stream, const QList<FreehandLayer> &layers, bool depth_enabled)
+/// @param rig the rig on the same grid as @p layers (the cropped copy's when they are cropped).
+static void WriteFreehandLayers(QDataStream &stream, const QList<FreehandLayer> &layers, bool depth_enabled,
+                                const QList<MorphVertex> &rig)
 {
     stream << StickData::FREEHAND_LAYERS_VERSION;
     stream << (qint32)layers.size();
@@ -1491,6 +1514,11 @@ static void WriteFreehandLayers(QDataStream &stream, const QList<FreehandLayer> 
         stream << (qint32)layer.origin.x() << (qint32)layer.origin.y();
     }
     stream << depth_enabled;
+    stream << (qint32)rig.size();
+    for (const MorphVertex &v : rig) {
+        stream << (double)v.rest.x() << (double)v.rest.y() << (double)v.pos.x() << (double)v.pos.y();
+        stream << v.parent << (double)v.weight << (double)v.size;
+    }
 }
 
 /// Load-time repair: every layer must lie inside the grid (the composite, the masks and the crop
@@ -1547,6 +1575,23 @@ static void ReadFreehandLayers(QDataStream &stream, StickData &stick_data)
         layers.append(layer);
     }
     stream >> stick_data.vector_depth_enabled;
+    if (format >= StickData::FREEHAND_LAYERS_MORPH) {
+        qint32 rig_count = 0;
+        stream >> rig_count;
+        if (stream.status() == QDataStream::Ok && rig_count >= 0 && rig_count <= 100000) {
+            for (qint32 i = 0; i < rig_count; i++) {
+                double rx = 0, ry = 0, px = 0, py = 0;
+                MorphVertex v;
+                stream >> rx >> ry >> px >> py >> v.parent >> v.weight >> v.size;
+                if (stream.status() != QDataStream::Ok)
+                    break; // truncated file: no vertices made up from data that is not there
+                v.rest = QPointF(rx, ry);
+                v.pos = QPointF(px, py);
+                stick_data.morph_vertices.append(v);
+            }
+        }
+        RepairMorphRig(stick_data.morph_vertices);
+    }
     BreakBadMasks(layers); // as ReadVectorShapes() does
     FitFreehandLayersToGrid(stick_data);
 }
@@ -1680,7 +1725,8 @@ QDataStream &operator<<(QDataStream &stream, const StickData &stick_data)
             WriteVectorShapes(stream, stick_data); // the type exists from v11 on
         if (stick_data.stick_type == StickData::FREEHAND && stick_data.version >= 12)
             WriteFreehandLayers(stream, freehand_v13 ? crop.layers : stick_data.freehand_layers,
-                                stick_data.vector_depth_enabled);
+                                stick_data.vector_depth_enabled,
+                                freehand_v13 ? crop.morph_vertices : stick_data.morph_vertices);
     }
     if (stick_data.version >= 15)
         WriteVariations(stream, stick_data.variations); // trailer, every type

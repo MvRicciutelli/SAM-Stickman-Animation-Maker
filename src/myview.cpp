@@ -1611,34 +1611,6 @@ static void PullTowards(QImage &region, const QImage &target, const QImage &dab,
     }
 }
 
-/// Bilinear sample of a premultiplied ARGB32 image at (x, y) in pixel coordinates (pixel centres at
-/// +0.5); transparent outside the image.
-static QRgb SampleBilinear(const QImage &img, double x, double y)
-{
-    x -= 0.5;
-    y -= 0.5;
-    const int x0 = int(std::floor(x)), y0 = int(std::floor(y));
-    const double fx = x - x0, fy = y - y0;
-    double sum[4] = {0, 0, 0, 0};
-    for(int j = 0; j < 2; j++){
-        const int py = y0 + j;
-        if(py < 0 || py >= img.height())
-            continue;
-        const QRgb *row = reinterpret_cast<const QRgb*>(img.constScanLine(py));
-        for(int i = 0; i < 2; i++){
-            const int px = x0 + i;
-            if(px < 0 || px >= img.width())
-                continue;
-            const double w = (i ? fx : 1 - fx) * (j ? fy : 1 - fy);
-            sum[0] += qRed(row[px]) * w;
-            sum[1] += qGreen(row[px]) * w;
-            sum[2] += qBlue(row[px]) * w;
-            sum[3] += qAlpha(row[px]) * w;
-        }
-    }
-    return qRgba(qRound(sum[0]), qRound(sum[1]), qRound(sum[2]), qRound(sum[3]));
-}
-
 /// The magnet's pinch (@p pull > 0) or bloat (@p pull < 0) of a dab-sized area: the pixel at offset d
 /// from the centre shows what lay at d * (1 + pull * falloff), the falloff (1 - (|d|/R)^2)^2 going
 /// smoothly from 1 at the centre to 0 at the radius R, so the warp has no seam at the rim and, with
@@ -2307,6 +2279,7 @@ void MyView::EnterDrawMode(StickData *stick, bool take_undo)
         return;
     if(draw_mode)
         ExitDrawMode();
+    ExitVectorMode(); // a morph tool ends here: draw mode paints the rest drawing
     if(take_undo)
         StoreUndo();
 
@@ -2404,6 +2377,22 @@ void MyView::EnterDrawMode(StickData *stick, bool take_undo)
             * draw_disp_inv
             * QTransform::fromTranslate(D/2.0, D/2.0);
         RedrawFreehandLayer(layer, bake, canvas_size);
+    }
+    if(!old_size.isEmpty() && !old_grid.isEmpty()){
+        // the rig is on the grid too: it takes the layers' bake (without a layer's origin), its
+        // influence radii scaled with the pixels
+        const QTransform regrid =
+              QTransform::fromScale(old_size.width() / old_grid.width(), old_size.height() / old_grid.height())
+            * QTransform::fromTranslate(-old_size.width()/2.0, -old_size.height()/2.0)
+            * old_disp
+            * draw_disp_inv
+            * QTransform::fromTranslate(D/2.0, D/2.0);
+        const double k = std::sqrt(std::abs(regrid.determinant()));
+        for(MorphVertex &v : stick->morph_vertices){
+            v.rest = regrid.map(v.rest);
+            v.pos = regrid.map(v.pos);
+            v.size *= k;
+        }
     }
     stick->freehand_grid = canvas_size;
     draw_layer = stick->freehand_layers.size() - 1; // the top layer; the panel can pick another
@@ -3449,6 +3438,7 @@ void MyView::ConvertStick(StickData *stick, int new_type, const QImage &image,
     stick->vector_shapes.clear();
     stick->freehand_layers.clear();
     stick->freehand_grid = QSize();
+    stick->morph_vertices.clear();
     stick->text.clear();
     stick->img_offset = QPointF(0, 0);
     stick->img_angle_offset = 0;
@@ -5957,7 +5947,8 @@ void MyView::MoveToFrame(Frame* frame){
     // a real frame change leaves vector mode and drops the anchor selection of the frame being
     // left; an undo/redo restores the CURRENT frame through here and keeps both, like the pen
     if(frame != my_animation->current_frame){
-        ExitVectorMode();
+        if(!IsMorphTool(vector_tool)) // posing goes frame after frame: a morph tool stays
+            ExitVectorMode();
         ClearVectorSelections();
     }
     // a frame change invalidates the polygon session and the vertex selection (UI state
@@ -7197,13 +7188,24 @@ static void SelectShapeNodes(QSet<QPair<int,int>> &selection, int shape, int cou
  */
 StickData *MyView::VectorStick() const
 {
+    return CurrentToolStick(StickData::VECTOR);
+}
+
+/// @details The morph tools' VectorStick(): same derivation, so they store no StickData* either.
+StickData *MyView::MorphStick() const
+{
+    return CurrentToolStick(StickData::FREEHAND);
+}
+
+StickData *MyView::CurrentToolStick(int stick_type) const
+{
     if(my_animation->current_frame == nullptr || my_animation->current_frame->stick_figures.isEmpty())
         return nullptr;
     StickFigure *fig = my_animation->CurrentFrame()->CurrentStickFigure();
     if(fig == nullptr || fig->draw_count != 0)
         return nullptr; // a stick still being drawn (between its two clicks) has no shapes yet
     StickData *cs = my_animation->CurrentFrame()->CurrentStick();
-    if(cs != nullptr && cs->stick_type == StickData::VECTOR && cs->view)
+    if(cs != nullptr && cs->stick_type == stick_type && cs->view)
         return cs;
     return nullptr;
 }
@@ -7213,14 +7215,18 @@ StickData *MyView::VectorStick() const
 /// being drawn; any change drops a gesture in progress.
 void MyView::SetVectorTool(int vector_tool_id)
 {
-    if(vector_tool_id != VT_NONE && VectorStick() == nullptr)
+    if(vector_tool_id != VT_NONE && (IsMorphTool(vector_tool_id) ? MorphStick() : VectorStick()) == nullptr)
         vector_tool_id = VT_NONE;
     if(vector_tool == VT_PEN && vector_tool_id != VT_PEN)
         EndVectorShape();
     vec_gesture = VG_NONE;
     vec_lasso.clear();
     const bool changed = vector_tool != vector_tool_id;
+    const bool morph_view = changed && (IsMorphTool(vector_tool) || IsMorphTool(vector_tool_id));
     vector_tool = vector_tool_id;
+    if(morph_view)
+        if(StickData *s = MorphStick())
+            s->view->Refresh(0); // the rig overlay and the rest/posed view come and go with the tool
     if(viewport())
         viewport()->update(); // a lasso trace in the foreground goes with the gesture
     if(changed)
@@ -7269,9 +7275,9 @@ void MyView::EndVectorShape()
     VectorEdited(s);
 }
 
-/// @details The common tail of every vector edit: repaint the stick, refresh the layer and frame
-/// thumbnails, and tell the vector panel its rows may have changed.
-void MyView::VectorEdited(StickData *stick)
+/// @details The common tail of every edit of the current stick's content (vector shapes, morph rig):
+/// repaint the stick, refresh the layer and frame thumbnails.
+void MyView::StickEdited(StickData *stick)
 {
     stick->view->Refresh(0);
     StickFigure *fig = my_animation->CurrentFrame()->CurrentStickFigure();
@@ -7281,6 +7287,12 @@ void MyView::VectorEdited(StickData *stick)
             fig->linked_item->setIcon(*fig->stick_figure_icon);
     }
     my_animation->current_frame->UpdateIcon();
+}
+
+/// @details StickEdited(), then the vector panel is told its rows may have changed.
+void MyView::VectorEdited(StickData *stick)
+{
+    StickEdited(stick);
     if(vector_tool == VT_TRANSFORM && viewport())
         viewport()->update(); // the Transform box is drawn in the foreground, outside the stick's rect
     emit VectorShapesChanged();
@@ -7309,6 +7321,8 @@ void MyView::ClearVectorSelections()
 /// so no tool drag in mouseMoveEvent() can start from it.
 bool MyView::VectorMousePress(QMouseEvent *event)
 {
+    if(IsMorphTool(vector_tool))
+        return MorphMousePress(event);
     const bool ctrl = event->modifiers() & Qt::ControlModifier;
     const bool select_tool = tool == NOTOOL || tool == CLAMP || tool == DISPLACE;
     if(vector_tool == VT_NONE && !(ctrl && select_tool))
@@ -7878,6 +7892,8 @@ bool MyView::VectorEditPress(StickData *s, Qt::KeyboardModifiers modifiers)
  */
 bool MyView::VectorMouseMove(QMouseEvent *event)
 {
+    if(vec_gesture == VG_MORPH)
+        return MorphMouseMove(event);
     if(vec_gesture == VG_MAGNET)
         return true; // the magnet acts on its timer, at the cursor wherever it is (MagnetTick())
     if(vec_gesture == VG_SMUDGE){
@@ -7982,6 +7998,8 @@ bool MyView::VectorMouseMove(QMouseEvent *event)
  */
 bool MyView::VectorMouseRelease(QMouseEvent *event)
 {
+    if(vec_gesture == VG_MORPH)
+        return MorphMouseRelease(event);
     if(event->button() != Qt::LeftButton || vec_gesture == VG_NONE)
         return false;
     const int gesture = vec_gesture;
@@ -8036,13 +8054,179 @@ bool MyView::VectorKeyPress(QKeyEvent *event)
         return true;
     case Qt::Key_Delete:
     case Qt::Key_Cancel:
-        if(DeleteSelectedVectorNodes())
+        if(IsMorphTool(vector_tool) ? DeleteSelectedMorphVertex() : DeleteSelectedVectorNodes())
             return true;
         ExitVectorMode();
         return false;
     default:
         return false;
     }
+}
+
+// ===== Morph rig (FREEHAND) ===========================================================
+// The tools ride the vector tools' modal plumbing (VectorMousePress/Move/Release/KeyPress dispatch
+// here first). Gesture state is an index (vec_edit_node) and the selection an index on the view,
+// both re-checked against MorphStick() on every event, so an undo, a delete or a selection change
+// mid-gesture can never leave a dangling reference.
+
+/// @details Nearest first, like StickFigure::SelectStick(); the radius is the vertex tools' pick radius.
+int MyView::MorphVertexAt(StickData *s, const QPointF &scene, bool rest)
+{
+    const QTransform to_scene = s->view->FreehandGridToScene();
+    qreal best = PolyPickRadius();
+    int found = -1;
+    for(int i = 0; i < s->morph_vertices.size(); i++){
+        const MorphVertex &v = s->morph_vertices[i];
+        const qreal d = QLineF(to_scene.map(rest ? v.rest : v.pos), scene).length();
+        if(d <= best){
+            best = d;
+            found = i;
+        }
+    }
+    return found;
+}
+
+void MyView::SelectMorphVertex(int index)
+{
+    StickData *s = MorphStick();
+    if(s == nullptr)
+        return;
+    if(index < -1 || index >= s->morph_vertices.size())
+        index = -1;
+    s->view->morph_selected = index;
+    morph_params_undo_taken = false;
+    if(index >= 0){
+        morph_weight = qRound(s->morph_vertices[index].weight * 100);
+        morph_size = qRound(s->morph_vertices[index].size);
+    }
+    s->view->Refresh(0);
+    emit MorphVerticesChanged();
+}
+
+/// @details A vertex under the press is picked and may be dragged (VG_MORPH; the add tool drags its
+/// rest position like the edit tool). On empty canvas the add tool adds a vertex: a new root, or with
+/// Ctrl a child of the selected one (a root when nothing is selected). Its rest position is the click on the
+/// grid; its posed one is where its parent's bone takes that point, so on a posed frame it rides its
+/// parent instead of being pulled apart. The others deselect.
+bool MyView::MorphMousePress(QMouseEvent *event)
+{
+    StickData *s = MorphStick();
+    if(s == nullptr){
+        ExitVectorMode(); // the stick went away under the tool (undo, delete, another selection)
+        return false;
+    }
+    if(event->button() != Qt::LeftButton)
+        return false;
+    is_pressed = false;
+    morph_params_undo_taken = false; // a spin box edit after this press is a step of its own
+    vec_press_pos = event->pos();
+    vec_last = coord;
+    const bool rest = vector_tool != VT_MORPH_MOVE;
+    const int hit = MorphVertexAt(s, coord, rest);
+    if(hit >= 0){
+        SelectMorphVertex(hit);
+        vec_gesture = VG_MORPH;
+        vec_edit_node = hit;
+        vec_needs_undo = true;
+        return true;
+    }
+    if(vector_tool != VT_MORPH_ADD){
+        SelectMorphVertex(-1);
+        return true;
+    }
+    QList<MorphVertex> &rig = s->morph_vertices;
+    const int selected = s->view->morph_selected;
+    MorphVertex v;
+    v.parent = (event->modifiers() & Qt::ControlModifier) && selected >= 0 && selected < rig.size() ? selected : -1;
+    v.rest = s->view->FreehandGridToScene().inverted().map(coord);
+    v.pos = v.parent >= 0 ? MorphBoneTransform(rig, v.parent).map(v.rest) : v.rest;
+    v.weight = qBound(0, morph_weight, 100) / 100.0;
+    v.size = qMax(0, morph_size);
+    StoreUndo();
+    rig << v;
+    SelectMorphVertex(rig.size() - 1);
+    MorphEdited(s);
+    return true;
+}
+
+bool MyView::MorphMouseMove(QMouseEvent *event)
+{
+    StickData *s = MorphStick();
+    if(!(event->buttons() & Qt::LeftButton) || s == nullptr
+            || vec_edit_node < 0 || vec_edit_node >= s->morph_vertices.size()){
+        vec_gesture = VG_NONE;
+        return true;
+    }
+    if(vec_needs_undo){
+        if((event->pos() - vec_press_pos).manhattanLength() < QApplication::startDragDistance())
+            return true; // still a click
+        StoreUndo(); // the drag's one snapshot, before its first change
+        vec_needs_undo = false;
+    }
+    MoveMorphVertex(s->morph_vertices, vec_edit_node, s->view->FreehandGridToScene().inverted().map(coord),
+                    event->modifiers() & Qt::ControlModifier, vector_tool != VT_MORPH_MOVE);
+    vec_last = coord;
+    s->view->Refresh(1);
+    return true;
+}
+
+bool MyView::MorphMouseRelease(QMouseEvent *event)
+{
+    if(event->button() != Qt::LeftButton)
+        return false;
+    vec_gesture = VG_NONE;
+    StickData *s = MorphStick();
+    if(s != nullptr && !vec_needs_undo)
+        MorphEdited(s); // something moved: thumbnails and the panel follow
+    vec_needs_undo = false;
+    return true;
+}
+
+void MyView::MorphEdited(StickData *stick)
+{
+    StickEdited(stick);
+    emit MorphVerticesChanged();
+}
+
+bool MyView::SetMorphVertexParams(int weight, int size)
+{
+    StickData *s = MorphStick();
+    if(s == nullptr)
+        return false;
+    const int index = s->view->morph_selected;
+    if(index < 0 || index >= s->morph_vertices.size())
+        return false;
+    const double new_weight = qBound(0, weight, 100) / 100.0;
+    const double new_size = qMax(0, size);
+    const MorphVertex &v = s->morph_vertices.at(index);
+    if(v.weight == new_weight && v.size == new_size)
+        return false;
+    if(!morph_params_undo_taken){
+        StoreUndo();
+        morph_params_undo_taken = true;
+    }
+    MorphVertex &edited = s->morph_vertices[index]; // after StoreUndo(): this detaches from the snapshot sharing the list
+    edited.weight = new_weight;
+    edited.size = new_size;
+    morph_weight = qBound(0, weight, 100);
+    morph_size = qMax(0, size);
+    MorphEdited(s);
+    return true;
+}
+
+bool MyView::DeleteSelectedMorphVertex()
+{
+    StickData *s = MorphStick();
+    if(s == nullptr)
+        return false;
+    const int index = s->view->morph_selected;
+    if(index < 0 || index >= s->morph_vertices.size())
+        return false;
+    StoreUndo();
+    RemoveMorphSubtree(s->morph_vertices, index);
+    s->view->morph_selected = -1;
+    MorphEdited(s);
+    return true;
 }
 
 /**
@@ -8097,8 +8281,7 @@ bool MyView::MoveCurrentShapeNodes(const QPointF &centre, int radius_px, double 
         const double u = QLineF(at, centre).length() / radius;
         if(u >= 1.0)
             continue; // out of reach
-        const double t = u <= core ? 0.0 : (u - core) / (1.0 - core);
-        const QPointF to = move(at, (1 - t*t) * (1 - t*t));
+        const QPointF to = move(at, CoreFalloff(u, core));
         if(to != at)
             moved << qMakePair(j, to_local.map(to));
     }

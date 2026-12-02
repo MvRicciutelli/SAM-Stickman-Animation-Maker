@@ -588,8 +588,17 @@ public:
         VT_ELLIPSE,   ///< drag a box: a new closed ellipse shape (four smooth anchors) inside it
         VT_RECT_SELECT, ///< drag a box to select anchors (Shift adds): VG_LASSO with a rectangular trace
         VT_MAGNET,    ///< while held, pull the current shape's anchors toward the cursor (push them away when negative)
-        VT_SMUDGE     ///< drag: the current shape's anchors under the brush follow the drag (brush size, hardness, opacity)
+        VT_SMUDGE,    ///< drag: the current shape's anchors under the brush follow the drag (brush size, hardness, opacity)
+        // the morph-rig tools work on a FREEHAND stick (MorphStick()), through the same modal plumbing
+        VT_MORPH_ADD, ///< click adds a morph vertex, child of the selected one (Ctrl: a new root); rest view
+        VT_MORPH_MOVE,///< drag a morph vertex to pose the rig (stick chain rule; Ctrl: that vertex alone)
+        VT_MORPH_EDIT ///< drag a morph vertex's rest position (rest view: the pixels stay)
     };
+    /// @brief True for the morph-rig tools, which act on a FREEHAND stick instead of a VECTOR one.
+    static bool IsMorphTool(int vector_tool_id)
+    {
+        return vector_tool_id == VT_MORPH_ADD || vector_tool_id == VT_MORPH_MOVE || vector_tool_id == VT_MORPH_EDIT;
+    }
     int vector_tool = VT_NONE;          ///< active VectorTool
     int vector_magnet_strength = 50;    ///< VT_MAGNET: -100..100, > 0 attracts, < 0 repels
     int vector_magnet_radius = 60;      ///< VT_MAGNET: reach around the cursor, in screen pixels
@@ -597,6 +606,28 @@ public:
 
     /// @brief The current stick if it is a finished VECTOR stick with a live view, else nullptr.
     StickData *VectorStick() const;
+    /// @brief The current stick if it is a finished FREEHAND stick with a live view, else nullptr (the morph tools').
+    StickData *MorphStick() const;
+
+    // ---- Morph rig (FREEHAND, StickData::morph_vertices). The selection is an index on the stick's
+    // view (StickGraphicsItem::morph_selected), re-checked on every use; edits are one undo step. ----
+    int morph_weight = 100; ///< morph panel: weight of new vertices, 0..100 %; echoes the selected vertex
+    int morph_size = 40;    ///< morph panel: influence radius of new vertices, grid pixels; echoes the selected vertex
+    /**
+     * @brief Selects morph vertex @p index of MorphStick() (-1 = none) and echoes its weight and size
+     *        into morph_weight / morph_size.
+     */
+    void SelectMorphVertex(int index);
+    /**
+     * @brief Gives the selected morph vertex a weight and a size. The first change after a selection or
+     *        a press takes one undo step; the following ones (spin box steps) join it.
+     * @param weight 0..100 %.
+     * @param size influence radius, grid pixels.
+     * @return false with no selected vertex or nothing changed.
+     */
+    bool SetMorphVertexParams(int weight, int size);
+    /// @brief Delete key: removes the selected morph vertex and its subtree as one undo step. @return false with none selected.
+    bool DeleteSelectedMorphVertex();
     /// @brief Switches the vector tool (VT_NONE without a vector stick); leaving the pen ends the shape being drawn.
     void SetVectorTool(int vector_tool_id);
     /// @brief Enters vector draw mode on the current vector stick (the panel's pen button, the 2nd click of DRAWVECTOR).
@@ -1260,6 +1291,10 @@ signals:
     ///        current); the vector panel rebuilds its layer rows from it.
     void VectorShapesChanged();
 
+    /// @brief Fired after an edit of the current freehand's morph rig, or a change of its selected
+    ///        vertex; the morph option row echoes the selected vertex.
+    void MorphVerticesChanged();
+
     /// @brief Fired after an edit of the freehand being drawn's layers (or of which one is
     ///        active), and after every draw-local undo step; the draw panel rebuilds its layer rows.
     void FreehandLayersChanged();
@@ -1339,7 +1374,8 @@ private:
 
     // ------- VECTOR gesture state: indices into the current vector stick's shapes, never ----
     // ------- a pointer (see VectorStick()); every use re-checks them against the stick -------
-    enum VectorGesture { VG_NONE = 0, VG_PLACE, VG_MOVE, VG_HANDLE, VG_LASSO, VG_SCALE, VG_ROTATE, VG_SHAPE, VG_MAGNET, VG_SMUDGE };
+    enum VectorGesture { VG_NONE = 0, VG_PLACE, VG_MOVE, VG_HANDLE, VG_LASSO, VG_SCALE, VG_ROTATE, VG_SHAPE, VG_MAGNET, VG_SMUDGE,
+                         VG_MORPH }; ///< VG_MORPH: a morph vertex (vec_edit_node) dragged
     int vec_gesture = VG_NONE;        ///< the left-button gesture in progress: anchor placed by the pen (its drag sets the handles), anchors moved, a handle dragged, a lasso, the Transform box scaled or turned, a rectangle/ellipse dragged out, the magnet held, a smudge drag
     int vec_drawing_shape = -1;       ///< the shape the pen is adding anchors to; -1 = the next click starts a new one
     int vec_edit_shape = -1;          ///< shape of the anchor/handle the gesture acts on
@@ -1358,6 +1394,22 @@ private:
 
     /// @brief The vector half of mousePressEvent(); true when the press was the vector tool's.
     bool VectorMousePress(QMouseEvent *event);
+    /// @brief VectorStick()/MorphStick(): the current stick if it is a finished one of @p stick_type with a live view.
+    StickData *CurrentToolStick(int stick_type) const;
+    bool morph_params_undo_taken = false; ///< SetMorphVertexParams() took its undo step since the last selection or press
+    /// @brief The morph tools' press: picks a vertex (drag = VG_MORPH), or the add tool adds one.
+    bool MorphMousePress(QMouseEvent *event);
+    /// @brief VG_MORPH's drag: MoveMorphVertex() after the drag threshold (deferred StoreUndo()).
+    bool MorphMouseMove(QMouseEvent *event);
+    /// @brief Ends VG_MORPH.
+    bool MorphMouseRelease(QMouseEvent *event);
+    /// @brief The morph vertex of @p stick nearest to @p scene within the pick radius, at its rest
+    ///        (@p rest) or posed position; -1 for none.
+    int MorphVertexAt(StickData *stick, const QPointF &scene, bool rest);
+    /// @brief The common tail of a stick edit: repaint, layer and frame thumbnails (VectorEdited(), MorphEdited()).
+    void StickEdited(StickData *stick);
+    /// @brief StickEdited() plus MorphVerticesChanged().
+    void MorphEdited(StickData *stick);
     /// @brief A pen click: a new anchor (on a new shape if none is being drawn), or the close click.
     void VectorPenPress(StickData *stick);
     /**

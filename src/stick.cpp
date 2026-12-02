@@ -443,7 +443,31 @@ bool StickGraphicsItem::StrokeWithBrush(QPainter *painter, const QPainterPath &s
     return true;
 }
 
-/// Drops the entries of a per-index image cache (masked_cache, masked_layer_cache) whose index is
+/// The onion ghost's grey: one in-place pass on premultiplied pixels, alpha kept (see OnionGreyImg()).
+static QImage GreyKeepingAlpha(const QImage &image)
+{
+    QImage grey = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    for(int y = 0; y < grey.height(); y++){
+        QRgb *line = reinterpret_cast<QRgb*>(grey.scanLine(y));
+        for(int x = 0; x < grey.width(); x++){
+            const int g = qGray(line[x]);
+            line[x] = qRgba(g, g, g, qAlpha(line[x]));
+        }
+    }
+    return grey;
+}
+
+/// One editing-overlay square (polygon/multiline vertices, vector anchors, morph vertices): half a
+/// handle wide, in scene units, no outline.
+static void PaintAnchorSquare(QPainter *painter, const QPointF &at, const QColor &colour)
+{
+    const float s = handle_size * 0.5f;
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(colour);
+    painter->drawRect(QRectF(at.x() - s/2, at.y() - s/2, s, s));
+}
+
+/// Drops the entries of a per-index image cache (masked_cache, masked_layer_cache, morph_cache) whose index is
 /// @p count or more: their shape or layer was deleted, and nothing else would ever free them while
 /// the view stays in its scene.
 template <typename Cache>
@@ -545,44 +569,133 @@ VectorShapeLayerItem *StickGraphicsItem::LayerAtOffset(double offset) const
     return nullptr;
 }
 
-/// @details The transform is the one the image branch of paint() uses (spine + Stick Transform,
-/// then the canvas's internal placement). The target rect is the whole grid (the composite's size,
-/// which CalcImgSize() scales); each layer lands in its own part of it, its origin and size scaled
-/// by the same factor. Shared by paint() (layer == nullptr) and VectorShapeLayerItem.
-void StickGraphicsItem::PaintFreehandLayers(QPainter *painter, const VectorShapeLayerItem *layer)
+/// @details The chain of the image branch of paint(): the grid is scaled to the painted size
+/// (CalcImgSize()) and centred, then placed by img_offset, img_angle_offset and the stick's frame
+/// (spine + Stick Transform). One source for the layers, the morph skin, its overlay and the tools.
+QTransform StickGraphicsItem::FreehandGridToScene() const
 {
     const QSizeF size = CalcImgSize();
     const QSize grid = data->FreehandGrid();
     if(size.isEmpty() || grid.isEmpty())
+        return QTransform();
+    return QTransform::fromScale(size.width() / grid.width(), size.height() / grid.height())
+            * QTransform::fromTranslate(-size.width() / 2, -size.height() / 2)
+            * QTransform::fromTranslate(data->img_offset.x(), data->img_offset.y())
+            * QTransform().rotate(data->img_angle_offset)
+            * StickLocalFrame(data);
+}
+
+/// @details Each layer is drawn in its own rectangle of the grid (origin + size) through
+/// FreehandGridToScene(). A posed morph rig draws every layer through the skin (masks composed
+/// first), except while the stick is being painted (draw mode paints the rest drawing) or shows its
+/// rest view. Shared by paint() (layer == nullptr) and VectorShapeLayerItem.
+void StickGraphicsItem::PaintFreehandLayers(QPainter *painter, const VectorShapeLayerItem *layer)
+{
+    if(CalcImgSize().isEmpty() || data->FreehandGrid().isEmpty())
         return;
     const QList<FreehandLayer> &layers = data->freehand_layers; // const: no detach from undo snapshots
     DropCacheEntriesFrom(masked_layer_cache, layers.size());
-    const QRectF target(QPointF(-size.width()/2, -size.height()/2), size);
-    const double sx = size.width() / grid.width(), sy = size.height() / grid.height();
     painter->save();
-    painter->setTransform(StickLocalFrame(data), true);
-    painter->rotate(data->img_angle_offset);
-    painter->translate(data->img_offset);
+    painter->setTransform(FreehandGridToScene(), true);
     // while this stick is being painted, its active layer lives in the view's working canvas
     // (MyView::draw_layer_canvas, the whole grid), which the layer list only receives at each undo
     // step. Only the GUI thread asks: the ImageExport worker paints clones, never the draw target,
     // and must not read draw state the GUI thread is writing
     const bool drawing = V != nullptr && QThread::currentThread() == V->thread() && V->draw_mode
             && V->draw_target == data && V->draw_canvas != nullptr;
+    const bool skin = !drawing && MorphPosed(data->morph_vertices) && !MorphRestView();
+    if(skin)
+        DropCacheEntriesFrom(morph_cache, layers.size());
+    else
+        morph_cache.clear(); // nothing to deform: the skinned images are not needed any more
     for(int i = 0; i < layers.size(); i++){
         const FreehandLayer &fl = layers[i];
         if(!fl.visible || LayerAtOffset(fl.depth_offset) != layer)
             continue;
         if(drawing && i == V->draw_layer){
-            painter->drawImage(target, LiveFreehandLayer(i));
+            painter->drawImage(QRectF(QPointF(0, 0), data->FreehandGrid()), LiveFreehandLayer(i));
             continue;
         }
         if(fl.image.isNull())
             continue;
-        const QRectF rect(target.left() + fl.origin.x() * sx, target.top() + fl.origin.y() * sy,
-                          fl.image.width() * sx, fl.image.height() * sy);
-        painter->drawImage(rect, CachedFreehandLayer(i));
+        if(skin){
+            QPoint at;
+            const QImage skinned = CachedMorphedLayer(i, CachedFreehandLayer(i), fl.origin, &at);
+            painter->drawImage(QRectF(at, skinned.size()), skinned);
+            continue;
+        }
+        painter->drawImage(QRectF(fl.origin, fl.image.size()), CachedFreehandLayer(i));
     }
+    painter->restore();
+}
+
+/// @details The rig is compared whole, by value (MorphVertex::operator==): any vertex moving,
+/// re-parented, re-weighted or resized re-skins. The source's cacheKey() follows every pixel edit.
+QImage StickGraphicsItem::CachedMorphedLayer(int index, const QImage &source, const QPoint &origin,
+                                             QPoint *out_origin)
+{
+    MorphLayerCache &entry = morph_cache[index]; // a new entry, or the last pose's with its skin
+    if(!entry.image.isNull() && entry.source_key == source.cacheKey()
+            && entry.source_origin == origin && entry.rig == data->morph_vertices){
+        *out_origin = entry.origin;
+        return entry.image;
+    }
+    entry.image = DeformImage(source, origin, data->morph_vertices, out_origin, &entry.skin);
+    entry.origin = *out_origin;
+    entry.source_key = source.cacheKey();
+    entry.source_origin = origin;
+    entry.rig = data->morph_vertices;
+    return entry.image;
+}
+
+/// @details Only the live canvas on the GUI thread: clones (icons, onion skins, exports) are never
+/// MorphStick(), and the ImageExport worker must not read the tool state.
+bool StickGraphicsItem::MorphRestView() const
+{
+    return V != nullptr && QThread::currentThread() == V->thread()
+            && (V->vector_tool == MyView::VT_MORPH_ADD || V->vector_tool == MyView::VT_MORPH_EDIT)
+            && V->MorphStick() == data;
+}
+
+bool StickGraphicsItem::MorphOverlayShown() const
+{
+    return V != nullptr && !onion_render && QThread::currentThread() == V->thread()
+            && MyView::IsMorphTool(V->vector_tool) && V->MorphStick() == data;
+}
+
+/// @details Live UI only (MorphOverlayShown()). Bones and circles are drawn in grid space with a
+/// cosmetic pen, so they turn and scale with the drawing yet stay 1 px; the squares are drawn in
+/// scene units like the vector anchors. Roots are green like a master's origin, the selected vertex
+/// orange.
+void StickGraphicsItem::PaintMorphOverlay(QPainter *painter)
+{
+    const QList<MorphVertex> &rig = data->morph_vertices;
+    if(rig.isEmpty() || !MorphOverlayShown())
+        return;
+    const bool rest = MorphRestView();
+    auto at = [rest](const MorphVertex &v){ return rest ? v.rest : v.pos; };
+    const QTransform to_scene = FreehandGridToScene();
+    painter->save();
+    painter->setTransform(to_scene, true);
+    QPen pen(QColor(0, 120, 255), 1);
+    pen.setCosmetic(true);
+    QPen inner(pen);
+    inner.setStyle(Qt::DashLine);
+    painter->setBrush(Qt::NoBrush);
+    for(const MorphVertex &v : rig){
+        painter->setPen(pen);
+        if(v.parent >= 0)
+            painter->drawLine(at(rig[v.parent]), at(v));
+        painter->drawEllipse(at(v), v.size, v.size);
+        painter->setPen(inner);
+        painter->drawEllipse(at(v), v.size * v.weight, v.size * v.weight);
+    }
+    painter->restore();
+    painter->save();
+    for(int i = 0; i < rig.size(); i++)
+        PaintAnchorSquare(painter, to_scene.map(at(rig[i])),
+                          i == morph_selected ? QColor(0xff, 0xa5, 0x00)
+                                                 : rig[i].parent < 0 ? QColor(Qt::green) : QColor(Qt::red));
     painter->restore();
 }
 
@@ -693,6 +806,7 @@ QVariant StickGraphicsItem::itemChange(GraphicsItemChange change, const QVariant
         // off the canvas (a frame left): views of visited frames live on, their caches need not
         masked_cache.clear();
         masked_layer_cache.clear();
+        morph_cache.clear();
         text_layout.reset();
         multiline_valid = false;
         multiline_spine = multiline_bands = QPainterPath();
@@ -732,6 +846,8 @@ void VectorShapeLayerItem::paint(QPainter *painter, const QStyleOptionGraphicsIt
     setZValue(owner->data->z + depth_offset);
     if(owner->data->stick_type == StickData::FREEHAND){
         owner->PaintFreehandLayers(painter, this);
+        if(owner->TopShapeLayer() == this)
+            owner->PaintMorphOverlay(painter);
         return;
     }
     owner->PaintVectorShapes(painter, this);
@@ -906,6 +1022,18 @@ void StickGraphicsItem::paint(QPainter *painter, const QStyleOptionGraphicsItem 
         if(!size.isEmpty() && data->stick_type == StickData::FREEHAND
                 && !data->freehand_layers.isEmpty() && !onion_render){
             PaintFreehandLayers(painter, nullptr);
+            if(TopShapeLayer() == nullptr)
+                PaintMorphOverlay(painter);
+        }
+        else if(!size.isEmpty() && onion_render && data->stick_type == StickData::FREEHAND
+                && MorphPosed(data->morph_vertices)){
+            // the ghost shows the pose: the composite skinned, greyed at grid resolution
+            QPoint at;
+            const QImage skinned = DeformImage(*data->stick_img, QPoint(), data->morph_vertices, &at);
+            painter->save();
+            painter->setTransform(FreehandGridToScene(), true);
+            painter->drawImage(QRectF(at, skinned.size()), GreyKeepingAlpha(skinned));
+            painter->restore();
         }
         else if(!size.isEmpty()){
             QRectF target(QPointF(-size.width()/2,-size.height()/2), size);
@@ -1314,14 +1442,11 @@ void StickGraphicsItem::PaintVertexSquares(QPainter *painter, const QPolygonF &v
 {
     if((!selected && selected_vertices.isEmpty()) || onion_render)
         return;
-    painter->setPen(Qt::NoPen);
-    float s = handle_size*0.5;
     for(int i = 0; i < verts.size(); i++){
         bool is_preview = poly_preview_active && i == poly_preview_idx;
         int data_idx = (poly_preview_active && i > poly_preview_idx) ? i-1 : i;
         bool vertex_selected = !is_preview && selected_vertices.contains(data_idx);
-        painter->setBrush(vertex_selected ? QColor(0xff,0xa5,0x00) : QColor(Qt::red));
-        painter->drawRect(QRectF(verts[i].x()-s/2, verts[i].y()-s/2, s, s));
+        PaintAnchorSquare(painter, verts[i], vertex_selected ? QColor(0xff,0xa5,0x00) : QColor(Qt::red));
     }
     painter->setPen(PaintedPen(data->pen));
     painter->setBrush(Qt::NoBrush);
@@ -1377,9 +1502,7 @@ void StickGraphicsItem::PaintVectorOverlay(QPainter *painter)
                     painter->drawEllipse(tip, r, r);
                 }
             }
-            painter->setPen(Qt::NoPen);
-            painter->setBrush(picked ? QColor(0xff, 0xa5, 0x00) : QColor(Qt::red));
-            painter->drawRect(QRectF(at.x() - s/2, at.y() - s/2, s, s));
+            PaintAnchorSquare(painter, at, picked ? QColor(0xff, 0xa5, 0x00) : QColor(Qt::red));
         }
     }
     painter->restore();
@@ -1462,14 +1585,7 @@ QImage StickGraphicsItem::OnionGreyImg()
         if(const QImage *hit = cache.object(key))
             return *hit;
     }
-    QImage grey = CalcImg().convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    for(int y = 0; y < grey.height(); y++){
-        QRgb *line = reinterpret_cast<QRgb*>(grey.scanLine(y));
-        for(int x = 0; x < grey.width(); x++){
-            const int g = qGray(line[x]);
-            line[x] = qRgba(g, g, g, qAlpha(line[x]));
-        }
-    }
+    const QImage grey = GreyKeepingAlpha(CalcImg());
     QMutexLocker lock(&mutex);
     cache.insert(key, new QImage(grey), qMax<qsizetype>(1, grey.sizeInBytes() / 1024));
     return grey;
@@ -1696,7 +1812,17 @@ QRectF StickGraphicsItem::ConstructBr()
     // attraverso la trasformazione (la spina, con maniglie ed evidenziazione, resta dov'è).
     // TEXT, POLYGON e MULTILINE sopra la includono già, perché passano da ShapeFrame()
     QRectF r = UntransformedBr();
-    return r | data->SceneStickTransform().mapRect(r);
+    r |= data->SceneStickTransform().mapRect(r);
+    if(data->stick_type == StickData::FREEHAND && !data->morph_vertices.isEmpty()){
+        // skinned pixels never leave the grid plus the influence discs, and the overlay sits on them
+        QPolygonF points;
+        for(const MorphVertex &v : data->morph_vertices)
+            points << v.rest << v.pos;
+        const float m = handle_size;
+        r |= FreehandGridToScene().mapRect(MorphBounds(data->morph_vertices) | points.boundingRect())
+                .adjusted(-m, -m, m, m);
+    }
+    return r;
 }
 
 /// @details The bounding rect of the radius-based types (images, shapes, LINE) before the Stick

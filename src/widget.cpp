@@ -470,6 +470,9 @@ QString FFMPEGPath = "";
  * `ui->` counterpart, builds the canvas (`scene`/`view`) and the four advanced-property
  * tabs, then loads (or creates, on first run) the default library and config.json.
  */
+/// Draw panel button-group id of morph tool VT_MORPH_x: MORPH_TOOL_ID + VT_MORPH_x, above every DrawTool.
+static constexpr int MORPH_TOOL_ID = 100;
+
 /// @details The panels' tool buttons (draw mode, vector): flat until hovered (raised), sunken while
 /// pressed or active, like Paint's tool buttons.
 static QString ToolButtonStyle()
@@ -495,19 +498,27 @@ static QToolButton *NewToolButton(QWidget *parent, const QIcon &icon, const QStr
     return b;
 }
 
-/// @details A tool added to a panel after its first buttons (draw: wand, smudge, blur, magnet; vector:
-/// magnet, smudge): the button <name>Btn at cell @p cell of a grid @p columns wide, and its hidden option
-/// row <name>Options right under the grid (the grid's layout is the column's first item). Callers
+/// @details A tool added to a panel after its first buttons (draw: wand, smudge, blur, magnet, morph;
+/// vector: magnet, smudge): the button <name>Btn at cell @p cell of a grid @p columns wide. Callers
 /// create these AFTER every other child of the panel, so the samctl Class[i] addresses of the older
 /// unnamed widgets don't shift (ControlServer::PathOf() counts siblings in creation order).
-static QWidget *AddToolWithOptions(QWidget *panel, QButtonGroup *group, QGridLayout *grid, int columns,
-                                   QVBoxLayout *col, const QString &name, const char *icon,
-                                   const QString &tip, int id, int cell)
+static QToolButton *AddToolButton(QWidget *panel, QButtonGroup *group, QGridLayout *grid, int columns,
+                                  const QString &name, const char *icon, const QString &tip, int id, int cell)
 {
     QToolButton *b = NewToolButton(panel, QIcon(icon), tip);
     b->setObjectName(name + "Btn");
     group->addButton(b, id);
     grid->addWidget(b, cell / columns, cell % columns);
+    return b;
+}
+
+/// @details AddToolButton() plus the tool's hidden option row <name>Options right under the grid (the
+/// grid's layout is the column's first item).
+static QWidget *AddToolWithOptions(QWidget *panel, QButtonGroup *group, QGridLayout *grid, int columns,
+                                   QVBoxLayout *col, const QString &name, const char *icon,
+                                   const QString &tip, int id, int cell)
+{
+    AddToolButton(panel, group, grid, columns, name, icon, tip, id, cell);
     QWidget *row = new QWidget(panel);
     row->setObjectName(name + "Options");
     (new QHBoxLayout(row))->setContentsMargins(0, 0, 0, 0);
@@ -1097,8 +1108,12 @@ Widget::Widget(QWidget *parent)
         // the buttons show the view's sub-tool while in draw mode and none pressed outside it
         // (another toolbar tool left draw mode, even with the freehand still selected)
         auto sync_tool_buttons = [this, tool_group]{
+            QAbstractButton *morph = MyView::IsMorphTool(view->vector_tool)
+                                   ? tool_group->button(MORPH_TOOL_ID + view->vector_tool) : nullptr;
             if(view->draw_mode){
                 tool_group->button(view->draw_tool)->setChecked(true);
+            } else if(morph != nullptr){
+                morph->setChecked(true);
             } else if(QAbstractButton *b = tool_group->checkedButton()){
                 tool_group->setExclusive(false); // an exclusive group never unchecks its last button
                 b->setChecked(false);
@@ -1122,8 +1137,16 @@ Widget::Widget(QWidget *parent)
             if(StickData *cs = selected_freehand())
                 view->EnterDrawMode(cs, true);
         };
-        // EnterDrawMode() starts on the brush, so the clicked tool is set after it
+        // EnterDrawMode() starts on the brush, so the clicked tool is set after it. The morph-rig
+        // tools (ids from MORPH_TOOL_ID) work outside draw mode: they end the session instead
         connect(tool_group, &QButtonGroup::idClicked, this, [this, sync_tool_buttons, enter_draw_mode](int id){
+            if(id >= MORPH_TOOL_ID){
+                if(view->draw_mode)
+                    view->ExitDrawMode();
+                view->SetVectorTool(id - MORPH_TOOL_ID);
+                sync_tool_buttons();
+                return;
+            }
             enter_draw_mode();
             view->SetDrawTool(id);
             sync_tool_buttons();
@@ -1451,6 +1474,38 @@ Widget::Widget(QWidget *parent)
         };
         connect(tool_group, &QButtonGroup::idClicked, this, sync_option_rows);
         connect(view, &MyView::DrawModeChanged, this, sync_option_rows);
+
+        // the morph rig of the selected freehand (MyView "Morph rig"): add, pose and rest-edit tools in
+        // the same group, one option row for the three (the selected vertex's weight and size, which new
+        // vertices take too)
+        QWidget *morph_row = AddToolWithOptions(advanced_draw_tab, tool_group, tool_grid, 5, col, "drawMorphAdd",
+            ":/resources/36_morph_add_00001.png",
+            tr("Add morph vertices: click starts a new rig (Ctrl+click continues the chain from the selected vertex); "
+               "shows the drawing at rest"), MORPH_TOOL_ID + MyView::VT_MORPH_ADD, 13);
+        AddToolButton(advanced_draw_tab, tool_group, tool_grid, 5, "drawMorphMove", ":/resources/36_morph_move_00001.png",
+            tr("Move morph vertices: drag turns a vertex about its parent and its chain follows, deforming "
+               "the drawing (Ctrl+drag moves that vertex alone); Delete removes it and its chain"),
+            MORPH_TOOL_ID + MyView::VT_MORPH_MOVE, 14);
+        AddToolButton(advanced_draw_tab, tool_group, tool_grid, 5, "drawMorphEdit", ":/resources/36_morph_edit_00001.png",
+            tr("Edit morph vertices: move the rig's rest position without deforming the drawing"),
+            MORPH_TOOL_ID + MyView::VT_MORPH_EDIT, 15);
+        QSpinBox *morph_weight_spin = AddOptionSpin(morph_row, "drawMorphWeight", tr("Weight"), 0, 100, &view->morph_weight,
+            tr("How strongly the pixels around the selected vertex follow it"), tr("%"));
+        QSpinBox *morph_size_spin = AddOptionSpin(morph_row, "drawMorphSize", tr("Size"), 1, 2000, &view->morph_size,
+            tr("Influence radius of the selected vertex"), tr(" px"));
+        // after AddOptionSpin()'s own connection, so the view's value is already written
+        auto apply_morph = [this]{ view->SetMorphVertexParams(view->morph_weight, view->morph_size); };
+        connect(morph_weight_spin, QOverload<int>::of(&QSpinBox::valueChanged), this, apply_morph);
+        connect(morph_size_spin, QOverload<int>::of(&QSpinBox::valueChanged), this, apply_morph);
+        auto sync_morph = [this, morph_row, morph_weight_spin, morph_size_spin]{
+            morph_row->setVisible(MyView::IsMorphTool(view->vector_tool));
+            QSignalBlocker mute_weight(morph_weight_spin), mute_size(morph_size_spin);
+            morph_weight_spin->setValue(view->morph_weight);
+            morph_size_spin->setValue(view->morph_size);
+        };
+        connect(view, &MyView::VectorToolChanged, this, sync_morph);
+        connect(view, &MyView::MorphVerticesChanged, this, sync_morph);
+        connect(view, &MyView::VectorToolChanged, this, sync_tool_buttons);
         // no final addStretch: the splitter with the grid fills the vertical space
     }
 

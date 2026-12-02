@@ -95,7 +95,15 @@ void Animation::SwitchVectorStick(StickData *old_stick, StickData *new_stick)
         old_stick->view->vector_preview_active = false;
         old_stick->view->Refresh(0);
     }
-    vector_shape_row = (new_stick != nullptr && new_stick->stick_type == StickData::VECTOR)
+    // a FREEHAND's morph vertex selection goes the same way; both views repaint, since a morph tool
+    // shows the rig (and the rest view) on the current stick only
+    if(old_stick != nullptr && old_stick->stick_type == StickData::FREEHAND && old_stick->view != nullptr){
+        old_stick->view->morph_selected = -1;
+        old_stick->view->Refresh(0);
+    }
+    if(new_stick != nullptr && new_stick->stick_type == StickData::FREEHAND && new_stick->view != nullptr)
+        new_stick->view->Refresh(0);
+    vector_shape_row =(new_stick != nullptr && new_stick->stick_type == StickData::VECTOR)
                      ? new_stick->vector_shapes.size() - 1 : -1;
 }
 

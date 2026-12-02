@@ -76,6 +76,7 @@ SOURCES += \
     src/stkformat.cpp \
     src/textureoptionsdialog.cpp \
     src/updatecheck.cpp \
+    src/morphrig.cpp \
     src/vectorshape.cpp \
     src/widget.cpp
 
@@ -114,6 +115,7 @@ HEADERS += \
     src/updatecheck.h \
     src/uiItems.h \
     src/variations.h \
+    src/morphrig.h \
     src/vectorshape.h \
     src/widget.h
 
