@@ -386,8 +386,10 @@ th { background:var(--panel); }
 <li><b>Edit morph vertices</b>: drag a vertex to change the resting position of the skeleton. The drawing does not bend.</li>
 </ul>
 <p>Add and Edit show the drawing unbent, so you place the vertices on the original picture. Move shows the bent drawing.</p>
-<p>Tip: if the drawing creases sharply in front of a vertex you moved far, raise that vertex's <b>Size</b>. A vertex that travels more than about two thirds of its Size folds the drawing ahead of it.</p>
+<p>Tip (<b>Circles</b> weights): if the drawing creases sharply in front of a vertex you moved far, raise that vertex's <b>Size</b>. A vertex that travels more than about two thirds of its Size folds the drawing ahead of it. With <b>Bones</b> nothing folds at the edge of a circle.</p>
 <p>For the selected vertex, the row under the buttons has <b>Weight</b> and <b>Size</b>. <b>Weight</b> is how strongly the pixels follow the vertex (the inner dashed circle). <b>Size</b> is how far its reach goes (the outer circle).</p>
+<p>With the <b>Bones</b> option, every pixel follows its nearest bone, the line from a vertex to its parent. The outlines are then a capsule around each bone instead of a circle. To keep part of the drawing still, add a separate vertex there (a plain click) and leave it unmoved. A vertex left unmoved also keeps still the drawing behind it, away from its bone.</p>
+<p>You choose the method for each drawing with the <b>Circles</b> and <b>Bones</b> buttons (<b>Weights</b>), shown under the options of the morph tools. Each drawing keeps its own choice, and it is saved with the animation.</p>
 <p><kbd>Delete</kbd> removes the selected vertex and the ones after it. <kbd>Esc</kbd> leaves the tool.</p>
 <ul>
 <li>Vertices and circles show only while one of these tools is active, on the selected stick.</li>

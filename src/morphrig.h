@@ -83,8 +83,28 @@ void RemoveMorphSubtree(QList<MorphVertex> &rig, int index);
  */
 QTransform MorphBoneTransform(const QList<MorphVertex> &rig, int index);
 
-/// @brief Every vertex's rest and posed influence disc, joined (grid pixels); null for an empty rig.
+/**
+ * @brief The Bones binding's transform of vertex @p index: the rest bone (parent -> index) onto the
+ *        posed one, turned and stretched along its length, so both of its ends land exactly and bones
+ *        meeting at a joint agree there. A root, or a zero-length rest bone, translates by its vertex's
+ *        move. Equal to MorphBoneTransform() when the bone kept its length (every chain-rule pose).
+ */
+QTransform MorphSegmentTransform(const QList<MorphVertex> &rig, int index);
+
+/// @brief How DeformImage() weighs the vertices: Settings > "Morph vertex weights", app-wide (config.json).
+enum class MorphBinding
+{
+    Circles, ///< each vertex pulls the pixels inside its circle; the rest stay put (folds past ~0.65 x size)
+    Bones    ///< every pixel follows its nearest bones: inverse distance to each bone, normalized
+};
+
+/// @brief Every vertex's rest and posed influence disc, plus each bone's capsule (the parent's end
+///        with the child's size), joined (grid pixels); null for an empty rig.
 QRectF MorphBounds(const QList<MorphVertex> &rig);
+
+/// @brief Bones binding: where the pixels of @p grid can go, the box of @p grid through every vertex's
+///        MorphSegmentTransform() (each skinned pixel is a blend of those). Grid pixels.
+QRectF MorphBonesReach(const QList<MorphVertex> &rig, const QRectF &grid);
 
 /// @brief Same tree: same vertex count and the same parent for each (inbetweens blend only those).
 bool MorphRigsCompatible(const QList<MorphVertex> &a, const QList<MorphVertex> &b);
@@ -103,7 +123,7 @@ struct MorphSkin
     QImage premultiplied;                  ///< the source as Format_ARGB32_Premultiplied (shared when it was)
     QVector<bool> filled;                  ///< per mesh cell: it holds a pixel with some alpha
     QPoint origin;                         ///< where the source sat on the grid when the weights were made
-    QVector<double> setup;                 ///< the weights' key: per vertex rest x, y, weight, size
+    QVector<double> setup;                 ///< the weights' key: the binding, then per vertex rest x, y, weight, size, parent
     QVector<int> first;                    ///< per mesh node: its first entry in influences; one more at the end
     QVector<QPair<int, float>> influences; ///< (vertex, weight) of every node, node after node
 };
@@ -111,16 +131,19 @@ struct MorphSkin
 /**
  * @brief The skin: @p image (placed at @p origin on the grid) deformed by the posed rig.
  * @details Linear blend skinning in rest space, x -> x + sum w_i (T_i(x) - x) / max(sum w, 1),
- * w_i = weight_i * CoreFalloff(|x - rest_i| / size_i, 0), on a mesh of cells of MORPH_MESH_STEP pixels:
- * a cell no posed vertex reaches is copied, a reached one is redrawn as two textured triangles over
- * the copied ones, and a transparent one is skipped.
+ * on a mesh of cells of MORPH_MESH_STEP pixels: a cell no posed vertex reaches is copied, a reached
+ * one is redrawn as two textured triangles over the copied ones, and a transparent one is skipped.
+ * Circles: w_i = weight_i * CoreFalloff(|x - rest_i| / size_i, 0) and T_i = MorphBoneTransform().
+ * Bones: w_i = weight_i / (1e-4 + (d_i / size_i)^4), d_i = distance to the rest bone (parent -> i;
+ * the point for a root), normalized to sum 1, and T_i = MorphSegmentTransform().
  * @param out_origin receives where the result's top-left sits on the grid.
  * @param skin the pose-independent part to reuse between calls (nullptr: built for this call only).
+ * @param binding how the vertices weigh the pixels.
  * @return the deformed image, or @p image itself (and @p origin) when nothing painted moves or the
  *         result would exceed MORPH_MAX_SIDE pixels a side.
  */
 QImage DeformImage(const QImage &image, const QPoint &origin, const QList<MorphVertex> &rig,
-                   QPoint *out_origin, MorphSkin *skin = nullptr);
+                   QPoint *out_origin, MorphSkin *skin = nullptr, MorphBinding binding = MorphBinding::Circles);
 
 constexpr int MORPH_MESH_STEP = 8;    ///< skin mesh cell, grid pixels
 constexpr int MORPH_MAX_SIDE = 8192;  ///< a deformed layer larger than this is drawn undeformed

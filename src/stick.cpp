@@ -630,21 +630,23 @@ void StickGraphicsItem::PaintFreehandLayers(QPainter *painter, const VectorShape
 }
 
 /// @details The rig is compared whole, by value (MorphVertex::operator==): any vertex moving,
-/// re-parented, re-weighted or resized re-skins. The source's cacheKey() follows every pixel edit.
+/// re-parented, re-weighted or resized re-skins, and so does a change of the stick's binding. The
+/// source's cacheKey() follows every pixel edit.
 QImage StickGraphicsItem::CachedMorphedLayer(int index, const QImage &source, const QPoint &origin,
                                              QPoint *out_origin)
 {
     MorphLayerCache &entry = morph_cache[index]; // a new entry, or the last pose's with its skin
-    if(!entry.image.isNull() && entry.source_key == source.cacheKey()
-            && entry.source_origin == origin && entry.rig == data->morph_vertices){
+    if(!entry.image.isNull() && entry.source_key == source.cacheKey() && entry.source_origin == origin
+            && entry.rig == data->morph_vertices && entry.binding == data->morph_binding){
         *out_origin = entry.origin;
         return entry.image;
     }
-    entry.image = DeformImage(source, origin, data->morph_vertices, out_origin, &entry.skin);
+    entry.image = DeformImage(source, origin, data->morph_vertices, out_origin, &entry.skin, data->morph_binding);
     entry.origin = *out_origin;
     entry.source_key = source.cacheKey();
     entry.source_origin = origin;
     entry.rig = data->morph_vertices;
+    entry.binding = data->morph_binding;
     return entry.image;
 }
 
@@ -682,13 +684,27 @@ void StickGraphicsItem::PaintMorphOverlay(QPainter *painter)
     QPen inner(pen);
     inner.setStyle(Qt::DashLine);
     painter->setBrush(Qt::NoBrush);
+    // Bones binding: a bone reaches round its whole segment, so its outlines are capsules
+    const bool capsules = data->morph_binding == MorphBinding::Bones;
+    auto outline = [&](const MorphVertex &v, double radius){
+        if(!capsules || v.parent < 0 || at(rig[v.parent]) == at(v)){
+            painter->drawEllipse(at(v), radius, radius);
+            return;
+        }
+        QPainterPath bone(at(rig[v.parent]));
+        bone.lineTo(at(v));
+        QPainterPathStroker stroker;
+        stroker.setWidth(2 * radius);
+        stroker.setCapStyle(Qt::RoundCap);
+        painter->drawPath(stroker.createStroke(bone).simplified());
+    };
     for(const MorphVertex &v : rig){
         painter->setPen(pen);
         if(v.parent >= 0)
             painter->drawLine(at(rig[v.parent]), at(v));
-        painter->drawEllipse(at(v), v.size, v.size);
+        outline(v, v.size);
         painter->setPen(inner);
-        painter->drawEllipse(at(v), v.size * v.weight, v.size * v.weight);
+        outline(v, v.size * v.weight);
     }
     painter->restore();
     painter->save();
@@ -1029,7 +1045,8 @@ void StickGraphicsItem::paint(QPainter *painter, const QStyleOptionGraphicsItem 
                 && MorphPosed(data->morph_vertices)){
             // the ghost shows the pose: the composite skinned, greyed at grid resolution
             QPoint at;
-            const QImage skinned = DeformImage(*data->stick_img, QPoint(), data->morph_vertices, &at);
+            const QImage skinned = DeformImage(*data->stick_img, QPoint(), data->morph_vertices, &at, nullptr,
+                                               data->morph_binding);
             painter->save();
             painter->setTransform(FreehandGridToScene(), true);
             painter->drawImage(QRectF(at, skinned.size()), GreyKeepingAlpha(skinned));
@@ -1814,13 +1831,16 @@ QRectF StickGraphicsItem::ConstructBr()
     QRectF r = UntransformedBr();
     r |= data->SceneStickTransform().mapRect(r);
     if(data->stick_type == StickData::FREEHAND && !data->morph_vertices.isEmpty()){
-        // skinned pixels never leave the grid plus the influence discs, and the overlay sits on them
+        // Circles: skinned pixels never leave the grid plus the influence discs, and the overlay sits
+        // on them. Bones: every pixel follows some bone, so the grid through each bone's transform
         QPolygonF points;
         for(const MorphVertex &v : data->morph_vertices)
             points << v.rest << v.pos;
+        QRectF reach = MorphBounds(data->morph_vertices) | points.boundingRect();
+        if(data->morph_binding == MorphBinding::Bones)
+            reach |= MorphBonesReach(data->morph_vertices, QRectF(QPointF(0, 0), data->FreehandGrid()));
         const float m = handle_size;
-        r |= FreehandGridToScene().mapRect(MorphBounds(data->morph_vertices) | points.boundingRect())
-                .adjusted(-m, -m, m, m);
+        r |= FreehandGridToScene().mapRect(reach).adjusted(-m, -m, m, m);
     }
     return r;
 }

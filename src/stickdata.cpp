@@ -331,6 +331,7 @@ void StickData::CopyFrom(const StickData &source)
     freehand_layers = source.freehand_layers;
     freehand_grid = source.freehand_grid;
     morph_vertices = source.morph_vertices;
+    morph_binding = source.morph_binding;
     text = source.text;
     text_font = source.text_font;
     text_align = source.text_align;
@@ -1498,12 +1499,14 @@ static void ReadVectorShapes(QDataStream &stream, StickData &stick_data)
 /// @details A FREEHAND stick's layers (record v12 on): their own format version, the count, then
 /// per layer the image (through the image table, so a .sam v3 stores a repeated one once), name,
 /// visibility, depth offset, mask, inversion and (FREEHAND_LAYERS_ORIGIN) its origin on the grid;
-/// the per-layer depth switch after the last one, then (FREEHAND_LAYERS_MORPH) the morph rig. An empty
-/// list is written as such: the reader then rebuilds one layer from the composite (EnsureFreehandLayers()).
+/// the per-layer depth switch after the last one, then (FREEHAND_LAYERS_MORPH) the morph rig and
+/// (FREEHAND_LAYERS_MORPH_BINDING) its weighting method. An empty list is written as such: the reader
+/// then rebuilds one layer from the composite (EnsureFreehandLayers()).
 /// @param layers the list to write: the stick's own, or its cropped copy (StickData::CroppedFreehand()).
 /// @param rig the rig on the same grid as @p layers (the cropped copy's when they are cropped).
+/// @param binding the rig's weighting method.
 static void WriteFreehandLayers(QDataStream &stream, const QList<FreehandLayer> &layers, bool depth_enabled,
-                                const QList<MorphVertex> &rig)
+                                const QList<MorphVertex> &rig, MorphBinding binding)
 {
     stream << StickData::FREEHAND_LAYERS_VERSION;
     stream << (qint32)layers.size();
@@ -1519,6 +1522,7 @@ static void WriteFreehandLayers(QDataStream &stream, const QList<FreehandLayer> 
         stream << (double)v.rest.x() << (double)v.rest.y() << (double)v.pos.x() << (double)v.pos.y();
         stream << v.parent << (double)v.weight << (double)v.size;
     }
+    stream << (qint32)binding;
 }
 
 /// Load-time repair: every layer must lie inside the grid (the composite, the masks and the crop
@@ -1591,6 +1595,11 @@ static void ReadFreehandLayers(QDataStream &stream, StickData &stick_data)
             }
         }
         RepairMorphRig(stick_data.morph_vertices);
+    }
+    if (format >= StickData::FREEHAND_LAYERS_MORPH_BINDING) {
+        qint32 binding = 0;
+        stream >> binding;
+        stick_data.morph_binding = binding == qint32(MorphBinding::Bones) ? MorphBinding::Bones : MorphBinding::Circles;
     }
     BreakBadMasks(layers); // as ReadVectorShapes() does
     FitFreehandLayersToGrid(stick_data);
@@ -1726,7 +1735,8 @@ QDataStream &operator<<(QDataStream &stream, const StickData &stick_data)
         if (stick_data.stick_type == StickData::FREEHAND && stick_data.version >= 12)
             WriteFreehandLayers(stream, freehand_v13 ? crop.layers : stick_data.freehand_layers,
                                 stick_data.vector_depth_enabled,
-                                freehand_v13 ? crop.morph_vertices : stick_data.morph_vertices);
+                                freehand_v13 ? crop.morph_vertices : stick_data.morph_vertices,
+                                stick_data.morph_binding);
     }
     if (stick_data.version >= 15)
         WriteVariations(stream, stick_data.variations); // trailer, every type

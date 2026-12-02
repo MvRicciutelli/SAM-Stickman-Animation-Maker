@@ -1497,14 +1497,46 @@ Widget::Widget(QWidget *parent)
         auto apply_morph = [this]{ view->SetMorphVertexParams(view->morph_weight, view->morph_size); };
         connect(morph_weight_spin, QOverload<int>::of(&QSpinBox::valueChanged), this, apply_morph);
         connect(morph_size_spin, QOverload<int>::of(&QSpinBox::valueChanged), this, apply_morph);
-        auto sync_morph = [this, morph_row, morph_weight_spin, morph_size_spin]{
+        // a second row: the selected freehand's weighting method (StickData::morph_binding), per stick
+        QWidget *binding_row = new QWidget(advanced_draw_tab);
+        binding_row->setObjectName("drawMorphBindingOptions");
+        QHBoxLayout *binding_layout = new QHBoxLayout(binding_row);
+        binding_layout->setContentsMargins(0, 0, 0, 0);
+        binding_layout->addWidget(new QLabel(tr("Weights"), binding_row));
+        QRadioButton *circles_radio = new QRadioButton(tr("Circles"), binding_row);
+        circles_radio->setObjectName("drawMorphCirclesRadio");
+        circles_radio->setToolTip(tr("Each vertex moves only the pixels inside its circle; the rest stay put"));
+        QRadioButton *bones_radio = new QRadioButton(tr("Bones"), binding_row);
+        bones_radio->setObjectName("drawMorphBonesRadio");
+        bones_radio->setToolTip(tr("Every pixel follows its nearest bones (no fold at the circle edge); "
+                                   "a vertex left unmoved keeps the drawing around it still"));
+        binding_layout->addWidget(circles_radio);
+        binding_layout->addWidget(bones_radio);
+        binding_layout->addStretch();
+        binding_row->hide();
+        col->insertWidget(col->indexOf(morph_row) + 1, binding_row);
+        connect(circles_radio, &QRadioButton::clicked, this, [this]{ view->SetMorphBinding(MorphBinding::Circles); });
+        connect(bones_radio, &QRadioButton::clicked, this, [this]{ view->SetMorphBinding(MorphBinding::Bones); });
+        auto sync_morph = [this, morph_row, morph_weight_spin, morph_size_spin, binding_row, circles_radio, bones_radio]{
             morph_row->setVisible(MyView::IsMorphTool(view->vector_tool));
             QSignalBlocker mute_weight(morph_weight_spin), mute_size(morph_size_spin);
             morph_weight_spin->setValue(view->morph_weight);
             morph_size_spin->setValue(view->morph_size);
+            const StickData *s = view->MorphStick();
+            binding_row->setVisible(morph_row->isVisibleTo(morph_row->parentWidget()) && s != nullptr);
+            if(s != nullptr)
+                (s->morph_binding == MorphBinding::Bones ? bones_radio : circles_radio)->setChecked(true);
         };
         connect(view, &MyView::VectorToolChanged, this, sync_morph);
         connect(view, &MyView::MorphVerticesChanged, this, sync_morph);
+        // the radios follow the stick: a selection (UpdateSliders() calls the freehand panel's
+        // refresh) and an undo (queued: after the frame is rebuilt) echo the morph stick's binding
+        refresh_freehand_panel = [layers = refresh_freehand_panel, sync_morph](StickData *s){
+            if(layers)
+                layers(s);
+            sync_morph();
+        };
+        connect(&view->undo_stack, &QUndoStack::indexChanged, this, sync_morph, Qt::QueuedConnection);
         connect(view, &MyView::VectorToolChanged, this, sync_tool_buttons);
         // no final addStretch: the splitter with the grid fills the vertical space
     }

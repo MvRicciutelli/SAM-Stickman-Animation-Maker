@@ -8214,6 +8214,19 @@ bool MyView::SetMorphVertexParams(int weight, int size)
     return true;
 }
 
+/// @details The binding is a property of the stick, like its rig: a frame snapshot carries it, so
+/// undo puts the old one back, and the view's skin cache keys on it.
+bool MyView::SetMorphBinding(MorphBinding binding)
+{
+    StickData *s = MorphStick();
+    if(s == nullptr || s->morph_binding == binding)
+        return false;
+    StoreUndo();
+    s->morph_binding = binding;
+    MorphEdited(s);
+    return true;
+}
+
 bool MyView::DeleteSelectedMorphVertex()
 {
     StickData *s = MorphStick();

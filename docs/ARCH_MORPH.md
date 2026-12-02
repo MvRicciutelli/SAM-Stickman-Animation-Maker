@@ -31,7 +31,8 @@ Free functions (`morphrig.h/.cpp`):
 - `SampleBilinear()`: moved here from a `myview.cpp` static; the freehand magnet warp still uses it.
 - `MorphSubtree()`, `MorphPosed()`, `MoveMorphVertex(rig, i, target, free, rest)`, `RemoveMorphSubtree()`,
   `MorphBoneTransform()`, `MorphBounds()`, `MorphRigsCompatible()`, `RepairMorphRig()`.
-- `DeformImage(image, origin, rig, &out_origin, MorphSkin *skin = nullptr)`.
+- `DeformImage(image, origin, rig, &out_origin, MorphSkin *skin = nullptr, MorphBinding binding = MorphBinding::Circles)`.
+- `MorphSegmentTransform()`, `BonesInfluences()`, `MorphBonesReach()` (see "Binding (per stick)").
 
 ### Posing: the chain rule
 
@@ -75,14 +76,72 @@ The image is cut into a mesh of 8 px cells (`MORPH_MESH_STEP`):
   side it still aliases a little (`ponytail:`).
 - **Fully transparent samples are not written.** (An earlier bug: transparent samples of later cells erased
   pixels an earlier cell had moved there.)
+- **The moved triangles are drawn in threaded row bands.** The still cells are copied first, on one thread. Then
+  the output rows are split into up to 8 bands (`std::thread::hardware_concurrency()`, at least about 32 rows per
+  band), run on `std::async`. Bands are used only from 512 moved triangles; below that it is one band. Each band draws
+  EVERY triangle in the same sorted order, clipped to its rows, so the result is identical to one pass.
+  `RasterTriangle()` takes the raw pixel pointer and stride (`out_bits`, `stride`), the size and a row band
+  (`band_first`, `band_last`): it writes only its band's rows and never calls into the `QImage` (`scanLine()`
+  detaches). `out.bits()` is taken once, before the threads start.
 - Returns the input unchanged (no copy) when nothing painted moves; refuses outputs over 8192 px a side
   (`MORPH_MAX_SIDE`, drawn undeformed).
 - It is a FORWARD map: pixels leave holes where they came from.
 
 `MorphSkin` (`morphrig.h`) is the pose-independent part kept across a drag: the source `cacheKey()`, the
-premultiplied source (shared when it already was), the per-cell "filled" flags, the weights' key (rest x/y,
-weight and size per vertex, plus the origin) and per-node sparse influence lists. `DeformImage()` rebuilds
-whatever no longer matches, so a stale skin only costs memory.
+premultiplied source (shared when it already was), the per-cell "filled" flags, the weights' key (`setup`: the
+binding first, then per vertex rest x/y, weight, size and parent, plus the origin) and per-node sparse influence
+lists. `DeformImage()` rebuilds whatever no longer matches, so a stale skin only costs memory. The key lists the
+parent because Bones weights read the bone (parent -> vertex).
+
+### Binding (per stick)
+
+`enum class MorphBinding { Circles, Bones }` (`morphrig.h`). Circles = everything above (each vertex pulls the pixels
+inside its circle, the rest stay put; folds past about 0.65 x size). Bones = every pixel follows its nearest bones.
+Mesh, still/moved cells, fold draw order and squeeze supersampling are shared: `DeformImage()` only swaps the
+influence lists and the per-vertex transform.
+
+**Weights** (`BonesInfluences()`, called by `PrepareSkin()`): `w_i = weight_i / (1e-4 + (d_i / size_i)^4)`, `d_i` =
+distance to the REST bone segment parent -> i (for a root: to its point). Behind the parent's joint the distance
+also counts the depth behind it: `d = SegmentDistance + max(0, -((x - a) . (b - a)) / |b - a|)`, `a` = parent rest,
+`b` = vertex rest. Why: pixels behind a root are equally far from the root and from its first bone, so without this
+they followed the bone halfway; now a root that does not move keeps the pixels behind it still. Continuous at the
+joint (no tear). Vertices with weight 0 or size 0 are skipped. Normalized to sum 1; shares under 0.2 % (`MIN_SHARE`) are dropped and the rest renormalized, so the far nodes of a
+moved bone stay put and keep the still-cell `memcpy` fast path. Nothing is left unbound: a vertex that does not move
+pins the pixels near it (a lone root = a pin; a plain click with the Add tool makes one).
+
+**Transform**: `MorphSegmentTransform(rig, i)` maps the rest bone (parent -> i) onto the posed one, turned AND
+stretched along its length (the distance across the bone is kept). Both ends land exactly, so bones meeting at a
+joint agree there. A root or a zero-length rest bone translates by its vertex's move. Equal to `MorphBoneTransform()`
+when the bone kept its length (every chain-rule pose). Circles keeps `MorphBoneTransform()`.
+
+**Keys**: `MorphSkin::setup` starts with the binding; `StickGraphicsItem::MorphLayerCache` has a `binding` field
+compared in `CachedMorphedLayer()`. A binding change therefore re-skins.
+
+**Field**: `StickData::morph_binding` (`MorphBinding`, default Circles) belongs to each FREEHAND stick, so two sticks
+can use different methods. `CopyFrom()` copies it (one line), so clones, undo snapshots, variations, the clipboard
+and the library carry it. Inbetweens keep the base frame's binding (the target is its clone). Read by
+`PaintFreehandLayers()`'s skin (`MorphLayerCache::binding`), the onion ghost, `ConstructBr()` (`MorphBonesReach`) and
+the overlay's capsules, all through `data->morph_binding`. There is no app-wide setting, no config.json key and no
+Settings dialog entry.
+
+**Saved** in the FREEHAND layer trailer, format `FREEHAND_LAYERS_MORPH_BINDING` = 4 (see "Serialization"). Formats 1-3
+load as Circles; an unknown value loads as Circles.
+
+**Panel**: the draw panel's second option row `drawMorphBindingOptions` (under the Weight/Size row) has the label
+"Weights" and the radio buttons `drawMorphCirclesRadio` ("Circles") and `drawMorphBonesRadio` ("Bones"), with
+tooltips. It is shown while a morph tool is active on a freehand stick and shows THAT stick's binding. It is refreshed
+on `VectorToolChanged`, `MorphVerticesChanged`, a stick selection (the freehand panel's `refresh_freehand_panel` hook
+also calls it) and every undo-stack change (queued). A click calls `MyView::SetMorphBinding(binding)`: `StoreUndo()`
+on `MorphStick()` (one undo step), then `MorphEdited()`. It returns false, with no undo step, when there is no morph
+stick or the stick already has that binding.
+
+**Overlay** (`PaintMorphOverlay()`): with Bones, each non-root vertex's outlines are capsules round its bone
+(`QPainterPathStroker`, round caps, width 2 x size, dashed at size x weight). Roots (and zero-length bones) keep
+circles.
+
+**Bounding rect**: with Bones `ConstructBr()` also covers `MorphBonesReach(rig, grid)` = the grid rect through every
+vertex's `MorphSegmentTransform()` (every skinned pixel is a blend of those). `MorphBounds()` now also covers each
+bone's capsule at the parent's end (parent rest/pos +- the child's size).
 
 ### Rendering (`stick.h/.cpp`)
 
@@ -152,19 +211,22 @@ addresses do not shift (`AddToolButton()` was split out of `AddToolWithOptions()
 VT_MORPH_*` in the draw tool group; a morph click ends draw mode, then `SetVectorTool()`. One option row
 `drawMorphAddOptions` with `drawMorphWeight` (0..100 %) and `drawMorphSize` (1..2000 px), shown while any morph tool
 is active; it echoes the selected vertex on `MorphVerticesChanged` and `VectorToolChanged`, and its edits call
-`SetMorphVertexParams()`. Icons `resources/36_morph_{add,move,edit}_00001.png` (generated placeholders in the
+`SetMorphVertexParams()`. A second row `drawMorphBindingOptions` (label "Weights", `drawMorphCirclesRadio` /
+`drawMorphBonesRadio`) picks the stick's binding through `SetMorphBinding()` (see "Binding (per stick)"). Icons `resources/36_morph_{add,move,edit}_00001.png` (generated placeholders in the
 existing style).
 
 ### Serialization
 
-FREEHAND trailer format `FREEHAND_LAYERS_MORPH` = 3 (`FREEHAND_LAYERS_VERSION` is now 3). **No
-`StickData::CURRENT_VERSION` bump.** After the depth switch: `qint32` count, per vertex `double` rest x, y, pos x, y,
-`qint32` parent, `double` weight, size. Formats 1-2 load with no rig; newer is refused through
-`RejectNewerVersion()`. The count is capped at 100000 and a truncated stream stops. `RepairMorphRig()` runs after
-the read: a `parent` >= its own index or < -1 becomes a root, `weight` is clamped 0..1, `size` >= 0.
+FREEHAND trailer format `FREEHAND_LAYERS_MORPH` = 3 (the rig), then `FREEHAND_LAYERS_MORPH_BINDING` = 4
+(`FREEHAND_LAYERS_VERSION` is now 4). **No `StickData::CURRENT_VERSION` bump.** After the depth switch: `qint32`
+count, per vertex `double` rest x, y, pos x, y, `qint32` parent, `double` weight, size; then, from format 4, a `qint32`
+`morph_binding` after the rig. Formats 1-2 load with no rig; formats 1-3 load as Circles; an unknown binding value
+loads as Circles; newer than 4 is refused through `RejectNewerVersion()`. The count is capped at 100000 and a
+truncated stream stops. `RepairMorphRig()` runs after the read: a `parent` >= its own index or < -1 becomes a root,
+`weight` is clamped 0..1, `size` >= 0.
 
-A v13+ FREEHAND is written cropped, rig included (`crop.morph_vertices`). Covers `.sam`, `.samlib`, `.stck`, undo
-and the clipboard.
+A v13+ FREEHAND is written cropped, rig and binding included (`crop.morph_vertices`). Covers `.sam`, `.samlib`,
+`.stck`, undo and the clipboard.
 
 `ConvertStick()` clears the rig. `InterpolateStickData()`: identical trees (same count and parents,
 `MorphRigsCompatible()`) blend `rest`/`pos` with `MixPoint` and `weight`/`size` with `Mix`; otherwise the base
@@ -172,10 +234,18 @@ frame's rig stays.
 
 ### Tests
 
-`tests/tst_characterization.cpp`: `MorphRigChainRules`, `MorphDeformMovesPixels`, `MorphRigRoundTrip`,
+`tests/tst_characterization.cpp`: `MorphRigChainRules`, `MorphDeformMovesPixels`, `MorphRigRoundTrip` (the rig and the binding stream and copy, Bones on the
+source; a format-3 trailer, rig and no binding, loads its rig as Circles; the format-2 check drops 8 bytes, rig count
++ binding),
 `MorphToolsViaRealMouseEvents`, `MorphRigMemorySafety` (copy paths equal and independent; a vertex, figure or frame
 deleted and an undo mid-gesture with a tool on, then events, keys and paints; the scene item count and the skin cache
-back to baseline), `BenchMorphDrag`, `MemBenchMorph`. `MorphDeformMovesPixels` also checks the fold order (its last block: the vertex's
+back to baseline), `MorphBonesBinding` (segment transform = bone transform on a chain pose, both ends land on a
+stretched bone; a lone vertex moved 1.5 x its size carries the whole image pixel for pixel; a block outside the turned
+bone's circle turns with it under Bones and stays under Circles; two bars in one frame with the same pose, one
+per binding, skin differently; `SetMorphBinding()` is one undo step (a second call with the same value takes none),
+re-skins, and undo puts Circles back; the lone-vertex check uses a 512 x 512 image, about 8000 moved triangles, so it runs the threaded bands: a
+gap or a doubled row between bands breaks its pixel-for-pixel copy), `BenchMorphDrag` (prints a second BENCH line for
+Bones), `MemBenchMorph`. The suite passed twice in a row (224/224). `MorphDeformMovesPixels` also checks the fold order (its last block: the vertex's
 own pixels stay on top moving in all four directions up to 1.75 x size). Counterproof done for that check: it
 fails with the old mesh order, moving right or down, at 1.2 and 1.75 x size. It also checks the squeeze averaging
 (stripes: pixels 95-97 of the vertex row must be mixed, red in 30..235); counterproof done: the old single-sample
@@ -205,10 +275,16 @@ changed). The morph slots only exposed them by allocating differently.
 | Naive (every node x every vertex, full-bbox barycentric raster of every cell) | 174.8 ms/step | 175.7 ms/step |
 | Now (skin cache, identity cells `memcpy`, empty cells skipped, untouched layers unchanged, scanline raster) | 10.0-10.5 ms/step | 10.6-11.1 ms/step |
 | Now + squeeze supersampling (single run) | 11.69 ms/step | 12.30 ms/step |
+| Circles, before bands | 11.73 ms/step | 12.34 ms/step |
+| Bones, before bands (single run) | 29.04 ms/step | - |
+| Circles, after bands (two runs) | 6.30-6.35 ms/step | 6.84-6.89 ms/step |
+| Bones, after bands (two runs) | 10.57-10.91 ms/step | - |
+
+Bones before bands: the triangle drawing was the cost (node blending about 0.8 ms per 1920x1080 layer).
 
 The cache holds 5.3 MB in 3 entries. `MemBenchMorph` (200 pose steps + 20 undos): process growth within +-0.4 MB. ponytail:
-band-parallel rasterization and a half-resolution skin during a drag were planned only for more than 16 ms/step;
-not done.
+a half-resolution skin during a drag was planned only for more than 16 ms/step; not done. Band-parallel
+rasterization is done (see Skin).
 
 ### Limits
 
@@ -222,4 +298,5 @@ ponytail unless noted:
   distance the vertex travels, at weight 100 %).
 - The Edit tool on a posed frame moves `pos` by the rest's deltas (exact only unposed).
 - A posed source that is not premultiplied keeps a converted copy in the skin.
+- Bones still folds where neighbouring bones pull apart (inside a sharply bent joint), not at circle edges.
 - No `ShapeAt()`-like hit test on deformed pixels: vertices are picked by position only.

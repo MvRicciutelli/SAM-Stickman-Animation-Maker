@@ -166,6 +166,8 @@ void Widget::on_someBtn_clicked(){
 - The morph tools store no `StickData*`: the selection is `StickGraphicsItem::morph_selected`, re-checked every event; `SetMorphVertexParams()` re-reads the vertex AFTER `StoreUndo()` (the snapshot shares the `QList`).
 - Skinned pixels are painted only by `PaintFreehandLayers()` via `CachedMorphedLayer()`; `FreehandGridToScene()` is the one grid-to-scene map.
 - `DeformImage()` never writes fully transparent samples and draws moved cells AFTER the still ones, or later cells erase moved pixels; moved triangles go turned-over first, then least moved first, or a fold hides the vertex's own pixels.
+- `DeformImage()` draws the moved triangles in threaded row bands (each band draws ALL triangles in the sorted order): `RasterTriangle()` must write only its band's rows through `out_bits` and never call into the `QImage` (`scanLine()` detaches).
+- The weighting method (Circles/Bones) is per stick: `StickData::morph_binding` (a `CopyFrom()` line; FREEHAND trailer format 4). It is part of both skin keys (`MorphSkin::setup`, `MorphLayerCache::binding`): a new input of the weights goes in `setup`. Change it only through `MyView::SetMorphBinding()` (one undo step).
 
 **Variations (stick and layer)** (`docs/ARCH_VARIATIONS.md`)
 - The live record IS the shown variation: the snapshot at `active` is `nullptr`, and empty `names` = one implicit variation (no creation site sets anything up). `VariationList` is non-copyable; copy through `CopyFrom()`.

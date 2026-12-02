@@ -12041,6 +12041,7 @@ private slots:
         source.morph_vertices[2].pos = QPointF(25, 5);
         source.morph_vertices[4].weight = 0.25;
         source.morph_vertices[4].size = 7;
+        source.morph_binding = MorphBinding::Bones; // per stick, after the rig (FREEHAND_LAYERS_MORPH_BINDING)
 
         QByteArray bytes;
         {
@@ -12058,19 +12059,48 @@ private slots:
         QCOMPARE(loaded.morph_vertices, cropped);
         QCOMPARE(cropped[0].rest, QPointF(-2, -3)); // it rides its pixels
         QCOMPARE(loaded.morph_vertices[4].weight, 0.25);
+        QVERIFY(loaded.morph_binding == MorphBinding::Bones);
         StickData *copy = source.Clone();
         QCOMPARE(copy->morph_vertices, source.morph_vertices);
+        QVERIFY(copy->morph_binding == MorphBinding::Bones);
         delete copy;
         StickData copied;
         copied.CopyFrom(source);
         QCOMPARE(copied.morph_vertices, source.morph_vertices);
+        QVERIFY(copied.morph_binding == MorphBinding::Bones);
+
+        // a format-3 trailer (rig, no binding) loads its rig with the Circles binding: a v14 record
+        // ends with the binding, so the format word goes back to 3 and the last 4 bytes go
+        const QByteArray head_now = QByteArray::fromHex("00000000ffffffff00000004");
+        StickData v3;
+        v3.CopyFrom(source);
+        v3.version = 14;
+        QByteArray v3_bytes;
+        {
+            QDataStream out(&v3_bytes, QIODevice::WriteOnly);
+            out << v3;
+        }
+        const int v3_at = v3_bytes.indexOf(head_now);
+        QVERIFY(v3_at >= 0);
+        QCOMPARE(v3_bytes.lastIndexOf(head_now), v3_at);
+        v3_bytes[v3_at + head_now.size() - 1] = char(StickData::FREEHAND_LAYERS_MORPH);
+        v3_bytes.chop(4);
+        StickData v3_loaded;
+        {
+            QDataStream in(&v3_bytes, QIODevice::ReadOnly);
+            in >> v3_loaded;
+            QCOMPARE(in.status(), QDataStream::Ok);
+            QVERIFY(in.atEnd());
+        }
+        QCOMPARE(v3_loaded.morph_vertices, cropped);
+        QVERIFY(v3_loaded.morph_binding == MorphBinding::Circles);
         StickData applied;
         applied.CopyFrom(source);
         applied.CropFreehandLayers();
         QCOMPARE(applied.morph_vertices, cropped);
 
-        // a format-2 trailer (no rig): a v14 record with an empty rig ends with the rig count, and its
-        // trailer starts after the "no composite" pair (0, -1)
+        // a format-2 trailer (no rig): a v14 record with an empty rig ends with the rig count and the
+        // binding, and its trailer starts after the "no composite" pair (0, -1)
         StickData old;
         old.CopyFrom(source);
         old.morph_vertices.clear();
@@ -12080,12 +12110,12 @@ private slots:
             QDataStream out(&old_bytes, QIODevice::WriteOnly);
             out << old;
         }
-        const QByteArray head = QByteArray::fromHex("00000000ffffffff00000003");
+        const QByteArray head = head_now;
         const int at = old_bytes.indexOf(head);
         QVERIFY(at >= 0);
         QCOMPARE(old_bytes.lastIndexOf(head), at);
         old_bytes[at + head.size() - 1] = char(StickData::FREEHAND_LAYERS_ORIGIN);
-        old_bytes.chop(4);
+        old_bytes.chop(8);
         StickData old_loaded;
         {
             QDataStream in(&old_bytes, QIODevice::ReadOnly);
@@ -12386,6 +12416,106 @@ private slots:
         view->SetTool(NOTOOL);
     }
 
+    // The Bones binding (per FREEHAND stick, the morph tools' Weights row): the segment transform lands both ends of a
+    // stretched bone and equals the stick-rule one on a chain pose; a lone vertex moved past its circle
+    // carries the whole drawing, pixel for pixel, through the threaded bands (Circles folds there); pixels past a turned bone's
+    // circle turn with it (Circles leaves them); two sticks skin by their own binding, and switching
+    // one is one undo step that re-skins it.
+    void MorphBonesBinding()
+    {
+        MorphVertex root, tip;
+        root.rest = root.pos = QPointF(10, 32);
+        root.size = 12;
+        tip.rest = tip.pos = QPointF(42, 32);
+        tip.parent = 0;
+        tip.size = 12;
+        QList<MorphVertex> rig = { root, tip };
+        MoveMorphVertex(rig, 1, QPointF(10, 80), false, false); // chain rule: the tip swings to (10, 64)
+        for (const QPointF &x : {QPointF(10, 32), QPointF(42, 32), QPointF(60, 20)})
+            QVERIFY(Near(MorphSegmentTransform(rig, 1).map(x), MorphBoneTransform(rig, 1).map(x), 1e-6));
+        QList<MorphVertex> stretched = { root, tip };
+        MoveMorphVertex(stretched, 1, QPointF(70, 50), true, false); // Ctrl: the bone stretches
+        QVERIFY(Near(MorphSegmentTransform(stretched, 1).map(QPointF(10, 32)), QPointF(10, 32), 1e-6));
+        QVERIFY(Near(MorphSegmentTransform(stretched, 1).map(QPointF(42, 32)), QPointF(70, 50), 1e-6));
+
+        // 512 x 512: about 8000 moved triangles, so the threaded bands draw it (a gap between two
+        // bands, or a row drawn twice from another band, would break the pixel-for-pixel copy)
+        QImage image(512, 512, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < 512; y++)
+            for (int x = 0; x < 512; x++)
+                image.setPixel(x, y, qRgba(x / 2, y / 2, 128, 255));
+        MorphVertex lone;
+        lone.rest = lone.pos = QPointF(35, 36);
+        lone.size = 40;
+        QList<MorphVertex> one = { lone };
+        MoveMorphVertex(one, 0, QPointF(95, 36), true, false); // 1.5 x its size
+        QPoint at;
+        const QImage carried = DeformImage(image, QPoint(3, 4), one, &at, nullptr, MorphBinding::Bones);
+        QCOMPARE(at, QPoint(63, 4));
+        QCOMPARE(carried, image);
+
+        QImage block(80, 64, QImage::Format_ARGB32_Premultiplied);
+        block.fill(Qt::transparent);
+        QPainter(&block).fillRect(QRect(58, 30, 4, 4), Qt::red); // 18 px past the tip, outside its circle
+        auto alpha = [&](const QImage &img, const QPoint &origin, QPoint grid){
+            const QPoint px = grid - origin;
+            return img.valid(px) ? qAlpha(img.pixel(px)) : 0;
+        };
+        const QImage bent = DeformImage(block, QPoint(), rig, &at, nullptr, MorphBinding::Bones);
+        QVERIFY(alpha(bent, at, QPoint(10, 81)) > 200); // (60, 32) turned 90 degrees about the root: (10, 82)
+        QCOMPARE(alpha(bent, at, QPoint(60, 32)), 0);
+        const QImage left = DeformImage(block, QPoint(), rig, &at, nullptr, MorphBinding::Circles);
+        QVERIFY(alpha(left, at, QPoint(60, 32)) > 200);
+
+        // per stick: two bars in one frame with the same pose, one per binding, skin differently; the
+        // morph tools' SetMorphBinding() switches one as one undo step, and undo puts it back
+        AddFrame();
+        view->resize(800, 600);
+        auto posed_bar = [this](QPointF origin){
+            StickData *bar = BarFreehand(origin);
+            MorphVertex shoulder, hand;
+            shoulder.rest = shoulder.pos = QPointF(20, 50);
+            shoulder.size = 20;
+            hand.rest = hand.pos = QPointF(60, 50);
+            hand.parent = 0;
+            hand.size = 20;
+            bar->morph_vertices = { shoulder, hand };
+            MoveMorphVertex(bar->morph_vertices, 1, QPointF(20, 90), false, false);
+            bar->view->Refresh(0);
+            return bar;
+        };
+        StickData *circles_bar = posed_bar(QPointF(100, 150));
+        StickData *bones_bar = posed_bar(QPointF(300, 150));
+        bones_bar->morph_binding = MorphBinding::Bones;
+        bones_bar->view->Refresh(0);
+        RenderScene();
+        QVERIFY(circles_bar->view->morph_cache.value(0).binding == MorphBinding::Circles);
+        QVERIFY(bones_bar->view->morph_cache.value(0).binding == MorphBinding::Bones);
+        const QImage circles_skin = circles_bar->view->morph_cache.value(0).image;
+        QVERIFY(bones_bar->view->morph_cache.value(0).image != circles_skin);
+
+        auto bones_sticks = [this]{
+            int count = 0;
+            for (StickData *s : view->my_animation->CurrentFrame()->total_sticks)
+                count += s->stick_type == StickData::FREEHAND && s->morph_binding == MorphBinding::Bones;
+            return count;
+        };
+        view->my_animation->UpdateSelection(circles_bar);
+        view->SetVectorTool(MyView::VT_MORPH_MOVE);
+        QCOMPARE(view->MorphStick(), circles_bar);
+        const int steps = view->undo_stack.count();
+        QVERIFY(view->SetMorphBinding(MorphBinding::Bones));
+        QVERIFY(!view->SetMorphBinding(MorphBinding::Bones)); // already Bones: no second step
+        QCOMPARE(view->undo_stack.count(), steps + 1);
+        QCOMPARE(bones_sticks(), 2);
+        RenderScene();
+        QVERIFY(circles_bar->view->morph_cache.value(0).image != circles_skin); // re-skinned
+        view->Undo();
+        QCOMPARE(bones_sticks(), 1);
+        view->ExitVectorMode();
+        view->SetTool(NOTOOL);
+    }
+
     // ---- Morph benchmarks: print BENCH lines, assert nothing about absolute times ----
     void BenchMorphDrag()
     {
@@ -12424,8 +12554,9 @@ private slots:
         QImage target(1920, 1080, QImage::Format_ARGB32_Premultiplied);
         const int steps = 100;
         QElapsedTimer timer;
-        qint64 skin_ns = 0, render_ns = 0;
+        qint64 skin_ns = 0, render_ns = 0, bones_ns = 0;
         QVector<MorphSkin> skins(stick->freehand_layers.size()); // kept across the drag, as the view keeps them
+        QVector<MorphSkin> bone_skins(stick->freehand_layers.size());
         for (int k = 0; k < steps; k++) {
             const QPointF pivot = stick->morph_vertices[4].pos;
             const double turn = 0.4 * std::sin(k * 0.1);
@@ -12437,6 +12568,13 @@ private slots:
                 DeformImage(layer.image, layer.origin, stick->morph_vertices, &at, &skins[l]);
             }
             skin_ns += timer.nsecsElapsed();
+            timer.start();
+            for (int l = 0; l < stick->freehand_layers.size(); l++) {
+                QPoint at;
+                const FreehandLayer &layer = stick->freehand_layers[l];
+                DeformImage(layer.image, layer.origin, stick->morph_vertices, &at, &bone_skins[l], MorphBinding::Bones);
+            }
+            bones_ns += timer.nsecsElapsed();
             stick->view->Refresh(1);
             timer.start();
             target.fill(Qt::transparent);
@@ -12452,6 +12590,8 @@ private slots:
                          .arg(grid.width()).arg(grid.height()).arg(steps)
                          .arg(skin_ns / 1e6 / steps, 0, 'f', 2).arg(render_ns / 1e6 / steps, 0, 'f', 2)
                          .arg(cache_bytes / 1024).arg(stick->view->morph_cache.size())));
+        QWARN(qPrintable(QString("BENCH morph drag, Bones binding: skin %1 ms/step")
+                         .arg(bones_ns / 1e6 / steps, 0, 'f', 2)));
         QVERIFY(stick->view->morph_cache.size() <= stick->freehand_layers.size());
         view->SetTool(NOTOOL);
     }

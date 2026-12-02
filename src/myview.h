@@ -626,6 +626,11 @@ public:
      * @return false with no selected vertex or nothing changed.
      */
     bool SetMorphVertexParams(int weight, int size);
+    /**
+     * @brief Gives the morph stick's rig a weighting method (Circles, Bones), as one undo step.
+     * @return false without a morph stick or when it already uses @p binding.
+     */
+    bool SetMorphBinding(MorphBinding binding);
     /// @brief Delete key: removes the selected morph vertex and its subtree as one undo step. @return false with none selected.
     bool DeleteSelectedMorphVertex();
     /// @brief Switches the vector tool (VT_NONE without a vector stick); leaving the pen ends the shape being drawn.

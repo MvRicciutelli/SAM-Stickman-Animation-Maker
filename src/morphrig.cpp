@@ -1,8 +1,12 @@
 #include "morphrig.h"
 #include <QLineF>
+#include <QVarLengthArray>
 #include <QVector>
 #include <algorithm>
 #include <cmath>
+#include <future>
+#include <thread>
+#include <vector>
 #include <cstring>
 
 /// @details Moved here from myview.cpp (the freehand magnet's warp) so the morph skin samples the
@@ -123,6 +127,30 @@ QTransform MorphBoneTransform(const QList<MorphVertex> &rig, int index)
             * QTransform::fromTranslate(v.pos.x(), v.pos.y());
 }
 
+/// @details In the rest bone's frame a point is (along, across): the fraction of the bone's length
+/// and the distance off it. The posed point is the same fraction of the posed bone plus the same
+/// distance off it, so a stretched bone stretches the pixels along it and not across.
+QTransform MorphSegmentTransform(const QList<MorphVertex> &rig, int index)
+{
+    const MorphVertex &v = rig[index];
+    const QPointF moved = v.pos - v.rest;
+    if(v.parent < 0 || v.parent >= index)
+        return QTransform::fromTranslate(moved.x(), moved.y());
+    const MorphVertex &p = rig[v.parent];
+    const QPointF d = v.rest - p.rest, d2 = v.pos - p.pos;
+    const double length2 = QPointF::dotProduct(d, d);
+    if(length2 < 1e-12)
+        return QTransform::fromTranslate(moved.x(), moved.y());
+    const double length = std::sqrt(length2), posed_length = std::hypot(d2.x(), d2.y());
+    const QPointF n(-d.y() / length, d.x() / length); // the rest bone's unit normal
+    const QPointF n2 = posed_length < 1e-9 ? n : QPointF(-d2.y() / posed_length, d2.x() / posed_length);
+    // x -> p.pos + d2 (d . (x - p.rest)) / length2 + n2 (n . (x - p.rest))
+    const double m11 = d2.x() * d.x() / length2 + n2.x() * n.x(), m12 = d2.x() * d.y() / length2 + n2.x() * n.y();
+    const double m21 = d2.y() * d.x() / length2 + n2.y() * n.x(), m22 = d2.y() * d.y() / length2 + n2.y() * n.y();
+    return QTransform(m11, m21, m12, m22, p.pos.x() - (m11 * p.rest.x() + m12 * p.rest.y()),
+                      p.pos.y() - (m21 * p.rest.x() + m22 * p.rest.y()));
+}
+
 QRectF MorphBounds(const QList<MorphVertex> &rig)
 {
     QRectF bounds;
@@ -130,8 +158,20 @@ QRectF MorphBounds(const QList<MorphVertex> &rig)
         const QPointF r(v.size, v.size);
         bounds |= QRectF(v.rest - r, v.rest + r);
         bounds |= QRectF(v.pos - r, v.pos + r);
+        if(v.parent >= 0 && v.parent < rig.size()){ // the bone's capsule reaches round its parent's end too
+            bounds |= QRectF(rig[v.parent].rest - r, rig[v.parent].rest + r);
+            bounds |= QRectF(rig[v.parent].pos - r, rig[v.parent].pos + r);
+        }
     }
     return bounds;
+}
+
+QRectF MorphBonesReach(const QList<MorphVertex> &rig, const QRectF &grid)
+{
+    QRectF reach = grid;
+    for(int i = 0; i < rig.size(); i++)
+        reach |= MorphSegmentTransform(rig, i).mapRect(grid);
+    return reach;
 }
 
 bool MorphRigsCompatible(const QList<MorphVertex> &a, const QList<MorphVertex> &b)
@@ -173,11 +213,56 @@ struct Mesh
     QPointF Node(int c, int r) const { return QPointF(qMin(c * MORPH_MESH_STEP, w), qMin(r * MORPH_MESH_STEP, h)); }
 };
 
+/// Distance from @p x to the segment @p a - @p b.
+double SegmentDistance(const QPointF &x, const QPointF &a, const QPointF &b)
+{
+    const QPointF ab = b - a;
+    const double length2 = QPointF::dotProduct(ab, ab);
+    const double t = length2 > 0 ? qBound(0.0, QPointF::dotProduct(x - a, ab) / length2, 1.0) : 0.0;
+    const QPointF closest = a + ab * t;
+    return std::hypot(x.x() - closest.x(), x.y() - closest.y());
+}
+
+/// Bones binding: (vertex, weight) of the node at @p x, inverse distance to every bone (the rest
+/// segment parent -> vertex, the point for a root) over its size, to the 4th power, times its weight,
+/// normalized to sum 1. Behind its parent's joint a bone's distance also counts the depth behind it,
+/// or the pixels behind a root (equally far from the root and from its first bone) would follow the
+/// bone half way. Shares under MIN_SHARE are dropped (and the rest renormalized), so the far nodes of
+/// a moved bone stay put instead of shifting by a hundredth of its move.
+void BonesInfluences(MorphSkin &skin, const QPointF &x, const QList<MorphVertex> &rig)
+{
+    constexpr double MIN_SHARE = 0.002;
+    QVarLengthArray<QPair<int, double>, 32> raw;
+    double total = 0;
+    for(int i = 0; i < rig.size(); i++){
+        const MorphVertex &v = rig[i];
+        if(v.weight <= 0 || v.size <= 0)
+            continue;
+        double d = std::hypot(x.x() - v.rest.x(), x.y() - v.rest.y());
+        if(v.parent >= 0 && v.parent < i){
+            const QPointF a = rig[v.parent].rest, ab = v.rest - a;
+            const double length = std::hypot(ab.x(), ab.y());
+            d = SegmentDistance(x, a, v.rest)
+                    + (length > 0 ? qMax(0.0, -QPointF::dotProduct(x - a, ab) / length) : 0.0);
+        }
+        const double u2 = (d / v.size) * (d / v.size);
+        raw.append(qMakePair(i, v.weight / (1e-4 + u2 * u2)));
+        total += raw.last().second;
+    }
+    double kept = 0;
+    for(const auto &r : raw)
+        if(r.second >= MIN_SHARE * total)
+            kept += r.second;
+    for(const auto &r : raw)
+        if(r.second >= MIN_SHARE * total)
+            skin.influences << qMakePair(r.first, float(r.second / kept));
+}
+
 /// Brings @p skin in line with the source pixels and the rig's rest setup: the premultiplied source and
 /// its filled cells when the pixels changed, every node's influences when the setup (or the source's
-/// place) changed. A pose alone changes neither, which is what makes a drag cheap.
+/// place, or the binding) changed. A pose alone changes neither, which is what makes a drag cheap.
 void PrepareSkin(MorphSkin &skin, const QImage &image, const QPoint &origin, const QList<MorphVertex> &rig,
-                 const Mesh &mesh)
+                 const Mesh &mesh, MorphBinding binding)
 {
     bool new_source = false;
     if(skin.source_key != image.cacheKey() || skin.premultiplied.size() != image.size()){
@@ -197,9 +282,10 @@ void PrepareSkin(MorphSkin &skin, const QImage &image, const QPoint &origin, con
         }
     }
     QVector<double> setup;
-    setup.reserve(rig.size() * 4);
+    setup.reserve(rig.size() * 5 + 1);
+    setup << double(binding);
     for(const MorphVertex &v : rig)
-        setup << v.rest.x() << v.rest.y() << v.weight << v.size;
+        setup << v.rest.x() << v.rest.y() << v.weight << v.size << v.parent;
     if(!new_source && skin.origin == origin && skin.setup == setup && skin.first.size() == mesh.Nodes() + 1)
         return;
     skin.origin = origin;
@@ -210,6 +296,10 @@ void PrepareSkin(MorphSkin &skin, const QImage &image, const QPoint &origin, con
         for(int c = 0; c <= mesh.cols; c++, n++){
             skin.first[n] = skin.influences.size();
             const QPointF x = mesh.Node(c, r) + QPointF(origin);
+            if(binding == MorphBinding::Bones){
+                BonesInfluences(skin, x, rig);
+                continue;
+            }
             for(int i = 0; i < rig.size(); i++){
                 const MorphVertex &v = rig[i];
                 const double dx = x.x() - v.rest.x(), dy = x.y() - v.rest.y();
@@ -231,7 +321,10 @@ void PrepareSkin(MorphSkin &skin, const QImage &image, const QPoint &origin, con
 /// than about 1.5 source pixels along a side) each pixel averages a grid of samples spread over the
 /// source it covers, about one per source pixel and at most MAX_SAMPLES per side: one bilinear sample
 /// there would pick a single stroke out of several and draw the squeezed band as jagged noise.
-void RasterTriangle(QImage &out, const QPoint &out_origin, const QImage &src, const QPointF d[3], const QPointF s[3])
+/// Only output rows @p band_first..@p band_last are touched, through @p out_bits (@p stride pixels a
+/// row), so threads drawing disjoint bands never share a pixel or call into the QImage.
+void RasterTriangle(QRgb *out_bits, qsizetype stride, const QSize &out_size, const QPoint &out_origin,
+                    const QImage &src, const QPointF d[3], const QPointF s[3], int band_first, int band_last)
 {
     constexpr int MAX_SAMPLES = 8; // ponytail: a fixed cap, so a band squeezed more than 8x still aliases a little
     const double ux = d[1].x() - d[0].x(), uy = d[1].y() - d[0].y();
@@ -250,8 +343,8 @@ void RasterTriangle(QImage &out, const QPoint &out_origin, const QImage &src, co
     const int nx = qBound(1, qRound(std::hypot(a11, a21)), MAX_SAMPLES);
     const int ny = qBound(1, qRound(std::hypot(a12, a22)), MAX_SAMPLES);
     const double y_min = qMin(d[0].y(), qMin(d[1].y(), d[2].y())), y_max = qMax(d[0].y(), qMax(d[1].y(), d[2].y()));
-    const int row_first = qMax(0, int(std::ceil(y_min - 0.5 - out_origin.y())));
-    const int row_last = qMin(out.height() - 1, int(std::floor(y_max - 0.5 - out_origin.y())));
+    const int row_first = qMax(band_first, int(std::ceil(y_min - 0.5 - out_origin.y())));
+    const int row_last = qMin(band_last, int(std::floor(y_max - 0.5 - out_origin.y())));
     const double eps = 1e-7; // edges included: a pixel centre on a shared edge is written twice, same value
     for(int py = row_first; py <= row_last; py++){
         const double dy = py + 0.5 + out_origin.y() - d[0].y();
@@ -270,8 +363,8 @@ void RasterTriangle(QImage &out, const QPoint &out_origin, const QImage &src, co
         if(empty || lo > hi)
             continue;
         const int px_first = qMax(0, int(std::ceil(lo + d[0].x() - 0.5 - out_origin.x())));
-        const int px_last = qMin(out.width() - 1, int(std::floor(hi + d[0].x() - 0.5 - out_origin.x())));
-        QRgb *row = reinterpret_cast<QRgb*>(out.scanLine(py));
+        const int px_last = qMin(out_size.width() - 1, int(std::floor(hi + d[0].x() - 0.5 - out_origin.x())));
+        QRgb *row = out_bits + py * stride;
         for(int px = px_first; px <= px_last; px++){
             const double t = px + 0.5 + out_origin.x() - d[0].x();
             QRgb c;
@@ -308,7 +401,7 @@ void RasterTriangle(QImage &out, const QPoint &out_origin, const QImage &src, co
 /// limb swung over the body is drawn over it). The node weights depend on the rest setup only and
 /// live in @p skin across a drag.
 QImage DeformImage(const QImage &image, const QPoint &origin, const QList<MorphVertex> &rig,
-                   QPoint *out_origin, MorphSkin *skin)
+                   QPoint *out_origin, MorphSkin *skin, MorphBinding binding)
 {
     *out_origin = origin;
     if(image.isNull() || !MorphPosed(rig))
@@ -316,13 +409,13 @@ QImage DeformImage(const QImage &image, const QPoint &origin, const QList<MorphV
     MorphSkin local;
     MorphSkin &k = skin != nullptr ? *skin : local;
     const Mesh mesh(image.size());
-    PrepareSkin(k, image, origin, rig, mesh);
+    PrepareSkin(k, image, origin, rig, mesh, binding);
 
     // the pose: each vertex's rest -> posed map, and whether it moves anything at all
     QVector<QTransform> bones(rig.size());
     QVector<bool> moves(rig.size());
     for(int i = 0; i < rig.size(); i++){
-        bones[i] = MorphBoneTransform(rig, i);
+        bones[i] = binding == MorphBinding::Bones ? MorphSegmentTransform(rig, i) : MorphBoneTransform(rig, i);
         moves[i] = !bones[i].isIdentity();
     }
     QVector<QPointF> moved(mesh.Nodes());
@@ -407,19 +500,32 @@ QImage DeformImage(const QImage &image, const QPoint &origin, const QList<MorphV
         }
     }
     std::sort(moved_triangles.begin(), moved_triangles.end());
-    for(const QPair<double, int> &triangle : moved_triangles){
-        const int r = triangle.second / 2 / mesh.cols, c = triangle.second / 2 % mesh.cols;
-        const int a = r * (mesh.cols + 1) + c, b = a + 1, d = a + mesh.cols + 1, e = d + 1;
-        const QPointF sa = mesh.Node(c, r), se = mesh.Node(c + 1, r + 1);
-        if(triangle.second % 2 == 0){
-            const QPointF dst[3] = {moved[a], moved[b], moved[e]}, from[3] = {sa, mesh.Node(c + 1, r), se};
-            RasterTriangle(out, out_rect.topLeft(), src, dst, from);
+    // the moved triangles, in bands of output rows on as many threads: each band draws every triangle
+    // in the same order, clipped to its rows, so the overlaps come out as in one pass
+    QRgb *out_bits = reinterpret_cast<QRgb*>(out.bits()); // detached once, here: the bands never call into out
+    const qsizetype stride = out.bytesPerLine() / qsizetype(sizeof(QRgb));
+    auto draw_band = [&](int band_first, int band_last){
+        for(const QPair<double, int> &triangle : moved_triangles){
+            const int r = triangle.second / 2 / mesh.cols, c = triangle.second / 2 % mesh.cols;
+            const int a = r * (mesh.cols + 1) + c, b = a + 1, d = a + mesh.cols + 1, e = d + 1;
+            const QPointF sa = mesh.Node(c, r), se = mesh.Node(c + 1, r + 1);
+            const QPointF dst[3] = {moved[a], triangle.second % 2 == 0 ? moved[b] : moved[e],
+                                    triangle.second % 2 == 0 ? moved[e] : moved[d]};
+            const QPointF from[3] = {sa, triangle.second % 2 == 0 ? mesh.Node(c + 1, r) : se,
+                                     triangle.second % 2 == 0 ? se : mesh.Node(c, r + 1)};
+            RasterTriangle(out_bits, stride, out.size(), out_rect.topLeft(), src, dst, from, band_first, band_last);
         }
-        else{
-            const QPointF dst[3] = {moved[a], moved[e], moved[d]}, from[3] = {sa, se, mesh.Node(c, r + 1)};
-            RasterTriangle(out, out_rect.topLeft(), src, dst, from);
-        }
-    }
+    };
+    // ponytail: up to 8 bands of equal height; a drawing moved mostly in one band uses fewer threads
+    const int bands = moved_triangles.size() < 512 ? 1
+            : qBound(1, int(std::thread::hardware_concurrency()), qMin(8, out.height() / 32 + 1));
+    std::vector<std::future<void>> parts;
+    for(int i = 1; i < bands; i++)
+        parts.push_back(std::async(std::launch::async, draw_band, out.height() * i / bands,
+                                   out.height() * (i + 1) / bands - 1));
+    draw_band(0, out.height() / bands - 1);
+    for(std::future<void> &part : parts)
+        part.get();
     *out_origin = out_rect.topLeft();
     return out;
 }

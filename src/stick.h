@@ -529,13 +529,14 @@ public:
     QImage CachedFreehandLayer(int index);
 
     /// @brief One layer (or, at index -1, the composite) deformed by the morph rig, keyed by every input
-    ///        DeformImage() reads: the source's cacheKey() and origin, and the whole rig by value.
+    ///        DeformImage() reads: the source's cacheKey() and origin, the whole rig by value, the stick's binding.
     struct MorphLayerCache {
         QImage image;
         QPoint origin;               ///< where image's top-left sits on the grid
         qint64 source_key = 0;
         QPoint source_origin;
         QList<MorphVertex> rig;
+        MorphBinding binding = MorphBinding::Circles;
         MorphSkin skin;              ///< the pose-independent part, reused by every pose of a drag
     };
     QHash<int, MorphLayerCache> morph_cache; ///< per layer index; freed when the view leaves its scene
@@ -554,8 +555,9 @@ public:
     bool MorphOverlayShown() const;
 
     /**
-     * @brief Draws the morph rig: 1 px bones, 1 px influence circles (size, size x weight) and the
-     *        vertex squares, at the rest or posed positions as the view shows them.
+     * @brief Draws the morph rig: 1 px bones, 1 px influence outlines (size, size x weight: circles,
+     *        or with the Bones binding a capsule round each bone and a circle round each root) and
+     *        the vertex squares, at the rest or posed positions as the view shows them.
      * @param painter the painter, in scene coordinates.
      */
     void PaintMorphOverlay(QPainter *painter);

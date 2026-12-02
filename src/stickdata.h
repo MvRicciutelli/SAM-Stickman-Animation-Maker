@@ -271,10 +271,11 @@ public:
     enum FreehandLayersFormat : qint32 {
         FREEHAND_LAYERS_BASE = 1,   ///< image, name, visibility, depth offset, mask, inversion; then the depth switch
         FREEHAND_LAYERS_ORIGIN = 2, ///< + each layer's origin on the grid (qint32 x, y) after its inversion
-        FREEHAND_LAYERS_MORPH = 3   ///< + the morph rig after the depth switch (morph_vertices)
+        FREEHAND_LAYERS_MORPH = 3,  ///< + the morph rig after the depth switch (morph_vertices)
+        FREEHAND_LAYERS_MORPH_BINDING = 4 ///< + the rig's weighting method (qint32 morph_binding) after the rig
     };
     /// Format of a FREEHAND stick's layer list, written at its head.
-    static constexpr qint32 FREEHAND_LAYERS_VERSION = FREEHAND_LAYERS_MORPH;
+    static constexpr qint32 FREEHAND_LAYERS_VERSION = FREEHAND_LAYERS_MORPH_BINDING;
     qint32 version = CURRENT_VERSION; ///< serialization format version of this record; 2 adds the
                                      ///< IK fields below, 3 adds TEXT's text_v_stretch, 4 adds
                                      ///< brush_follows_stick, 5 adds texture_tiled, 6 adds
@@ -540,6 +541,10 @@ public:
      * CopyFrom(), cropped with them (CroppedFreehand()), re-gridded by MyView::EnterDrawMode().
      */
     QList<MorphVertex> morph_vertices;
+
+    /// @brief FREEHAND only: how the rig weighs the pixels (Circles, Bones), chosen per stick in the
+    ///        morph tools' option row. Copied by CopyFrom(), saved after the rig (FREEHAND_LAYERS_MORPH_BINDING).
+    MorphBinding morph_binding = MorphBinding::Circles;
 
     /**
      * @brief freehand_grid, or while it is unset the composite's size, else the layers' joint
