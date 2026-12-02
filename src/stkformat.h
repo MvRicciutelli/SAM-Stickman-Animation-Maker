@@ -2,6 +2,7 @@
 #define STKFORMAT_H
 #include <QList>
 #include <QPointF>
+#include <QRectF>
 #include <QString>
 #include <QStringList>
 
@@ -10,7 +11,7 @@ class StickFigureData;
 /**
  * @brief Import/export of foreign stickfigure formats: Pivot Animator .stk (modern
  *        compressed "Pivot 3/4/5" variant and legacy uncompressed "Pivot 2" variant)
- *        and Stick Nodes .nodes.
+ *        and Stick Nodes .nodes (plus the figures of .piv and .nodemc animations).
  *
  * Pure model layer: converts between files and StickFigureData, no scene or widget
  * dependency. The binary layouts, the mapping tables and every defensive rule
@@ -57,7 +58,7 @@ QList<StickFigureData *> ImportPiv(const QString &path, const QPointF &target_ce
 
 /**
  * @brief Reads a Stick Nodes .nodes file (uncompressed big-endian or zlib little-endian,
- *        auto-detected; versions 160..403 build 72) into a new figure record.
+ *        auto-detected; versions 160..434 build 121) into a new figure record.
  * @param path file to read.
  * @param target_center same recentering as ImportStk().
  * @param warnings receives one line per degraded/skipped foreign feature; never null.
@@ -66,6 +67,48 @@ QList<StickFigureData *> ImportPiv(const QString &path, const QPointF &target_ce
  */
 StickFigureData *ImportNodes(const QString &path, const QPointF &target_center,
                              QStringList *warnings, QString *error);
+
+/**
+ * @brief The stickfigures of a Stick Nodes movie clip (.nodemc), one list of layers per clip
+ *        frame. A layer is a group of joined objects (figures and sprites) merged into one
+ *        figure, as ImportPiv() merges joined Pivot figures. Owns every record.
+ */
+struct NodemcClip
+{
+    QList<QList<StickFigureData *>> frames; ///< per clip frame, its layers, bottom first
+    QStringList layer_names;                ///< one per layer when consistent, else empty
+    bool consistent = false;                ///< every frame has the same layers: same objects, same joins
+
+    NodemcClip() = default;
+    ~NodemcClip();
+    NodemcClip(const NodemcClip &) = delete;
+    NodemcClip &operator=(const NodemcClip &) = delete;
+};
+
+/**
+ * @brief Reads every frame of a Stick Nodes movie clip (.nodemc, versions up to 434 build 121).
+ *        Figures are posed as in each frame; sprites become IMAGE sticks hung on the node they
+ *        are joined to, each carrying one stick variation per sprite image its object shows in
+ *        the clip. The whole clip is scaled down (never up) to fit @p canvas and centred on it,
+ *        one factor for every frame.
+ * @param path file to read.
+ * @param canvas scene rectangle the clip is fitted into.
+ * @param clip receives the frames; untouched on failure.
+ * @param warnings receives one line per degraded/skipped foreign feature; never null.
+ * @param error receives the failure reason when false is returned; never null.
+ * @return true when at least one frame holds a layer.
+ */
+bool ImportNodemc(const QString &path, const QRectF &canvas, NodemcClip *clip,
+                  QStringList *warnings, QString *error);
+
+/**
+ * @brief Folds a consistent clip into one frame: layer @p layers[i] of the first clip frame,
+ *        holding one figure variation per clip frame ("Frame 1", "Frame 2", ...), the first shown.
+ * @param clip a clip whose @c consistent is true.
+ * @param layers indices into each clip frame's layer list.
+ * @return heap-allocated figures (caller owns), in the order of @p layers.
+ */
+QList<StickFigureData *> NodemcLayersAsVariations(const NodemcClip &clip, const QList<int> &layers);
 
 /**
  * @brief Writes a figure record as a Pivot .stk file.

@@ -1,18 +1,21 @@
 # Foreign Stickfigure Formats — Implementation Manifest
 
 How SAM imports and exports Pivot Animator `.stk` and Stick Nodes
-`.nodes` stickfigures. All conversion code lives in `stkformat.h` / `stkformat.cpp`
+`.nodes` stickfigures, and imports Stick Nodes `.nodemc` movie clips. All conversion
+code lives in `stkformat.h` / `stkformat.cpp`
 (pure model layer, no scene/widget dependency); the only UI entry points are the
 two file dialogs in `mymainwindow.cpp` (`on_actionload_triggered` /
-`on_actionsave_triggered`). Byte-level findings and mapping rationale:
-STK_IMPORT_EXPORT_PLAN.md. Tests: `tests/tst_characterization.cpp` (`Stk*`/`Nodes*`
-slots, sample files under `tests/data/`).
+`on_actionsave_triggered`; `.nodemc` continues in `MyMainWindow::ImportMovieClip()`).
+Byte-level findings and mapping rationale:
+STK_IMPORT_EXPORT_PLAN.md. Tests: `tests/tst_characterization.cpp` (`Stk*`/`Nodes*`/`Nodemc*`
+slots, sample files under `tests/data/`; the `.nodemc` tests build synthetic clips).
 
 ```
                  IMPORT                                   EXPORT
   .stk  (Pivot 3/4/5) ──┐                       ┌── .stk (Pivot 5)         full fidelity
   .stk  (Pivot ≤2)    ──┼──► StickFigureData ───┼── .stk (Pivot 2)         Stick Nodes-importable
-  .nodes (SN ≤4.2.3)  ──┘          │            └── .nodes (v403 build 72) newest dialect only
+  .nodes (SN ≤4.3.4)  ──┘          │            └── .nodes (v403 build 72) newest dialect only
+  .nodemc (movie clip) ──► several frames of StickFigureData   (import only)
                                    ▼
                      PopulateLiveStickFigure()  /  ExtractStickFigureData()
                      (the same bridges the native .stck path uses)
@@ -88,12 +91,15 @@ type: 0 stick · 1 circle.  No colors, no caps, no fills, no sections.
 Same joint model and angle reference as modern, just normalized to [0, 2π).
 ```
 
-### 1.3 Stick Nodes .nodes — read (any version 160..403 b72) + written (v403 b72 only)
+### 1.3 Stick Nodes .nodes — read (any version 160..434, build ≤121) + written (v403 b72 only)
+
+The newest sample (SN 4.3.4, v434 b121, uncompressed big-endian) parses with the
+unchanged b72 node layout.
 
 ```
 CONTAINER DETECTION ────────────────────────────────────────────────────────
   first i32, read BIG-endian:
-    160 ≤ value ≤ 403 ──► file is UNCOMPRESSED, all fields BIG-endian (old SN)
+    160 ≤ value ≤ 434 ──► file is UNCOMPRESSED, all fields BIG-endian (old SN)
     anything else     ──► whole file is a bare zlib stream (no marker);
                           inflate, re-read header LITTLE-endian (new SN)
 
@@ -111,7 +117,8 @@ PAYLOAD ────────────────────────
 │     └─ node ── ...          its children follow immediately, recursively│
 ├──────────────────────────────────────────────────────────────────────────┤
 │ if v≥230:      poly_count i32 + polyfill records                        │
-│ if v≥403 b≥38: connector_count i32 + connector_count × (i32, i32)       │
+│ if v≥403 b>38: connector_count i32 + connector_count × (i32, i32)      │
+│                (consumed when it fills the rest of the file exactly)    │
 └──────────────────────────────────────────────────────────────────────────┘
 
 NODE record — ~45 fields, most gated on (version, build); the full ordered
@@ -122,7 +129,7 @@ gate table is STK_IMPORT_EXPORT_PLAN.md §2.9. The fields the converter USES:
 │ −1 root   │ →z-order   │ →froz  │ offset    │ (int!)      │ + circle  │ i32     │
 │ 0/1 line  │            │        │ from      │             │ outline   │         │
 │ 2/4 circle│            │        │ parent    │             │ color     │         │
-│ 3/6 trap. │            │        │           │             │           │         │
+│ 3/6 trap. │            │        │ (y UP)    │             │           │         │
 │ 5/7 other │            │        │           │             │           │         │
 └───────────┴────────────┴────────┴───────────┴─────────────┴───────────┴─────────┘
 POSE: the format carries the pose TWICE — local_x/y offsets AND a local_angle
@@ -131,6 +138,86 @@ geometry from the ANGLE chain; real files keep both consistent. Import reads
 the offsets; export writes BOTH, consistent by construction.
 ```
 
+### 1.4 Stick Nodes .nodemc movie clip — read (v400..434, build ≤121)
+
+No public spec exists. The layout was reverse-engineered from five clips (4.1.7 v417 b35,
+4.2.3 v423 b72, 4.3.1 v431 b117, two 4.3.4 v434 b121); every one parses to its exact last byte.
+
+```
+FILE: 9-byte magic 01 02 03 04 05 06 07 08 09, then a gzip stream
+      (inflate with zlib, windowBits 16+15)
+
+PAYLOAD (big-endian) ────────────────────────────────────────────────────────
+  version i32, build i32, title (i32 length + UTF-8)
+  frame_count i32, figure_count i32, sprite_count i32, unknown i32 (0), image_count i32
+  image_w i32, image_h i32, image_count × (w*h*4 RGBA)        embedded images, skipped
+        (= per-frame THUMBNAILS: image_count == frame_count, each frame rendered at 640x360,
+         the 1920x1080 canvas at 1/3, rows stored bottom-up (OpenGL); skipped on import,
+         useful as ground truth when reverse-engineering)
+  i32, i32, i32, i16                                           clip settings, skipped
+  figure_count × LIBRARY FIGURE { name string, a .nodes body (version, build, scale, ABGR colour,
+                                  node tree, polyfills), connector_count i32 + count × (i32,i32) }
+        (each pair = connector node draw index, partner node draw index; kept in
+         McFigure::connector_pairs and applied by ResolveConnectors(), see below)
+  sprite_count × SPRITE { u8, name string, id i32, u8, u8, f32 anchor_x, f32 anchor_y, f32 sx, f32 sy,
+                          u8, w i32, h i32, len i32 (= w*h*4), RGBA8888 pixels top-down }
+        a record whose leading u8 is 1 is a sprite GROUP instead: name string, id i32,
+        member_count i32, member_count × i32 member ids, no pixels. It keeps its slot in the
+        sprite list (frame objects index sprites by position). Seen in
+        Harmonicans-Pack-Number-1-Movieclip.nodemc, which still fails later at "frame 1,
+        object 1" (unknown object layout, not investigated).
+  frame_count × FRAME {
+     f32 1, f32 0, f32 1, colour u32, object_count i32
+     object_count × OBJECT, starting with type i32:
+        0 FIGURE: lib_index i32, object_id i32,
+                  96-byte header (scale f32 @0, x f32 @83, y f32 @87, figure colour ABGR @91),
+                  (library node count incl. root) × 83-byte POSE record, in the library's
+                  depth-first order (+20 bytes appended to a connector node's record),
+                  24-byte trailer
+        2 SPRITE: sprite_index i32, object_id i32, then 124 bytes (v<430) or 157 bytes (v≥430:
+                  4.3.0 added 8 skew/distortion floats + 1 byte): sx f32 @84, sy f32 @88,
+                  [v≥430: 8 × f32 distortion], anchor 0.5/0.5, x f32, y f32, angle f32 (degrees)
+     join_count i32, join_count × JOIN { child object INDEX (position in this frame's list) i32,
+                                         parent object ID i32, parent node DRAW INDEX i32,
+                                         angle offset f32 }
+  }
+
+POSE record offsets: length f32 @38, thickness i32 @42, local angle f32 @46 (relative to the
+  parent node's absolute angle; the root's value is the figure's absolute rotation),
+  default local angle @50, default absolute angle @54, colour ABGR @58, gradient colour @62 (read per frame),
+  outline colour @66, u8 @70, colour @71, 2 unknown bytes @75, curve i32 @77 (per frame; may
+  differ in sign from the library node's value, e.g. on mirrored instances), i16 @81.
+Geometry: abs[root] = a[root]; abs[n] = abs[parent] + a[n];
+  pos[n] = pos[parent] + length·scale·(cos abs, sin abs), y UP, degrees counter-clockwise
+  (Stick Nodes convention; mirrored to SAM's y-down on import, see §2.4).
+Connectors (ResolveConnectors(), after the FK of each figure object): every connector node
+  moves onto its partner node's position and its whole branch (the pre-order run of its
+  descendants) is translated by the same delta. Pairs apply in table order, pass after pass,
+  until nothing moves (cap 8 passes); a pair whose partner lies inside the connector's own
+  branch is skipped. The pose records hold the UNGLUED FK position (Glock 19 clip: sight rail
+  127.5 units under the slide). Inferred from one clip; the connector prefix (percent, method,
+  reversed) is not read.
+Curve (.nodes library field `curve` = segment_curve_radius; .nodemc pose @77): circular arc from
+  the segment's start to its end whose SAGITTA = the curve value in figure units (x figure scale
+  for .nodes; x object scale x clip fit factor for .nodemc), positive bulging to the LEFT of the
+  segment direction in y-up coordinates. NOT a percentage of the chord. Measured on
+  sticknodes.com thumbnails: Stylized-Tripod-WOTW-v2 legs, curves 79/62/21 on 775-unit chords,
+  bow 78/60/17 units. A sagitta over half the chord draws more than a half circle. Shared
+  helper: ArcPoints(). curve_circulization is not read.
+half_arc (.nodes field 20, v>=256): a circle/ellipse with half_arc becomes a POLYGON half-disc
+  centred on the segment's START (P1), radius = segment length, the half toward P2 (My-Pokeball);
+  an ellipse keeps the full width across as thickness. triangle_upside_down (field 21, v>=300)
+  on a half arc flips it: centred on P2, the half toward P1 (Stylized-Tripod's dome).
+  Measured on sticknodes.com thumbnails.
+```
+
+Verified facts: every figure-figure join of the samples lands its child's (x, y) exactly on
+the parent node computed this way (157 of 157); every joined sprite sits exactly on its parent
+node, with angle = parent absolute angle + join angle offset.
+
+Sprite object size gate: v≥430 → 157 bytes, else 124 (4.3.0 = v430 is when distortion
+appeared; v418..429 is assumed 124, no sample).
+
 ---
 
 ## 2. Import logic
@@ -138,7 +225,8 @@ the offsets; export writes BOTH, consistent by construction.
 ### 2.1 Entry and routing (`on_actionload_triggered`)
 
 ```
-file dialog: "Stickfigure (*.stck) ; Pivot Animator figure (*.stk) ; Stick Nodes figure (*.nodes)"
+file dialog: "Stickfigure (*.stck) ; Pivot Animator figure (*.stk) ;
+              Stick Nodes figure (*.nodes *.nodemc)"
         │
         ├─ *.stck ───────────────► native path (StickFigure::LoadStickFigure), unchanged
         │
@@ -151,6 +239,29 @@ file dialog: "Stickfigure (*.stck) ; Pivot Animator figure (*.stk) ; Stick Nodes
         StoreUndo() → Widget::AddStick() → PopulateLiveStickFigure(figure, data, true, true)
                     → append sticks to Frame::total_sticks → MyView::AddHandles()
                     → one QMessageBox listing all conversion warnings (if any)
+
+        └─ *.nodemc ─► MyMainWindow::ImportMovieClip()
+              ImportNodemc() first (failure ⇒ error box, nothing changed)
+              clip has several frames or layers?
+                 yes ──► dialog `nodemcImportDialog` (reachable by samctl):
+                   1 frames: radio `nodemcFramesRadio` (default)
+                        "each clip frame in its own frame, from the current one; frames
+                         appended when the animation runs out"
+                      OR radio `nodemcVariationsRadio`
+                        "everything in the current frame, each layer gets one variation
+                         per clip frame"   (enabled only when `consistent`)
+                   2 layers: checkable list `nodemcLayerList`, enabled only when `consistent`
+                        (otherwise shows frame 1's layers, disabled, all are imported);
+                        OK disabled with nothing checked
+              single frame, or variations mode:
+                 same AddImportedLayers() path as .stk/.nodes/.piv
+                 (StoreUndo + one new layer per figure)
+              frames mode (several frames): for clip frame k, SAM frame current+k is
+                 rebuilt as pure data (ExtractFrameData() + AppendFigureToFrame() of the
+                 chosen layers; a new frame starts from an empty FrameData, given an empty
+                 layer if it would have none); the block is inserted in front of the frames
+                 it replaces (InsertFrames) and those are deleted (DeleteFrames), all inside
+                 ONE undo_stack macro ⇒ ONE undo step; then the block's first frame is shown
 ```
 
 ### 2.2 `ImportStk()` — both Pivot dialects
@@ -203,11 +314,11 @@ BuildFigure():  joints by forward kinematics (angles are ABSOLUTE, no chain):
 ```
 read file bytes
      │
-     ├─ BE i32 ∈ [160,403] ──► big-endian cursor over raw bytes
+     ├─ BE i32 ∈ [160,434] ──► big-endian cursor over raw bytes
      └─ else ────────────────► inflate whole file (fail ⇒ REJECT), little-endian cursor
                                      │
                                      ▼
-header: version/build gate check (v>403 or 403/b>72 or v<160 ⇒ REJECT "newer than supported")
+header: version/build gate check (v>434 or build>121 ⇒ REJECT "newer than supported"; v<160 ⇒ REJECT)
         scale sanity (finite, 0 < s ≤ 1000), figure color (ABGR)
                                      │
                                      ▼
@@ -216,12 +327,15 @@ overflow the C++ stack; total node budget 65535):
     read root (type −1, pure joint, produces NO stick)
     per node:  ReadNode() consumes every version-gated field at its exact size
                (unmapped fields are read-and-dropped, never guessed)
-               position = parent_pos + scale·(local_x, local_y)
+               position = parent_pos + scale·(local_x, −local_y)   (file is y UP, SAM y-down)
                ┌─ root's 1st child ⇒ master_stick
                ├─ root's other children ⇒ stepchildren of master (origin-attached)
                └─ others ⇒ child of parent's stick, stepchild inherited
-               type mapping (0/1→LINE round/square · 2→CIRCLE hollow · 4→CIRCLE filled
-                             5→CIRCLE+warn · 3→TRAPEZOID zero tip · 6→TRAPEZOID/TAPER
+               type mapping (0/1→LINE round/flat · 2/4→CIRCLE, filled with the segment
+                             paint unless circle_is_hollow (v≥403 b≥21) · 5→CIRCLE as long
+                             as the segment, as wide as thickness (img_w_scale = thickness/length,
+                             NoPen; deduced from Kakyoin files, no spec), counted as approximation
+                             · 3→TRAPEZOID zero tip · 6→TRAPEZOID/TAPER
                              7→POLYGON as a regular num_polygon_vertices-gon inscribed
                                in the circle whose diameter is the segment (assumed
                                convention, counted as approximation; <3 verts → LINE)
@@ -234,9 +348,92 @@ trailing sections parsed TOLERANTLY (any inconsistency stops the section, keeps 
     polyfills (v≥230) → POLYGON sticks: anchor/vertex node draw-indices resolved to
     positions via the walk's draw-index→slot map; same MakePolygonStick() mapping as
     STK (anchor node = parent, z just behind it); unresolvable references → skip+warn
-    connectors → "trailing data ignored" warning
-summary warnings: stretchy, curved, gradients, locks, connectors, shapes
+    outline = the ANCHOR node as FIRST vertex, then the listed vertices (Electric-Guitar-Explorer's
+    lower wing is only the anchor). An edge between a node and its own child follows that
+    child's curved-segment arc (Altiwyres-Face pupils: two-vertex fill = one arc + its chord);
+    each segment shapes at most one edge (measured on sticknodes.com thumbnails; same in .nodemc)
+    trapezoid rounded flags (field 25): two independent flags, either set ⇒ TAPER; an end with
+    its flag clear is flat (hard_bottom = !start, hard_top = !end); curved segments carry the
+    per-end caps into the MULTILINE. Explicit widths (field 22) × header figure scale
+    connectors (v≥403 b>38) → consumed when count + count×(i32,i32) fills the rest of the
+    file exactly; any other trailing bytes → "trailing data ignored" warning
+curved LINE/TRAPEZOID/TAPER nodes → MULTILINE arcs via CurveNodeStick(), side −1 (§2.4; line already mirrored)
+gradients → ObjectMode QLinearGradient via NodePaint(): mode 0 sideways, else along the stick; reverse swaps;
+    segment colour at the parent joint, gradient colour at the child (assumption, undocumented)
+    observed: gradient_mode 2 in the v434 Kakyoin file on circle/ellipse nodes, meaning unknown
+    (sticknodes-rs knows only 0 sideways / 1 normal); NodePaint() treats any value ≠ 0 as normal
+summary warnings: stretchy, locks, connectors, shapes
 RecenterFigure() as above
+```
+
+### 2.4 `ImportNodemc()`
+
+```
+bool StkFormat::ImportNodemc(path, canvas QRectF, NodemcClip*, warnings, error)
+NodemcClip { frames: QList<QList<StickFigureData*>>  (per clip frame, its layers bottom first),
+             layer_names, consistent }
+NodemcLayersAsVariations(clip, layers)
+
+read file ──► check magic, gunzip (512 MiB inflate cap)
+     │
+     ▼
+PARSE + VALIDATE EVERYTHING FIRST: bounded counts, finite/plausible floats,
+  lib/sprite index in range, sprite pixel length == w*h*4, max 8192 px side,
+  version/build ≤ 434/121, payload must END EXACTLY at its last byte
+  else REJECT "does not end where expected"  ← the guard against unknown variants
+  (figures are built only after, so a refused file changes nothing)
+     │
+     ▼
+FIT: ONE uniform factor for the whole clip (all frames' node positions + sprite boxes),
+     only scales DOWN to the canvas, centred on it.
+     (the live FitImportedFigures() is NOT used for .nodemc)
+     │
+     ▼
+PER FRAME
+  GLUE: after each figure object's forward kinematics, ResolveConnectors() snaps connector
+     nodes onto their partner nodes (§1.4); the "N connector(s) imported as normal sticks"
+     warning stays.
+  LAYERS: joins group objects into layers (one StickFigureData each, like .piv).
+     bad target / second join of the same child / loop ⇒ join dropped (warning),
+     the object becomes its own layer.
+     layer order = first object of the group in file order
+     z = (object's cumulative base in file order, first = bottom)
+         + rank of the node's draw index, all / 100
+       (file order = bottom, first object lowest: verified against the Obi-Wan thumbnail)
+  COORDINATES: Stick Nodes is Y-UP. One mapping, McBuild::Map: x kept, y mirrored about the
+     clip's bounds centre, then scaled and centred. Sprite angles are negated (a sprite turned
+     +a in Stick Nodes turns a counter-clockwise on screen); sprite pixel rows used as stored.
+  CURVES: CurveNodeStick() (stkformat.cpp), called with side -1 here (already mirrored);
+     .nodes calls it with side +1 (coordinates as stored). A curved LINE/TRAPEZOID/TAPER
+     (node types 0, 1, 3, 6) becomes a MULTILINE through 8 interior points of the arc
+     (§1.4), each with curvature 1; vertex widths run from the segment's start width to its
+     end width (trapezoid start/end, triangle → 0, line = thickness); ends round for round
+     segments/TAPER, sharp otherwise. Circles and polygons ignore the curve.
+  TREE: root object's first stick = master; its other root children = master stepchildren.
+     A joined child object's root children hang on the stick ending at the join node
+     (stepchild inherited), or on the parent's own root anchor when joined at the root.
+  STYLE: ApplyNodeStyle(), same as .nodes; colour = use_color ? pose colour : object figure
+     colour; thickness and trapezoid widths × object scale × fit factor.
+     Library polyfills → POLYGON sticks per frame (same rigid approximation as .nodes).
+  SPRITES → IMAGE sticks:
+     P1 on the sprite centre (= its parent node); line pointed at angle+90° so the image
+     is upright in the sprite's frame; line length = longer drawn side;
+     img_w/h_scale absorb unequal sx/sy (StickGraphicsItem::CalcImgSize() convention).
+     A sprite object showing several sprite images across the clip gets one STICK
+     VARIATION per image (named after the sprite, sorted by sprite index), the frame's
+     own image live/active (docs/ARCH_VARIATIONS.md).
+     Objects joined to a sprite hang where the sprite hangs (one joint: its centre).
+     Mirrored (negative scale) and skewed/distorted sprites import plain (warned).
+     │
+     ▼
+CONSISTENCY: a frame's key = its layers' members (type, library index for figures,
+  object id, parent id, join node; NOT the sprite index, which may change → stick variations).
+  consistent = every frame has the same key AND frame 1 has a layer;
+  then layer_names lists the layers.
+
+NodemcLayersAsVariations(clip, layers): layer L of clip frame 1 cloned, plus one FIGURE
+  variation per clip frame ("Frame 1".."Frame N", snapshot = CaptureVariation() of each
+  frame's layer, first shown).
 ```
 
 ---
@@ -312,18 +509,21 @@ guards: non-empty; ≤65535 sticks
           ├─ master's stepchildren        the first child as the main branch)
           └─ orphans (warn)               everyone else under its parent's node
 3  per stick, resolve BOTH pose representations from one offset:
-        offset      = p2 − parent_node_position
-        local_x/y   = offset                      (cached representation)
+        offset      = p2 − parent_node_position   (SAM y-down)
+        local_x/y   = (offset.x, −offset.y)       (cached representation, y UP)
         length      = |offset|
-        global θ    = atan2(offset.y, offset.x) in degrees
+        global θ    = atan2(−offset.y, offset.x) in degrees (counter-clockwise, y up)
+        (all via PlaceNode(): normal nodes, MULTILINE chain links, polyfill carriers)
         local_angle = θ(self) − θ(parent node)    (authoritative representation)
      ⇒ identical geometry whichever one Stick Nodes trusts
-4  type mapping: LINE→0/1 by cap · CIRCLE→2 (NoBrush) / 4 (filled; fill color =
+4  type mapping: LINE→0/1 by cap · CIRCLE→2 + circle_is_hollow=1 (NoBrush) / 4 (filled; fill color =
    brush, outline color = pen, use_circle_outline=1) · RECT/TRAPEZOID/TAPER→6
    with exact f32 start/end widths (+rounded-end flags for TAPER) · IMAGE→0+warn ·
    POLYGON→0 thickness 0 (invisible skeleton) + one invisible carrier node per
    vertex (child of the skeleton node) + one polyfill trailer record referencing
-   them by draw index (anchor = skeleton, use_polyfill_color=1, brush color) ·
+   them by draw index (anchor = the first vertex carrier, which takes over the polygon's draw
+   index; the invisible skeleton gets a new one at the end; the other carriers are the
+   attached vertices; use_polyfill_color=1, brush color) ·
    MULTILINE→a CHAIN of type-0 nodes (one per path edge, thickness = mean of the
    edge's vertex widths, curvature warned away; children attach to the last node).
    NOTE: whether Stick Nodes itself reads the polyfill trailer from compressed
@@ -347,11 +547,11 @@ guards: non-empty; ≤65535 sticks
 | # | rule |
 |---|------|
 | 1 | Every read goes through the bounds-checked `ByteCursor`; overrun latches a fail flag checked at section boundaries — clean error, never UB. |
-| 2 | Unknown layout ⇒ reject, never guess: modern-STK unknown flag bits; `.nodes` version/build above 403/72; non-`z`, non-v2, non-plausible containers. |
+| 2 | Unknown layout ⇒ reject, never guess: modern-STK unknown flag bits; `.nodes` version/build above 434/121; `.nodemc` above 434/121 or a payload not ending at its last byte; non-`z`, non-v2, non-plausible containers. |
 | 3 | Structural sanity: counts within budget (65535; v2 = 255 by construction), parent references only to earlier segments, v2 ids sequential, exact v2 size equation, `.nodes` child_count ≥ 0 and cumulative budget. |
 | 4 | Numeric sanity: lengths/thicknesses/angles finite and within plausible magnitude, `.nodes` scale ∈ (0, 1000]. |
 | 5 | No recursion over untrusted data: `.nodes` import AND export walk the tree with explicit stacks. |
-| 6 | Import converts before any UI mutation; failures leave the animation untouched. |
+| 6 | Import converts before any UI mutation; failures leave the animation untouched. `.nodemc` builds figures only after the whole payload validated. |
 | 7 | Unknown-but-skippable content (STK section A, `.nodes` trailing sections, trailing bytes) is skipped with a warning, keeping the figure. |
 | 8 | Export writes neutral (not zero) values into foreign-only behavior fields, and refuses inconsistent trees (unreachable/cyclic sticks) instead of writing garbage. |
 
@@ -361,9 +561,15 @@ guards: non-empty; ≤65535 sticks
 |---|---|
 | N polygon fills imported as polygon sticks (rigid, one-joint attach) | import (STK modern, .nodes) |
 | N polygon fills skipped (unresolvable node references) | import (.nodes) |
-| N stretchy / curved / gradient / locked / connector nodes degraded | import (.nodes) |
+| N stretchy / locked / connector nodes degraded | import (.nodes) |
 | N unknown-type or shape segments approximated | import (both) |
-| trailing/unrecognized data ignored | import (both) |
+| trailing/unrecognized data ignored (a `.nodes` connector table that fills the file's tail does not trigger it) | import (both) |
+| embedded images not imported | import (.nodemc) |
+| polygon fills as polygon sticks | import (.nodemc) |
+| N joins unresolved, objects kept as separate layers | import (.nodemc) |
+| N mirrored sprite placements unmirrored | import (.nodemc) |
+| N skewed/distorted sprites undistorted | import (.nodemc) |
+| stretchy / lock / connector / shape counts (once per library figure used, not per frame) | import (.nodemc) |
 | images / rects / tapers / trapezoids exported as plain segments | export (.stk) |
 | N polygon sticks exported as polygon fill + invisible vertex segments/nodes | export (PIVOT5, .nodes) |
 | polygon fills unsupported: polygons exported as invisible segments | export (PIVOT2) |
@@ -376,11 +582,33 @@ guards: non-empty; ≤65535 sticks
 
 ## 6. Verification
 
-- 14 automated tests (`Stk*`, `Nodes*`) over 16 real sample files: per-feature
+- Automated tests (`Stk*`, `Nodes*`) over 16 real sample files: per-feature
   import assertions, corrupt-file rejection (truncation, bombs, bad references,
   unknown variants), full export↔import round-trips (including the 91-stick
   Zed-Stickman through the `.nodes` writer, endpoint drift < 0.75 px), and two
   byte-identity pins against files Pivot itself wrote.
+- `.nodes` v434: `NodesV434FileImportsWithoutTrailingWarning` (4.3.4 sample, connector table
+  consumed, no trailing warning).
+- `.nodemc`: `NodemcClipImportsPosesSpritesAndVariations`, `NodemcInconsistentAndRefusedClips`,
+  `NodemcFramesImportIsOneUndoStep`, `NodemcCurvedSegmentsBecomeArcs` (curve 50 → MULTILINE
+  with 8 interior vertices, 5 px sagitta on the left of the segment; a sprite turned 90° CCW
+  points right). They use synthetic gzip clips built in the test (figure
+  "arm" + sprites "red"/"blue", 2 frames). Real sample clips are NOT in the repo (third-party
+  content).
 - Manual checks that still need a real app (plan §7.13): open exports in Pivot
   Animator 5 / Stick Nodes; confirms the STK opacity direction, draw-order
   direction, and hollow-circle hypotheses documented in the plan.
+
+### Known limits
+
+- `.nodemc` sprite object size for v418..429 is assumed 124 bytes (no sample).
+- Sprite flips/distortion, stretch and Stick Nodes' per-frame tweening are not imported.
+- `.nodes` offsets are y UP (feet at negative y; checked on Zed-Stickman v224, a v264 and a v434
+  Kakyoin file). The importer negates `local_y`; the exporter mirrors back. Files exported by
+  older SAM builds are upside down in Stick Nodes.
+- `.nodemc` connector gluing is inferred from one clip; connector percent/method/reversed are not read.
+- `.nodes` import does not glue connectors (the table is only consumed).
+- The curve rule (sagitta = curve value in figure units) and the half_arc/trapezoid/polyfill
+  rules were measured on sticknodes.com thumbnails only; there is no spec.
+- In variations mode a clip frame's root translation is lost (a figure variation is placed
+  on the layer's master P1).

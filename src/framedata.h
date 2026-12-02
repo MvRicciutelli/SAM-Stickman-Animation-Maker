@@ -77,4 +77,12 @@ QDataStream &operator>>(QDataStream &stream, FrameData &frame_data);
 bool EditFigureInFrame(FrameData &frame, int figure_index,
                        const std::function<void(StickFigureData &)> &edit);
 
+/**
+ * @brief Adds @p figure as the top layer of @p frame: its sticks go to the end of total_sticks
+ *        (drawn above everything else) and every stick's order is renumbered.
+ * @param frame the frame record.
+ * @param figure taken over by @p frame.
+ */
+void AppendFigureToFrame(FrameData &frame, StickFigureData *figure);
+
 #endif // FRAMEDATA_H

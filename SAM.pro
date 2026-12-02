@@ -166,5 +166,8 @@ DISTFILES += \
 # builds have no mp4 export for now (imageexport.cpp, mymainwindow.cpp).
 win32: SOURCES += src/mfvideo.cpp
 win32: LIBS += -lmfplat -lmfreadwrite -lmfuuid -lole32
+# zlib for the .nodemc gzip container (stkformat.cpp): Qt Core exports its bundled copy on
+# Windows; elsewhere Qt may use the system one, so link it explicitly
+unix: LIBS += -lz
 
 RC_ICONS = resources/samIcon.ico

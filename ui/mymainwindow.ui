@@ -334,6 +334,7 @@ QMenu::indicator:checked {
     <addaction name="actionload"/>
     <addaction name="separator"/>
     <addaction name="actionAnimation_Options"/>
+    <addaction name="actionSettings"/>
    </widget>
    <widget class="QMenu" name="menuHelp">
     <property name="title">
@@ -393,6 +394,11 @@ QMenu::indicator:checked {
   <action name="actionAnimation_Options">
    <property name="text">
     <string>Animation Settings</string>
+   </property>
+  </action>
+  <action name="actionSettings">
+   <property name="text">
+    <string>Settings</string>
    </property>
   </action>
   <action name="actionExport_as_image_sequence">

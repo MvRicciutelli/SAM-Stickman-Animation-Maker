@@ -35,6 +35,11 @@
 #include <QListWidget>
 extern int handle_size; // tests/test_globals.cpp
 #include <QtCore/private/qzipwriter_p.h>
+#if __has_include(<QtZlib/zlib.h>) // gzip for the synthetic .nodemc clips, as stkformat.cpp
+#include <QtZlib/zlib.h>
+#else
+#include <zlib.h>
+#endif
 #ifdef Q_OS_WIN
 // the memory benchmarks' process counter, declared by hand: windows.h macros (LoadLibrary, near/far) clash with this file
 extern "C" {
@@ -6165,6 +6170,19 @@ private slots:
         QCOMPARE(circles, 1);
         QCOMPARE(trapezoids, 10); // the 10 triangle nodes
 
+        // Stick Nodes is y up: the head (the one circle, a type-2 node at the file's highest y)
+        // must come out on TOP, i.e. at the smallest scene y, and filled (not hollow)
+        StickData *head = nullptr;
+        double top = 1e9;
+        for (StickData *stick : figure->stick_list) {
+            if (stick->stick_type == StickData::CIRCLE)
+                head = stick;
+            top = qMin(top, qMin(stick->my_line.p1().y(), stick->my_line.p2().y()));
+        }
+        QVERIFY(head != nullptr);
+        QCOMPARE(head->my_line.p2().y(), top);
+        QVERIFY(head->brush.style() != Qt::NoBrush);
+
         // header scale 1.5 applied to geometry and thickness (node 1: len 132.73, th 50)
         QVERIFY(qAbs(figure->master_stick->my_line.length() - 132.7297 * 1.5) < 0.5);
         QVERIFY(qAbs(figure->master_stick->pen.widthF() - 50 * 1.5) < 1e-6);
@@ -6273,7 +6291,7 @@ private slots:
         QCOMPARE(loaded_circle->pen.color(), QColor(0, 0, 0)); // outline color kept
         QVERIFY(loaded_step->stepchild);
         QCOMPARE(loaded_step->pen.color(), QColor(200, 10, 10, 128)); // alpha as-is
-        QCOMPARE(loaded_step->pen.capStyle(), Qt::SquareCap);
+        QCOMPARE(loaded_step->pen.capStyle(), Qt::FlatCap); // a .nodes flat segment has no cap
         QCOMPARE(loaded_taper->stick_type, qint32(StickData::TAPER)); // rounded trapezoid
         QCOMPARE(loaded_taper->img_w_scale, 14.0f);
         QCOMPARE(loaded_taper->img_h_scale, 6.0f);
@@ -7803,6 +7821,638 @@ private slots:
         QVERIFY2(edited_painted > canvas_area * 0.9,
                  qPrintable(QStringLiteral("the ghost kept the cached grey of the old canvas: %1 px, canvas %2 px")
                             .arg(edited_painted).arg(canvas_area)));
+    }
+
+    // ============ Stick Nodes movie clips (.nodemc, FOREIGN_FORMATS_MANIFEST.md §1.4) ============
+private:
+    static void PutBe32(QByteArray &out, quint32 v)
+    {
+        for (int i = 3; i >= 0; i--)
+            out.append(char((v >> (8 * i)) & 0xFF));
+    }
+    static void PutBe16(QByteArray &out, quint16 v)
+    {
+        out.append(char(v >> 8));
+        out.append(char(v & 0xFF));
+    }
+    static void PutBeF32(QByteArray &out, float v)
+    {
+        quint32 u;
+        memcpy(&u, &v, 4);
+        PutBe32(out, u);
+    }
+    static void PutBeString(QByteArray &out, const QByteArray &text)
+    {
+        PutBe32(out, quint32(text.size()));
+        out.append(text);
+    }
+    static void PokeBe32(QByteArray &out, int at, quint32 v)
+    {
+        for (int i = 0; i < 4; i++)
+            out[at + i] = char((v >> (24 - 8 * i)) & 0xFF);
+    }
+    static void PokeBeF32(QByteArray &out, int at, float v)
+    {
+        quint32 u;
+        memcpy(&u, &v, 4);
+        PokeBe32(out, at, u);
+    }
+    // one node record in the v434/b121 layout, field by field as StkFormat's ReadNode() reads it
+    static QByteArray McNodeRecord(qint8 type, qint32 draw, qint32 kids)
+    {
+        QByteArray r;
+        r.append(char(type));
+        PutBe32(r, quint32(draw));
+        r.append(QByteArray(6, 0));                 // static, stretchy, floaty, smart stretch x2, reset impulse
+        r.append(char(1));                          // use_color: the pose colour
+        r.append(QByteArray(4, 0));                 // outline, hollow, gradient, reverse gradient
+        PutBe16(r, 0);                              // gradient mode
+        r.append(char(0));                          // use segment scale
+        PutBeF32(r, 0); PutBeF32(r, 0);             // local x/y: the clip's poses rule
+        PutBeF32(r, 1); PutBeF32(r, 10); PutBeF32(r, 10); // scale, default length, length
+        PutBe32(r, 2); PutBe32(r, 2);               // default thickness, thickness
+        PutBe32(r, 0); r.append(char(0)); PutBe16(r, 0);  // curve, circulization, curve precision
+        r.append(char(0)); PutBe16(r, 0); r.append(char(0)); // half arc, right triangle, upside down
+        PutBeF32(r, 0); PutBeF32(r, 0); PutBeF32(r, 1);   // trapezoid start, end, ratio
+        r.append(QByteArray(2, 0)); PutBe16(r, 0);  // rounded ends, polygon vertices
+        PutBeF32(r, 0); PutBeF32(r, 0); PutBeF32(r, 0);   // default local, local, default angle
+        PutBe32(r, 0xFF000000); PutBe32(r, 0xFF000000); PutBe32(r, 0xFF000000); // colours
+        r.append(QByteArray(2, 0));                 // angle locked, lock is main node
+        PutBeF32(r, 0); PutBeF32(r, 0); PutBeF32(r, 0);   // lock offset, relative start, figure start
+        r.append(char(1)); r.append(char(0));       // relative multiplier, drag locked
+        PutBeF32(r, 0); PutBeF32(r, 1);             // drag lock angle, smart stretch multiplier
+        PutBe32(r, quint32(kids));
+        for (int i = 0; i < kids; i++)
+            PutBe32(r, 0);                          // connector flags
+        return r;
+    }
+    // the test library figure "arm": root -> A (draw 1) -> B (draw 2), as a .nodes body
+    static QByteArray McArmBody(qint32 version, qint32 build)
+    {
+        QByteArray body;
+        PutBe32(body, quint32(version));
+        PutBe32(body, quint32(build));
+        PutBeF32(body, 1.0f);
+        PutBe32(body, 0xFF000000);
+        body += McNodeRecord(-1, 0, 1) + McNodeRecord(0, 1, 1) + McNodeRecord(0, 2, 0);
+        PutBe32(body, 0);                           // polyfills
+        return body;
+    }
+    // a figure object of "arm": per node (root first) its relative angle and length, optionally
+    // its curve; coordinates are Stick Nodes' own, y up
+    static QByteArray McArmObject(qint32 id, float scale, QPointF at, const QList<QPair<float, float>> &poses,
+                                  const QList<qint32> &curves = {})
+    {
+        QByteArray o;
+        PutBe32(o, 0);
+        PutBe32(o, 0);
+        PutBe32(o, quint32(id));
+        QByteArray head(96, 0);
+        PokeBeF32(head, 0, scale);
+        PokeBeF32(head, 83, float(at.x()));
+        PokeBeF32(head, 87, float(at.y()));
+        PokeBe32(head, 91, 0xFF000000);
+        o += head;
+        for (int i = 0; i < poses.count(); i++) {
+            QByteArray r(83, 0);
+            PokeBeF32(r, 34, 1.0f);
+            PokeBeF32(r, 38, poses[i].second);
+            PokeBe32(r, 42, 3);
+            PokeBeF32(r, 46, poses[i].first);
+            PokeBe32(r, 58, 0xFF0000FF);            // ABGR: red
+            PokeBe32(r, 77, quint32(curves.value(i, 0)));
+            o += r;
+        }
+        return o + QByteArray(24, 0);
+    }
+    static QByteArray McSpriteObject(qint32 sprite, qint32 id, float scale, QPointF at, float angle)
+    {
+        QByteArray o;
+        PutBe32(o, 2);
+        PutBe32(o, quint32(sprite));
+        PutBe32(o, quint32(id));
+        QByteArray body(157, 0);                    // v430+: with the 8 distortion floats
+        PokeBeF32(body, 84, scale);
+        PokeBeF32(body, 88, scale);
+        PokeBeF32(body, 124, 0.5f);
+        PokeBeF32(body, 128, 0.5f);
+        PokeBeF32(body, 132, float(at.x()));
+        PokeBeF32(body, 136, float(at.y()));
+        PokeBeF32(body, 140, angle);
+        return o + body;
+    }
+    // joins: {child object index, parent object id, parent node draw index}
+    static QByteArray McFrame(const QList<QByteArray> &objects, const QList<QList<qint32>> &joins)
+    {
+        QByteArray f;
+        PutBeF32(f, 1); PutBeF32(f, 0); PutBeF32(f, 1); PutBe32(f, 0xFFFFFFFF);
+        PutBe32(f, quint32(objects.count()));
+        for (const QByteArray &object : objects)
+            f += object;
+        PutBe32(f, quint32(joins.count()));
+        for (const QList<qint32> &join : joins) {
+            for (qint32 v : join)
+                PutBe32(f, quint32(v));
+            PutBeF32(f, 0);
+        }
+        return f;
+    }
+    // library: "arm" (or @p library: a .nodes body plus its connector table); sprites: "red" (2x1)
+    // and "blue" (1x2)
+    static QByteArray McClip(qint32 version, const QList<QByteArray> &frames,
+                             const QByteArray &library = QByteArray())
+    {
+        QByteArray p;
+        PutBe32(p, quint32(version));
+        PutBe32(p, 121);
+        PutBeString(p, "test clip");
+        PutBe32(p, quint32(frames.count()));
+        PutBe32(p, 1);                              // library figures
+        PutBe32(p, 2);                              // sprites
+        PutBe32(p, 0);
+        PutBe32(p, 0);                              // embedded images
+        PutBe32(p, 0); PutBe32(p, 0);               // their width, height
+        PutBe32(p, 10); PutBe32(p, 5); PutBe32(p, 0); PutBe16(p, 0);
+        PutBeString(p, "arm");
+        if (library.isEmpty()) {
+            p += McArmBody(434, 121);
+            PutBe32(p, 0);                          // connectors
+        } else {
+            p += library;
+        }
+        const QList<QPair<QByteArray, QSize>> sprites{{"red", QSize(2, 1)}, {"blue", QSize(1, 2)}};
+        for (int s = 0; s < sprites.count(); s++) {
+            p.append(char(0));
+            PutBeString(p, sprites[s].first);
+            PutBe32(p, quint32(s + 1));
+            p.append(char(1)); p.append(char(1));
+            PutBeF32(p, 0.5f); PutBeF32(p, 0.5f); PutBeF32(p, 1); PutBeF32(p, 1);
+            p.append(char(1));
+            const QSize size = sprites[s].second;
+            PutBe32(p, quint32(size.width()));
+            PutBe32(p, quint32(size.height()));
+            PutBe32(p, quint32(size.width() * size.height() * 4));
+            for (int i = 0; i < size.width() * size.height(); i++)
+                p += s == 0 ? QByteArray("\xff\x00\x00\xff", 4) : QByteArray("\x00\x00\xff\xff", 4);
+        }
+        for (const QByteArray &frame : frames)
+            p += frame;
+        return p;
+    }
+    QString WriteMovieClip(const QByteArray &payload)
+    {
+        z_stream zs;
+        memset(&zs, 0, sizeof(zs));
+        deflateInit2(&zs, 6, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY);
+        QByteArray gz(int(deflateBound(&zs, uLong(payload.size()))) + 64, 0);
+        zs.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(payload.constData()));
+        zs.avail_in = uInt(payload.size());
+        zs.next_out = reinterpret_cast<Bytef *>(gz.data());
+        zs.avail_out = uInt(gz.size());
+        deflate(&zs, Z_FINISH);
+        gz.resize(int(zs.total_out));
+        deflateEnd(&zs);
+        return WriteTempFile(QByteArray("\x01\x02\x03\x04\x05\x06\x07\x08\x09", 9) + gz);
+    }
+    // two frames: the arm bends (A 0 -> 90 degrees) and the sprite on B's end swaps red -> blue
+    QByteArray TwoFrameArmClip(bool second_frame_has_sprite = true)
+    {
+        QByteArray f1 = McFrame({McArmObject(7, 2, QPointF(100, 100), {{0, 0}, {0, 10}, {90, 5}}),
+                                 McSpriteObject(0, 9, 4, QPointF(120, 110), 0)},
+                                {{1, 7, 2}});
+        QByteArray f2 = second_frame_has_sprite
+                ? McFrame({McArmObject(7, 2, QPointF(100, 100), {{0, 0}, {90, 10}, {90, 5}}),
+                           McSpriteObject(1, 9, 4, QPointF(90, 120), 0)},
+                          {{1, 7, 2}})
+                : McFrame({McArmObject(7, 2, QPointF(100, 100), {{0, 0}, {90, 10}, {90, 5}})}, {});
+        return McClip(434, {f1, f2});
+    }
+
+private slots:
+    // Kakyoin.nodes (4.3.4, build 121) is an uncompressed big-endian file newer than the old
+    // 403/b72 gate; its connector table (count 0) used to trigger the trailing-data warning
+    void NodesV434FileImportsWithoutTrailingWarning()
+    {
+        QByteArray file = McArmBody(434, 121);
+        PutBe32(file, 0);                           // connector table: empty
+        QStringList warnings;
+        QString error;
+        StickFigureData *figure = StkFormat::ImportNodes(WriteTempFile(file), QPointF(0, 0), &warnings, &error);
+        QVERIFY2(figure, qPrintable(error));
+        QCOMPARE(figure->stick_list.count(), 2);
+        QVERIFY2(warnings.filter("Trailing").isEmpty(), qPrintable(warnings.join("; ")));
+        delete figure;
+
+        QByteArray newer = McArmBody(434, 122);
+        PutBe32(newer, 0);
+        QVERIFY(!StkFormat::ImportNodes(WriteTempFile(newer), QPointF(0, 0), &warnings, &error));
+        QVERIFY2(error.contains("newer"), qPrintable(error));
+    }
+
+    // A Stick Nodes gradient segment imports as an ObjectMode gradient from its colour at the parent
+    // joint to its gradient colour at the child; reverse_gradient swaps the ends and gradient mode 0
+    // (sideways) runs it across the segment. Rendered for the normal case, on a diagonal segment,
+    // because the direction on the canvas comes from AlignBrush() turning the box with the stick.
+    void NodesGradientSegmentImportsAsAGradient()
+    {
+        auto file_with = [this](bool reverse, char mode) {
+            QByteArray file;
+            PutBe32(file, 434);
+            PutBe32(file, 121);
+            PutBeF32(file, 1.0f);
+            PutBe32(file, 0xFF000000);
+            file += McNodeRecord(-1, 0, 1);
+            QByteArray segment = McNodeRecord(0, 1, 0);
+            segment[14] = 1;                                // use_gradient
+            segment[15] = char(reverse);                    // reverse_gradient
+            segment[17] = mode;                             // gradient mode, low byte of the i16
+            PokeBeF32(segment, 19, 60);                     // local x/y: a diagonal segment
+            PokeBeF32(segment, 23, 30);
+            PokeBe32(segment, 43, 12);                      // thickness: wide enough to sample
+            PokeBe32(segment, 86, 0xFF0000FF);              // colour, ABGR: red
+            PokeBe32(segment, 90, 0xFFFF0000);              // gradient colour: blue
+            file += segment;
+            PutBe32(file, 0);                               // polyfills
+            PutBe32(file, 0);                               // connector table
+            return WriteTempFile(file);
+        };
+        const QGradientStops red_to_blue{{0.0, QColor(Qt::red)}, {1.0, QColor(Qt::blue)}};
+        const QGradientStops blue_to_red{{0.0, QColor(Qt::blue)}, {1.0, QColor(Qt::red)}};
+        QStringList warnings;
+        QString error;
+
+        StickFigureData *figure = StkFormat::ImportNodes(file_with(false, 1), QPointF(100, 100),
+                                                         &warnings, &error);
+        QVERIFY2(figure, qPrintable(error));
+        QCOMPARE(figure->stick_list.count(), 1);
+        StickData *stick = figure->stick_list.first();
+        QCOMPARE(stick->stick_type, StickData::LINE);
+        const QGradient *fade = stick->pen.brush().gradient();
+        QVERIFY(fade != nullptr);
+        QCOMPARE(fade->coordinateMode(), QGradient::ObjectMode);
+        QCOMPARE(fade->stops(), red_to_blue);
+        QVERIFY2(warnings.filter("gradient").isEmpty(), qPrintable(warnings.join("; ")));
+        QColor near_p1, near_p2;
+        {
+            QGraphicsScene render_scene; // destroyed (with the view) before the data it wraps
+            render_scene.setSceneRect(0, 0, 200, 200);
+            render_scene.addItem(new StickGraphicsItem(stick));
+            QImage img(200, 200, QImage::Format_ARGB32);
+            img.fill(Qt::white);
+            QPainter painter(&img);
+            render_scene.render(&painter, QRectF(0, 0, 200, 200), QRectF(0, 0, 200, 200));
+            painter.end();
+            near_p1 = img.pixelColor(stick->my_line.pointAt(0.15).toPoint());
+            near_p2 = img.pixelColor(stick->my_line.pointAt(0.85).toPoint());
+        }
+        QVERIFY2(near_p1.red() > near_p1.blue() + 60, qPrintable(near_p1.name()));
+        QVERIFY2(near_p2.blue() > near_p2.red() + 60, qPrintable(near_p2.name()));
+        delete figure;
+
+        figure = StkFormat::ImportNodes(file_with(true, 1), QPointF(100, 100), &warnings, &error);
+        QVERIFY2(figure, qPrintable(error));
+        QCOMPARE(figure->stick_list.first()->pen.brush().gradient()->stops(), blue_to_red);
+        delete figure;
+
+        figure = StkFormat::ImportNodes(file_with(false, 0), QPointF(100, 100), &warnings, &error);
+        QVERIFY2(figure, qPrintable(error));
+        const QGradient *across = figure->stick_list.first()->pen.brush().gradient();
+        QVERIFY(across != nullptr && across->type() == QGradient::LinearGradient);
+        QCOMPARE(static_cast<const QLinearGradient *>(across)->start(), QPointF(0, 0.5));
+        QCOMPARE(static_cast<const QLinearGradient *>(across)->finalStop(), QPointF(1, 0.5));
+        delete figure;
+    }
+
+    // A Stick Nodes ellipse (type 5) is as long as its segment and as wide as its thickness, with
+    // no outline ring: read as a full circle, Kakyoin's eye and hair locks became round blobs.
+    void NodesEllipseIsAsWideAsItsThickness()
+    {
+        QByteArray file;
+        PutBe32(file, 434);
+        PutBe32(file, 121);
+        PutBeF32(file, 1.0f);
+        PutBe32(file, 0xFF000000);
+        file += McNodeRecord(-1, 0, 1);
+        QByteArray ellipse = McNodeRecord(5, 1, 0);
+        PokeBeF32(ellipse, 19, 60);                     // local x/y: a horizontal 60 px segment
+        PokeBeF32(ellipse, 23, 0);
+        PokeBe32(ellipse, 43, 12);                      // thickness = the ellipse's width
+        PokeBe32(ellipse, 86, 0xFF0000FF);              // colour, ABGR: red
+        file += ellipse;
+        PutBe32(file, 0);                               // polyfills
+        PutBe32(file, 0);                               // connector table
+        QStringList warnings;
+        QString error;
+        StickFigureData *figure = StkFormat::ImportNodes(WriteTempFile(file), QPointF(100, 100),
+                                                         &warnings, &error);
+        QVERIFY2(figure, qPrintable(error));
+        StickData *stick = figure->stick_list.first();
+        QCOMPARE(stick->stick_type, StickData::CIRCLE);
+        QCOMPARE(stick->pen.style(), Qt::NoPen);
+        QVERIFY(qAbs(stick->img_w_scale - 12.0 / 60.0) < 1e-4);
+        QColor centre, across;
+        {
+            QGraphicsScene render_scene; // destroyed (with the view) before the data it wraps
+            render_scene.setSceneRect(0, 0, 200, 200);
+            render_scene.addItem(new StickGraphicsItem(stick));
+            QImage img(200, 200, QImage::Format_ARGB32);
+            img.fill(Qt::white);
+            QPainter painter(&img);
+            render_scene.render(&painter, QRectF(0, 0, 200, 200), QRectF(0, 0, 200, 200));
+            painter.end();
+            const QPointF mid = stick->my_line.center();
+            centre = img.pixelColor(mid.toPoint());
+            across = img.pixelColor((mid + QPointF(0, 15)).toPoint()); // inside a 60 px circle
+        }
+        QCOMPARE(centre, QColor(Qt::red));
+        QCOMPARE(across, QColor(Qt::white));
+        delete figure;
+    }
+
+    // Measured on sticknodes.com thumbnails: a half-arc circle is centred on its segment's start with
+    // the segment as radius (My-Pokeball's white half); a polyfill's anchor node is its outline's first
+    // vertex (Electric-Guitar-Explorer's lower wing), and an edge along a curved segment follows its
+    // arc, whose sagitta is the curve value in figure units (Altiwyres-Face's pupils).
+    void NodesHalfArcAndPolyfillOutline()
+    {
+        QByteArray file;
+        PutBe32(file, 434);
+        PutBe32(file, 121);
+        PutBeF32(file, 1.0f);
+        PutBe32(file, 0xFF000000);
+        file += McNodeRecord(-1, 0, 1);
+        QByteArray half = McNodeRecord(2, 1, 1);        // A: half-arc circle, 40 up
+        PokeBeF32(half, 19, 0);
+        PokeBeF32(half, 23, 40);
+        PokeBe32(half, 43, 0);
+        half[54] = 1;                                   // half_arc
+        file += half;
+        QByteArray curved = McNodeRecord(0, 2, 0);      // B: child of A, 30 right, curve 10
+        PokeBeF32(curved, 19, 30);
+        PokeBeF32(curved, 23, 0);
+        PokeBe32(curved, 47, 10);
+        file += curved;
+        PutBe32(file, 1);                               // one polyfill: anchor A, vertex B
+        PutBe32(file, 1);
+        PutBe32(file, 0xFF0000FF);
+        file.append(char(1));
+        PutBe32(file, 1);
+        PutBe32(file, 2);
+        PutBe32(file, 0);                               // connector table
+        QStringList warnings;
+        QString error;
+        StickFigureData *figure = StkFormat::ImportNodes(WriteTempFile(file), QPointF(100, 100),
+                                                         &warnings, &error);
+        QVERIFY2(figure, qPrintable(error));
+        QCOMPARE(figure->stick_list.count(), 3);
+        StickData *a = figure->stick_list[0], *b = figure->stick_list[1], *fill = figure->stick_list[2];
+        QCOMPARE(a->stick_type, StickData::POLYGON);
+        const QPointF along = (a->my_line.p2() - a->my_line.p1()) / a->my_line.length();
+        double reach = 0;
+        for (const QPointF &local : a->polygon_points) {
+            const QPointF d = a->PolygonTransform().map(local) - a->my_line.p1();
+            QVERIFY(QPointF::dotProduct(d, along) > -1e-6); // only the half toward P2
+            reach = qMax(reach, QLineF(QPointF(), d).length());
+        }
+        QVERIFY2(qAbs(reach - 40) < 1e-3, qPrintable(QString::number(reach)));
+        QCOMPARE(b->stick_type, StickData::MULTILINE);
+        QCOMPARE(fill->stick_type, StickData::POLYGON);
+        QCOMPARE(fill->polygon_points.count(), 2 + 8);  // A's end, B's 8 arc points, B's end
+        double bulge = 0;                               // y up: positive bulges up on screen
+        for (const QPointF &local : fill->polygon_points)
+            bulge = qMax(bulge, b->my_line.y1() - fill->PolygonTransform().map(local).y());
+        QVERIFY2(bulge > 9.5 && bulge <= 10 + 1e-6, qPrintable(QString::number(bulge)));
+        delete figure;
+    }
+
+    // A connector node is drawn glued to the node the figure's connector table pairs it with, its
+    // branch moved along; the pose records keep the unglued position (the Glock 19 clip's sight
+    // rail sat under the frame). Library: root -> A (draw 1) -> B (draw 2, connector), root -> C
+    // (draw 3); the table glues B to C.
+    void NodemcConnectorIsGluedToItsPartner()
+    {
+        QByteArray library;
+        PutBe32(library, 434);
+        PutBe32(library, 121);
+        PutBeF32(library, 1.0f);
+        PutBe32(library, 0xFF000000);
+        library += McNodeRecord(-1, 0, 2);
+        QByteArray a = McNodeRecord(0, 1, 1);
+        PokeBe32(a, a.size() - 4, 1);               // its one child, B, is a connector
+        library += a + QByteArray(29, 0)            // B's connector prefix (b>=65 layout)
+                + McNodeRecord(0, 2, 0) + McNodeRecord(0, 3, 0);
+        PutBe32(library, 0);                        // polyfills
+        PutBe32(library, 1);                        // connector table: B glued to C
+        PutBe32(library, 2);
+        PutBe32(library, 3);
+        // poses: A along +x (10), B turned 90 degrees off A (5), C back along -x (10)
+        QByteArray object = McArmObject(7, 2, QPointF(100, 100), {{0, 0}, {0, 10}, {90, 5}, {180, 10}});
+        object.insert(12 + 96 + 83 * 3, QByteArray(20, 0)); // B's pose record carries 20 more bytes
+
+        StkFormat::NodemcClip clip;
+        QStringList warnings;
+        QString error;
+        QVERIFY2(StkFormat::ImportNodemc(WriteMovieClip(McClip(434, {McFrame({object}, {})}, library)),
+                                         QRectF(0, 0, 2000, 2000), &clip, &warnings, &error),
+                 qPrintable(error));
+        QCOMPARE(clip.frames.count(), 1);
+        const QList<StickData *> &sticks = clip.frames[0][0]->stick_list;
+        QCOMPARE(sticks.count(), 3);                // A, B, C
+        QVERIFY(QLineF(sticks[1]->my_line.p2(), sticks[2]->my_line.p2()).length() < 1e-6); // B on C
+        QVERIFY(QLineF(sticks[0]->my_line.p2(), sticks[1]->my_line.p1()).length() < 1e-6); // still on A
+        QVERIFY(QLineF(sticks[0]->my_line.p2(), sticks[1]->my_line.p2()).length() > 1);    // stretched
+    }
+
+    void NodemcClipImportsPosesSpritesAndVariations()
+    {
+        StkFormat::NodemcClip clip;
+        QStringList warnings;
+        QString error;
+        QVERIFY2(StkFormat::ImportNodemc(WriteMovieClip(TwoFrameArmClip()), QRectF(0, 0, 2000, 2000),
+                                         &clip, &warnings, &error), qPrintable(error));
+        QCOMPARE(clip.frames.count(), 2);
+        QVERIFY(clip.consistent);
+        QCOMPARE(clip.layer_names, QStringList{"arm"});
+        for (int k = 0; k < 2; k++) {
+            QCOMPARE(clip.frames[k].count(), 1);
+            StickFigureData *arm = clip.frames[k][0];
+            QCOMPARE(arm->stick_list.count(), 3);
+            StickData *a = arm->master_stick, *b = arm->stick_list[1], *sprite = arm->stick_list[2];
+            QCOMPARE(a, arm->stick_list[0]);
+            QVERIFY(qAbs(a->my_line.length() - 20) < 1e-3); // length 10 x object scale 2
+            QCOMPARE(b->parent, a);
+            QVERIFY(QLineF(b->my_line.p1(), a->my_line.p2()).length() < 1e-3);
+            // B: +90 on A's absolute angle, counter-clockwise in Stick Nodes' y up, mirrored to SAM's
+            // y down: A right -> B up on screen (frame 1), A up -> B left (frame 2)
+            const QPointF b_step = b->my_line.p2() - b->my_line.p1();
+            const QPointF expected = k == 0 ? QPointF(0, -10) : QPointF(-10, 0);
+            QVERIFY2(QLineF(b_step, expected).length() < 1e-3,
+                     qPrintable(QStringLiteral("frame %1: B goes (%2, %3)").arg(k + 1).arg(b_step.x()).arg(b_step.y())));
+            // the sprite: an IMAGE hung on B's end, one stick variation per sprite of the object
+            QCOMPARE(sprite->stick_type, StickData::IMAGE);
+            QCOMPARE(sprite->parent, b);
+            QVERIFY(QLineF(sprite->my_line.p1(), b->my_line.p2()).length() < 1e-3);
+            QCOMPARE(sprite->variations.names, (QStringList{"red", "blue"}));
+            QCOMPARE(sprite->variations.active, k);
+            QVERIFY(sprite->variations.snapshots[k] == nullptr);
+            QVERIFY(sprite->variations.snapshots[1 - k] != nullptr);
+            QVERIFY(sprite->stick_img && !sprite->stick_img->isNull());
+        }
+        // red is 2x1 at scale 4: drawn 8 x 4, the line as long as the longer side
+        StickData *red = clip.frames[0][0]->stick_list[2];
+        QVERIFY(qAbs(red->my_line.length() - 8) < 1e-3);
+        QVERIFY(qAbs(red->img_w_scale - 1) < 1e-4 && qAbs(red->img_h_scale - 1) < 1e-4);
+        QCOMPARE(red->stick_img->size(), QSize(2, 1));
+
+        // folded into one frame: one figure variation per clip frame, the first shown
+        QList<StickFigureData *> folded = StkFormat::NodemcLayersAsVariations(clip, {0});
+        QCOMPARE(folded.count(), 1);
+        QCOMPARE(folded[0]->variations.names, (QStringList{"Frame 1", "Frame 2"}));
+        QCOMPARE(folded[0]->variations.active, 0);
+        QVERIFY(folded[0]->variations.snapshots[0] == nullptr);
+        StickFigureData *second = folded[0]->variations.snapshots[1];
+        QVERIFY(second != nullptr);
+        QCOMPARE(second->stick_list.count(), 3);
+        QVERIFY(QLineF(second->master_stick->my_line.p1(), QPointF(0, 0)).length() < 1e-3);
+        QCOMPARE(folded[0]->stick_list[2]->variations.names.count(), 2); // stick variations survive
+        qDeleteAll(folded);
+
+        // a pure-data frame takes the layers on top of its own
+        FrameData frame;
+        AppendFigureToFrame(frame, new StickFigureData());
+        AppendFigureToFrame(frame, clip.frames[1][0]->Clone());
+        QCOMPARE(frame.stick_figures.count(), 2);
+        QCOMPARE(frame.total_sticks.count(), 3);
+        QCOMPARE(frame.total_sticks[2]->order, 2);
+        QCOMPARE(frame.num_of_items, 3);
+    }
+
+    // a curved segment (curve = the arc's sagitta in figure units, positive to the left of the
+    // segment in Stick Nodes' y up) becomes a MULTILINE through the arc; a sprite turned 90 degrees
+    // counter-clockwise turns the same way on screen
+    void NodemcCurvedSegmentsBecomeArcs()
+    {
+        QByteArray f1 = McFrame({McArmObject(7, 1, QPointF(100, 100), {{0, 0}, {0, 10}, {90, 10}}, {0, 0, 5}),
+                                 McSpriteObject(0, 9, 4, QPointF(110, 110), 90)},
+                                {{1, 7, 2}});
+        StkFormat::NodemcClip clip;
+        QStringList warnings;
+        QString error;
+        QVERIFY2(StkFormat::ImportNodemc(WriteMovieClip(McClip(434, {f1})), QRectF(0, 0, 2000, 2000),
+                                         &clip, &warnings, &error), qPrintable(error));
+        StickFigureData *arm = clip.frames[0][0];
+        StickData *a = arm->stick_list[0], *b = arm->stick_list[1], *sprite = arm->stick_list[2];
+        QCOMPARE(a->stick_type, StickData::LINE);   // curve 0 stays a line
+        QCOMPARE(b->stick_type, StickData::MULTILINE);
+        QCOMPARE(b->polygon_points.count(), 8);
+        QCOMPARE(b->vertex_widths.count(), 10);
+        QCOMPARE(b->vertex_curvatures.count(), 10);
+        QCOMPARE(b->vertex_caps.count(), 10);
+        // the chord goes up on screen (raw: up in y up); its left is -x, the sagitta 5 px (a half
+        // circle on the 10 px chord; the 8 samples peak just under it)
+        QVERIFY(qAbs(b->my_line.dx()) < 1e-3 && b->my_line.dy() < 0);
+        const QTransform to_scene = b->PolygonTransform();
+        double deepest = 0;
+        for (const QPointF &local : b->polygon_points) {
+            const double offset = to_scene.map(local).x() - b->my_line.x1();
+            QVERIFY2(offset < 0, qPrintable(QString::number(offset)));
+            deepest = qMin(deepest, offset);
+        }
+        QVERIFY2(deepest < -4.5 && deepest >= -5.0 - 1e-6, qPrintable(QString::number(deepest)));
+        QCOMPARE(sprite->parent, b);                // hangs on B's end, the arc does not move it
+        QVERIFY(QLineF(sprite->my_line.p1(), b->my_line.p2()).length() < 1e-3);
+        // upright an IMAGE line points down; turned 90 counter-clockwise it points right
+        QVERIFY2(sprite->my_line.dx() > 0 && qAbs(sprite->my_line.dy()) < 1e-3,
+                 qPrintable(QStringLiteral("(%1, %2)").arg(sprite->my_line.dx()).arg(sprite->my_line.dy())));
+        QVERIFY(warnings.filter("curved").isEmpty());
+    }
+
+    void NodemcInconsistentAndRefusedClips()
+    {
+        QStringList warnings;
+        QString error;
+        // the sprite vanishes in frame 2: the layers differ, nothing can be offered per layer
+        StkFormat::NodemcClip clip;
+        QVERIFY2(StkFormat::ImportNodemc(WriteMovieClip(TwoFrameArmClip(false)), QRectF(0, 0, 2000, 2000),
+                                         &clip, &warnings, &error), qPrintable(error));
+        QCOMPARE(clip.frames.count(), 2);
+        QVERIFY(!clip.consistent);
+        QVERIFY(clip.layer_names.isEmpty());
+        QCOMPARE(clip.frames[1][0]->stick_list.count(), 2);
+
+        // a clip bigger than the canvas is scaled down to fit, one factor for every frame
+        StkFormat::NodemcClip small;
+        QVERIFY2(StkFormat::ImportNodemc(WriteMovieClip(TwoFrameArmClip()), QRectF(0, 0, 10, 10),
+                                         &small, &warnings, &error), qPrintable(error));
+        const double factor = small.frames[0][0]->master_stick->my_line.length() / 20.0;
+        QVERIFY2(factor < 1 && factor > 0, qPrintable(QString::number(factor)));
+        QVERIFY(qAbs(small.frames[1][0]->master_stick->my_line.length() / 20.0 - factor) < 1e-6);
+
+        // refused: truncated, trailing garbage, newer version; the clip is left as it was
+        const QByteArray payload = TwoFrameArmClip();
+        StkFormat::NodemcClip untouched;
+        error.clear();
+        QVERIFY(!StkFormat::ImportNodemc(WriteMovieClip(payload.left(payload.size() - 1)), QRectF(0, 0, 100, 100),
+                                         &untouched, &warnings, &error));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(untouched.frames.isEmpty());
+        error.clear();
+        QVERIFY(!StkFormat::ImportNodemc(WriteMovieClip(payload + QByteArray(4, 0)), QRectF(0, 0, 100, 100),
+                                         &untouched, &warnings, &error));
+        QVERIFY2(error.contains("does not end"), qPrintable(error));
+        QByteArray newer = payload;
+        PokeBe32(newer, 0, 435);
+        QVERIFY(!StkFormat::ImportNodemc(WriteMovieClip(newer), QRectF(0, 0, 100, 100), &untouched, &warnings, &error));
+        QVERIFY2(error.contains("newer"), qPrintable(error));
+        QVERIFY(!StkFormat::ImportNodemc(WriteTempFile(QByteArray(64, 1)), QRectF(0, 0, 100, 100),
+                                         &untouched, &warnings, &error));
+        QVERIFY(untouched.frames.isEmpty());
+    }
+
+    // replicates the frames branch of MyMainWindow::ImportMovieClip() (mymainwindow.cpp): the
+    // rebuilt block goes in front of the frames it replaces, which are then deleted, one macro
+    void NodemcFramesImportIsOneUndoStep()
+    {
+        StkFormat::NodemcClip clip;
+        QStringList warnings;
+        QString error;
+        QVERIFY2(StkFormat::ImportNodemc(WriteMovieClip(TwoFrameArmClip()), QRectF(0, 0, W, H),
+                                         &clip, &warnings, &error), qPrintable(error));
+        Animation *animation = view->my_animation;
+        view->MoveToFrame(animation->frame_list.last());
+        const int frames_before = animation->frame_list.count();
+        const int layers_before = CurrentFrame()->stick_figures.count();
+        const QString name_before = CurrentFrame()->name;
+
+        view->UpdateFrameOrder(animation->current_frame);
+        const int start = animation->frame_list.indexOf(animation->current_frame);
+        const int replaced = qMin(int(clip.frames.count()), int(animation->frame_list.count()) - start);
+        QList<FrameData *> block;
+        for (int k = 0; k < clip.frames.count(); k++) {
+            FrameData *data = k < replaced ? ExtractFrameData(*animation->frame_list[start + k]) : new FrameData();
+            for (StickFigureData *layer : clip.frames[k])
+                AppendFigureToFrame(*data, layer->Clone());
+            if (data->current_stick_figure == nullptr)
+                data->current_stick_figure = data->stick_figures.first();
+            block << data;
+        }
+        view->undo_stack.beginMacro("Import movie clip");
+        view->InsertFrames(start, block);
+        if (replaced > 0)
+            view->DeleteFrames(start + clip.frames.count(), replaced);
+        view->undo_stack.endMacro();
+        view->MoveToFrame(animation->frame_list[start]);
+
+        QCOMPARE(animation->frame_list.count(), frames_before + 1); // the current one was the last
+        QCOMPARE(animation->frame_list[start]->stick_figures.count(), layers_before + 1);
+        QCOMPARE(animation->frame_list[start]->name, name_before);
+        QCOMPARE(animation->frame_list[start + 1]->stick_figures.count(), 1);
+        QCOMPARE(animation->frame_list[start + 1]->stick_figures[0]->stick_list.count(), 3);
+
+        view->undo_stack.undo(); // the whole macro: one step
+        QCOMPARE(animation->frame_list.count(), frames_before);
+        QCOMPARE(animation->frame_list[start]->stick_figures.count(), layers_before);
+        view->MoveToFrame(animation->frame_list.last()); // later tests expect to stand on the last frame
     }
 
     // The render caches (StampAlongPath()'s tinted dab, the TEXT layout, the MULTILINE outline, the

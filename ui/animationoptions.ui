@@ -103,19 +103,6 @@
           </widget>
          </item>
          <item>
-          <widget class="QLabel" name="label_5">
-           <property name="minimumSize">
-            <size>
-             <width>0</width>
-             <height>25</height>
-            </size>
-           </property>
-           <property name="text">
-            <string>Handles size</string>
-           </property>
-          </widget>
-         </item>
-         <item>
           <spacer name="verticalSpacer_2">
            <property name="orientation">
             <enum>Qt::Vertical</enum>
@@ -219,22 +206,6 @@
            </property>
            <property name="value">
             <number>50</number>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QSpinBox" name="handlesSizeSpinBox">
-           <property name="minimumSize">
-            <size>
-             <width>0</width>
-             <height>25</height>
-            </size>
-           </property>
-           <property name="minimum">
-            <number>3</number>
-           </property>
-           <property name="value">
-            <number>10</number>
            </property>
           </widget>
          </item>

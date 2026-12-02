@@ -3,11 +3,19 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QImage>
 #include <QObject>
+#include <QSet>
 #include <QtEndian>
 #include <QtMath>
 #include <algorithm>
 #include <cstring>
+// the zlib Qt itself uses (Qt Core exports it on Windows); system zlib otherwise (-lz, SAM.pro)
+#if __has_include(<QtZlib/zlib.h>)
+#include <QtZlib/zlib.h>
+#else
+#include <zlib.h>
+#endif
 
 /**
  * @details Implements STK_IMPORT_EXPORT_PLAN.md. Layout knowledge is concentrated in
@@ -1239,21 +1247,31 @@ struct NodeFields
     bool use_color = false;
     bool use_outline = false;
     bool hollow = false;
+    bool half_arc = false;    // circle/ellipse: only the half toward P2, centred on P1
     bool gradient = false;
+    bool reverse_gradient = false;
+    qint16 gradient_mode = 1; // 1 normal (along the segment, also every pre-b20 file), 0 sideways
     float local_x = 0, local_y = 0;
     qint32 thickness = 0;
     qint32 curve = 0;
     bool angle_locked = false;
     float trap_start = 0, trap_end = 0;
     bool trap_explicit = false;
-    bool trap_rounded = false;
+    bool trap_round_start = false, trap_round_end = false; // rounded P1 / P2 end
+    bool upside_down = false;  // triangle_upside_down; also flips a half arc (centred on P2)
     float trap_ratio = 1.0f;
     qint16 poly_vertices = 0;
     QColor color;
+    QColor gradient_color;
     QColor outline_color;
     qint32 child_count = 0;
     QList<bool> connector_flags;
 };
+
+// newest Stick Nodes dialect read (4.3.4, the samples of FOREIGN_FORMATS_MANIFEST.md §1.3/§1.4):
+// the node record has not changed since build 72, so ReadNode()'s gates cover it as they are
+const qint32 kNodesNewestVersion = 434;
+const qint32 kNodesNewestBuild = 121;
 
 QColor ReadColorAbgr(ByteCursor &cur)
 {
@@ -1285,8 +1303,8 @@ NodeFields ReadNode(ByteCursor &cur, qint32 ver, qint32 build, bool is_connector
     n.use_color = cur.U8() != 0;
     if (ver >= 256) n.use_outline = cur.U8() != 0;
     if (ver >= 403 && build >= 21) n.hollow = cur.U8() != 0;
-    if (ver >= 176) { n.gradient = cur.U8() != 0; cur.U8(); }
-    if (ver >= 403 && build >= 20) cur.I16();           // gradient_mode
+    if (ver >= 176) { n.gradient = cur.U8() != 0; n.reverse_gradient = cur.U8() != 0; }
+    if (ver >= 403 && build >= 20) n.gradient_mode = cur.I16();
     cur.U8();                                           // use_segment_scale
     n.local_x = cur.F32();
     n.local_y = cur.F32();
@@ -1298,8 +1316,8 @@ NodeFields ReadNode(ByteCursor &cur, qint32 ver, qint32 build, bool is_connector
     if (ver >= 320) n.curve = cur.I32();
     if (ver >= 403 && build >= 20) cur.U8();            // curve_circulization
     if (ver >= 403 && build >= 21) cur.I16();           // curve polyfill precision
-    if (ver >= 256) { cur.U8(); cur.I16(); }            // half_arc, right_triangle_direction
-    if (ver >= 300) cur.U8();                           // triangle_upside_down
+    if (ver >= 256) { n.half_arc = cur.U8() != 0; cur.I16(); } // half_arc, right_triangle_direction
+    if (ver >= 300) n.upside_down = cur.U8() != 0;      // triangle_upside_down
     if (ver >= 403 && build >= 36) {
         n.trap_explicit = true;
         if (build < 64) { n.trap_start = float(cur.I32()); n.trap_end = float(cur.I32()); }
@@ -1307,14 +1325,16 @@ NodeFields ReadNode(ByteCursor &cur, qint32 ver, qint32 build, bool is_connector
     }
     if (ver >= 403 && build == 36) { cur.I32(); cur.I32(); cur.U8(); cur.U8(); }
     if (ver >= 256 && build != 36) n.trap_ratio = cur.F32();
-    if (ver >= 403 && build >= 36)
-        n.trap_rounded = (cur.U8() != 0) | (cur.U8() != 0);
+    if (ver >= 403 && build >= 36) {
+        n.trap_round_start = cur.U8() != 0;
+        n.trap_round_end = cur.U8() != 0;
+    }
     if (ver >= 256) n.poly_vertices = cur.I16();        // num_polygon_vertices
     if (ver >= 248) cur.F32();                          // default_local_angle
     cur.F32();                                          // local_angle (redundant)
     if (ver >= 248) cur.F32();                          // default_angle
     n.color = ReadColorAbgr(cur);
-    if (ver >= 176) cur.Skip(4);                        // gradient_color
+    if (ver >= 176) n.gradient_color = ReadColorAbgr(cur);
     if (ver >= 256) n.outline_color = ReadColorAbgr(cur);
     if (ver >= 403 && build >= 39) n.angle_locked = cur.U8() != 0;
     if (ver >= 403 && build >= 39 && build <= 50) cur.F32();
@@ -1340,6 +1360,31 @@ NodeFields ReadNode(ByteCursor &cur, qint32 ver, qint32 build, bool is_connector
 }
 
 /**
+ * @brief The paint of a Stick Nodes segment: its colour, or its gradient when use_gradient is on.
+ * @param node the node record (gradient flag, reverse flag, mode, gradient colour).
+ * @param effective the segment colour after the use_segment_color/figure-colour resolution.
+ * @return a solid brush, or an ObjectMode linear gradient from @p effective to the gradient colour.
+ * @details ObjectMode spans the painted shape's 0..1 box, and every stick's frame has +y running
+ * P1 -> P2 (AlignBrush() turns the box with the stick), so (0.5,0)->(0.5,1) runs along the
+ * segment and (0,0.5)->(1,0.5) across it. Any mode other than 0 is read as normal, as
+ * sticknodes-rs does.
+ * ponytail: which end (or side) gets the segment colour is not documented anywhere; this takes
+ * Pivot's convention (segment colour at the parent joint) and its mirror for sideways. Swap the
+ * stops here if a Stick Nodes file shows the opposite.
+ */
+QBrush NodePaint(const NodeFields &node, const QColor &effective)
+{
+    if (!node.gradient || !node.gradient_color.isValid())
+        return QBrush(effective);
+    QLinearGradient fade = node.gradient_mode == 0 ? QLinearGradient(0, 0.5, 1, 0.5)
+                                                   : QLinearGradient(0.5, 0, 0.5, 1);
+    fade.setCoordinateMode(QGradient::ObjectMode);
+    fade.setColorAt(node.reverse_gradient ? 1.0 : 0.0, effective);
+    fade.setColorAt(node.reverse_gradient ? 0.0 : 1.0, node.gradient_color);
+    return QBrush(fade);
+}
+
+/**
  * @brief Maps one Stick Nodes node onto a StickData's type/pen/brush fields
  *        (plan §4b type table). `effective` is the color after the
  *        use_segment_color/figure-color resolution, already scaled thickness.
@@ -1347,8 +1392,8 @@ NodeFields ReadNode(ByteCursor &cur, qint32 ver, qint32 build, bool is_connector
 void ApplyNodeStyle(StickData *stick, const NodeFields &node, const QColor &effective,
                     double thickness, int *approximations)
 {
-    QPen pen(effective);
-    pen.setWidthF(thickness);
+    const QBrush paint = NodePaint(node, effective);
+    QPen pen(paint, thickness);
     if (thickness == 0.0)
         pen.setStyle(Qt::NoPen);
     stick->pen = pen;
@@ -1358,30 +1403,58 @@ void ApplyNodeStyle(StickData *stick, const NodeFields &node, const QColor &effe
         stick->stick_type = StickData::LINE;
         stick->pen.setCapStyle(Qt::RoundCap);
         return;
-    case 1: // flat-capped segment
+    case 1: // flat segment: a plain thickness x length rectangle, so FlatCap; SquareCap would
+            // add half the thickness at each end (a short thick slide strip became a block)
         stick->stick_type = StickData::LINE;
-        stick->pen.setCapStyle(Qt::SquareCap);
+        stick->pen.setCapStyle(Qt::FlatCap);
         return;
-    case 2: // circle (outline)
+    case 2: // circle
     case 4: // filled circle
     case 5: // ellipse (lateral scale unknown pre-403: approximate as circle)
         stick->stick_type = StickData::CIRCLE;
         stick->img_w_scale = 1;
         stick->img_h_scale = 1;
         stick->img_angle = float(-qAtan2(line.dx(), line.dy()) * 180.0 / M_PI);
-        if (node.type == 4 && !node.hollow)
-            stick->brush = QBrush(effective);
+        // every circle is filled unless hollow (Stick Nodes 4.1.0 added "hollow: no color
+        // inside"); a type-2 head of thickness 0 (Kakyoin.nodes) is otherwise invisible
+        if (!node.hollow)
+            stick->brush = paint;
         else
             stick->brush = QBrush(Qt::NoBrush);
         if (node.use_outline && node.outline_color.isValid())
-            stick->pen.setColor(node.outline_color);
-        if (node.type == 5)
+            stick->pen.setBrush(QBrush(node.outline_color));
+        if (node.type == 5) {
+            // an ellipse spans the segment lengthwise and its thickness across, so the
+            // thickness is its width, not an outline ring (Kakyoin's hair locks and eye)
+            stick->img_w_scale = line.length() > 0 ? float(thickness / line.length()) : 1.0f;
+            stick->pen.setStyle(Qt::NoPen);
             (*approximations)++;
+        }
+        if (node.half_arc) {
+            // half arc (My-Pokeball's white half): centred on P1 with the segment as its radius,
+            // the half toward P2; upside down (Stylized-Tripod's dome) centred on P2, the half
+            // toward P1. An ellipse's thickness stays its full width.
+            // POLYGON frame: unit = segment length, +y toward P2 (see PolygonTransform())
+            const double across = (node.type == 5 && line.length() > 0)
+                    ? double(stick->img_w_scale) / 2.0 : 1.0;
+            stick->stick_type = StickData::POLYGON;
+            stick->img_w_scale = 1;
+            for (int k = 0; k <= 32; k++) {
+                const double phi = M_PI * (k / 32.0 - 0.5);
+                stick->polygon_points.append(QPointF(across * qSin(phi),
+                                                     node.upside_down ? 1.0 - qCos(phi) : qCos(phi)));
+            }
+        }
         return;
     case 3: // triangle -> trapezoid with a zero-width tip
     case 6: // trapezoid
-        stick->stick_type = (node.type == 6 && node.trap_rounded) ? StickData::TAPER
-                                                                  : StickData::TRAPEZOID;
+        stick->stick_type = (node.type == 6 && (node.trap_round_start || node.trap_round_end))
+                ? StickData::TAPER : StickData::TRAPEZOID;
+        if (stick->stick_type == StickData::TAPER) {
+            // each end rounds on its own (Stylized-Tripod's legs: round top, flat foot)
+            stick->hard_bottom = !node.trap_round_start;
+            stick->hard_top = !node.trap_round_end;
+        }
         stick->img_angle = float(-qAtan2(line.dx(), line.dy()) * 180.0 / M_PI);
         if (node.type == 3) {
             stick->img_w_scale = float(thickness);
@@ -1393,7 +1466,7 @@ void ApplyNodeStyle(StickData *stick, const NodeFields &node, const QColor &effe
             stick->img_w_scale = float(thickness);
             stick->img_h_scale = float(thickness) * node.trap_ratio;
         }
-        stick->brush = QBrush(effective);
+        stick->brush = paint;
         (*approximations)++;
         return;
     case 7: // polygon node: a regular N-gon; assumed inscribed in the circle whose
@@ -1401,7 +1474,7 @@ void ApplyNodeStyle(StickData *stick, const NodeFields &node, const QColor &effe
         if (node.poly_vertices >= 3) {
             stick->stick_type = StickData::POLYGON;
             stick->img_angle = float(-qAtan2(line.dx(), line.dy()) * 180.0 / M_PI);
-            stick->brush = QBrush(effective);
+            stick->brush = paint;
             // normalized local frame: +y along the stick, so the center sits at (0, 0.5)
             for (int k = 0; k < node.poly_vertices; k++) {
                 double phi = 2.0 * M_PI * k / node.poly_vertices;
@@ -1416,6 +1489,93 @@ void ApplyNodeStyle(StickData *stick, const NodeFields &node, const QColor &effe
         stick->pen.setCapStyle(Qt::RoundCap);
         (*approximations)++;
         return;
+    }
+}
+
+/**
+ * @brief The interior points of a Stick Nodes curved segment's arc, from @p p1 toward @p p2.
+ * @param p1 the segment's start (its parent joint).
+ * @param p2 the segment's end.
+ * @param sagitta the arc's sagitta in scene units: the node's curve value times the figure's scale,
+ *        bulging to the left of the chord when positive, in Stick Nodes' own y-up coordinates.
+ * @param side +1 while the coordinates are Stick Nodes' own, -1 once mirrored to y down.
+ * @param interior how many points to return, evenly spaced along the arc.
+ * @return the points, scene coordinates; empty for a zero sagitta or a zero-length chord.
+ * @details Shared by CurveNodeStick() (the segment itself) and the polyfill outlines, whose
+ * edges follow the curved segment joining two consecutive vertices (Altiwyres-Face's pupils).
+ * ponytail: "sagitta = curve in figure units" is measured, not specified: Stylized-Tripod-WOTW-v2's
+ * legs (curves 79/62/21 on 775-unit chords) bow 78/60/17 units in its thumbnail, and a clip's
+ * 94 px segment of curve -27 bowed ~25 px. A sagitta over half the chord draws more than a half circle.
+ */
+QList<QPointF> ArcPoints(const QPointF &p1, const QPointF &p2, double sagitta, double side, int interior)
+{
+    const double length = QLineF(p1, p2).length();
+    if (sagitta == 0 || length < 1e-6)
+        return {};
+    const QPointF along = (p2 - p1) / length;
+    const QPointF normal = QPointF(-along.y(), along.x()) * side;
+    const double radius = (length * length / 4.0 + sagitta * sagitta) / (2.0 * qAbs(sagitta));
+    const double half_angle = 2.0 * qAtan(2.0 * qAbs(sagitta) / length);
+    const QPointF to_apex = sagitta > 0 ? normal : -normal;
+    const QPointF centre = (p1 + p2) / 2.0 + to_apex * (qAbs(sagitta) - radius);
+    QList<QPointF> points;
+    for (int i = 1; i <= interior; i++) {
+        const double theta = -half_angle + 2.0 * half_angle * i / (interior + 1);
+        points.append(centre + radius * (qSin(theta) * along + qCos(theta) * to_apex));
+    }
+    return points;
+}
+
+/**
+ * @brief Bends a styled segment (LINE, TRAPEZOID, TAPER from ApplyNodeStyle()) into the arc of a
+ *        Stick Nodes curved segment: a MULTILINE through points of that arc.
+ * @param stick the styled stick, my_line = the segment's chord.
+ * @param sagitta the arc's sagitta in scene units (see ArcPoints()).
+ * @param side +1 while the coordinates are Stick Nodes' own, -1 once mirrored to y down.
+ * @details The arc is sampled at 8 interior vertices (ArcPoints()), each smoothed (curvature 1);
+ * widths run from the segment's start width to its end width, each end round or flat as the
+ * segment's. Nothing changes for any other type (circles, polygons) or a zero curve.
+ * ponytail: curve_circulization is not read.
+ */
+void CurveNodeStick(StickData *stick, double sagitta, double side)
+{
+    const QLineF chord = stick->my_line;
+    const double length = chord.length();
+    const bool shaped = stick->stick_type == StickData::TRAPEZOID || stick->stick_type == StickData::TAPER;
+    if (sagitta == 0 || length < 1e-6 || (!shaped && stick->stick_type != StickData::LINE))
+        return;
+    const double start_width = shaped ? stick->img_w_scale : stick->pen.widthF();
+    const double end_width = shaped ? stick->img_h_scale : stick->pen.widthF();
+    const bool round = shaped ? stick->stick_type == StickData::TAPER
+                              : stick->pen.capStyle() == Qt::RoundCap;
+    const qint32 start_cap = (round && !(shaped && stick->hard_bottom)) ? StickData::CAP_ROUND : StickData::CAP_SHARP;
+    const qint32 end_cap = (round && !(shaped && stick->hard_top)) ? StickData::CAP_ROUND : StickData::CAP_SHARP;
+    const int interior = 8;
+    const QList<QPointF> arc = ArcPoints(chord.p1(), chord.p2(), sagitta, side, interior);
+
+    stick->stick_type = StickData::MULTILINE;
+    stick->img_angle = float(-qAtan2(chord.dx(), chord.dy()) * 180.0 / M_PI);
+    const QTransform inverse = stick->PolygonTransform().inverted();
+    stick->polygon_points.clear();
+    stick->vertex_parents.clear();
+    stick->vertex_widths = {float(start_width)};
+    stick->vertex_curvatures = {0.0f};
+    stick->vertex_caps = {start_cap};
+    for (int i = 1; i <= interior; i++) {
+        const double t = double(i) / (interior + 1);
+        stick->polygon_points.append(inverse.map(arc[i - 1]));
+        stick->vertex_widths.append(float(start_width + (end_width - start_width) * t));
+        stick->vertex_curvatures.append(1.0f);
+        stick->vertex_caps.append(StickData::CAP_SHARP);
+    }
+    stick->vertex_widths.append(float(end_width));
+    stick->vertex_curvatures.append(0.0f);
+    stick->vertex_caps.append(end_cap);
+    if (qMax(start_width, end_width) > 0) { // the band is filled with the pen's paint
+        QPen pen = stick->pen;
+        pen.setStyle(Qt::SolidLine);
+        pen.setWidthF(qMax(start_width, end_width));
+        stick->pen = pen;
     }
 }
 
@@ -1441,7 +1601,7 @@ struct NodeExport
     StickData *stick = nullptr;
     int type = 0;                 ///< .nodes node_type
     qint32 draw_index = 0;
-    double global_angle_deg = 0;  ///< direction of the segment, degrees, y-down
+    double global_angle_deg = 0;  ///< direction of the segment, degrees counter-clockwise, y up
     double local_angle_deg = 0;   ///< global minus the parent node's global
     float local_x = 0, local_y = 0;
     double length = 0;
@@ -1462,6 +1622,22 @@ double NormalizeDegrees(double degrees)
     while (degrees <= -180.0)
         degrees += 360.0;
     return degrees;
+}
+
+/**
+ * @brief Places a node at @p offset (SAM scene units, y down) from its parent node.
+ * @param node the node to place: local_x/local_y, length and global angle are set.
+ * @param offset the node's position minus its parent node's position.
+ * @details Stick Nodes is y up, so y and the angle are mirrored here, in the one place every
+ * exported node goes through (ImportNodes() negates local_y back).
+ */
+void PlaceNode(NodeExport *node, const QPointF &offset)
+{
+    node->local_x = float(offset.x());
+    node->local_y = float(-offset.y());
+    node->length = QLineF(QPointF(0, 0), offset).length();
+    node->global_angle_deg = (node->length > 0)
+            ? NormalizeDegrees(qAtan2(-offset.y(), offset.x()) * 180.0 / M_PI) : 0.0;
 }
 
 /**
@@ -1817,7 +1993,7 @@ StickFigureData *StkFormat::ImportNodes(const QString &path, const QPointF &targ
     qint32 version = qFromBigEndian<qint32>(reinterpret_cast<const uchar *>(raw.constData()));
     QByteArray payload = raw;
     bool big_endian = true;
-    if (version < 160 || version > 403) {
+    if (version < 160 || version > kNodesNewestVersion) {
         payload = DecompressZlib(raw);
         big_endian = false;
         if (payload.size() < 12) {
@@ -1831,7 +2007,7 @@ StickFigureData *StkFormat::ImportNodes(const QString &path, const QPointF &targ
     qint32 build = 0;
     if (version >= 403)
         build = cur.I32();
-    if (version < 160 || version > 403 || (version == 403 && build > 72)) {
+    if (version < 160 || version > kNodesNewestVersion || build > kNodesNewestBuild) {
         *error = QObject::tr("This .nodes file was made with a newer Stick Nodes version (v%1 build %2) than supported.")
                  .arg(version).arg(build);
         return nullptr;
@@ -1856,8 +2032,10 @@ StickFigureData *StkFormat::ImportNodes(const QString &path, const QPointF &targ
     figure->name = QFileInfo(path).completeBaseName();
     QVector<QPointF> positions;   // slot 0 = root joint
     QVector<StickData *> sticks;  // parallel to positions; nullptr for the root
+    QVector<int> parent_slots;    // parallel to positions; -1 for the root
+    QVector<qint32> curves;       // parallel to positions: each node's curve (polyfill edges follow it)
     QHash<qint32, int> slot_of_draw_index; // the polyfill trailer references nodes by draw index
-    int stretchy_count = 0, curved_count = 0, gradient_count = 0;
+    int stretchy_count = 0;
     int locked_count = 0, connector_count = 0, approximations = 0;
 
     NodeFields root = ReadNode(cur, version, build, false);
@@ -1868,6 +2046,8 @@ StickFigureData *StkFormat::ImportNodes(const QString &path, const QPointF &targ
     }
     positions.append(QPointF(0, 0));
     sticks.append(nullptr);
+    parent_slots.append(-1);
+    curves.append(0);
     slot_of_draw_index.insert(root.draw_index, 0);
     QList<PendingChildren> stack;
     stack.append({0, root.child_count, root.connector_flags});
@@ -1894,13 +2074,17 @@ StickFigureData *StkFormat::ImportNodes(const QString &path, const QPointF &targ
             return nullptr;
         }
 
+        // Stick Nodes is y up: local_y is negated into SAM's y down
         QPointF pos = positions[parent_slot]
-                + QPointF(node.local_x * figure_scale, node.local_y * figure_scale);
+                + QPointF(node.local_x * figure_scale, -node.local_y * figure_scale);
         StickData *stick = new StickData();
         stick->my_line = QLineF(positions[parent_slot], pos);
         QColor effective = node.use_color ? node.color : figure_color;
+        node.trap_start *= figure_scale; // explicit widths scale like the thickness (as .nodemc does)
+        node.trap_end *= figure_scale;
         ApplyNodeStyle(stick, node, effective, double(node.thickness) * figure_scale,
                        &approximations);
+        CurveNodeStick(stick, node.curve * figure_scale, -1.0); // -1: the line is already mirrored to y down
         stick->z = node.draw_index / 100.0;
         stick->frozen = node.is_static;
         StickData *parent_stick = sticks[parent_slot];
@@ -1918,10 +2102,10 @@ StickFigureData *StkFormat::ImportNodes(const QString &path, const QPointF &targ
         figure->stick_list.append(stick);
         positions.append(pos);
         sticks.append(stick);
+        parent_slots.append(parent_slot);
+        curves.append(node.curve);
         slot_of_draw_index.insert(node.draw_index, positions.count() - 1);
         if (node.is_stretchy) stretchy_count++;
-        if (node.curve != 0) curved_count++;
-        if (node.gradient) gradient_count++;
         if (node.angle_locked) locked_count++;
 
         stack.append({int(positions.count()) - 1, node.child_count, node.connector_flags});
@@ -1963,9 +2147,27 @@ StickFigureData *StkFormat::ImportNodes(const QString &path, const QPointF &targ
                     poly_skipped++;
                     continue;
                 }
+                // the anchor is the outline's first vertex (Electric-Guitar-Explorer: the body's
+                // lower tip is only the anchor; without it the lower wing stays empty)
+                vert_slots.prepend(anchor_slot);
+                // an edge between a node and its own child follows that child's curve
+                // (Altiwyres-Face: a pupil is two vertices joined by one curved segment)
+                // (each segment shapes one edge: a two-vertex outline closes along its chord)
                 QVector<QPointF> verts;
-                for (int slot : vert_slots)
-                    verts.append(positions[slot]);
+                QSet<int> arcs_used;
+                for (int k = 0; k < vert_slots.count(); k++) {
+                    const int a = vert_slots[k], b = vert_slots[(k + 1) % vert_slots.count()];
+                    verts.append(positions[a]);
+                    if (parent_slots[b] == a && !arcs_used.contains(b)) {
+                        arcs_used.insert(b);
+                        verts.append(ArcPoints(positions[a], positions[b], curves[b] * figure_scale, -1.0, 8));
+                    } else if (parent_slots[a] == b && !arcs_used.contains(a)) {
+                        arcs_used.insert(a);
+                        QList<QPointF> arc = ArcPoints(positions[b], positions[a], curves[a] * figure_scale, -1.0, 8);
+                        std::reverse(arc.begin(), arc.end());
+                        verts.append(arc);
+                    }
+                }
                 // draw z: just behind the anchor node, so the fill sits under its lines
                 StickData *anchor_stick = sticks[anchor_slot];
                 double z = (anchor_stick ? anchor_stick->z : 0.0) - 0.005;
@@ -1989,15 +2191,19 @@ StickFigureData *StkFormat::ImportNodes(const QString &path, const QPointF &targ
                 warnings->append(QObject::tr("%1 polygon fill(s) skipped (unresolvable node references).").arg(poly_skipped));
         }
     }
+    // connector table (b>38): i32 count + count x (i32, i32); no local equivalent, consumed
+    // only when it fills the rest exactly, so anything else still gets the warning
+    if (version >= 403 && build > 38 && cur.Remaining() >= 4) {
+        qint64 rest = cur.Remaining() - 4;
+        qint32 connector_pairs = cur.I32();
+        if (connector_pairs >= 0 && qint64(connector_pairs) * 8 == rest)
+            cur.Skip(rest);
+    }
     if (!cur.AtEnd() && !cur.Failed())
         warnings->append(QObject::tr("Trailing data (connectors or newer sections) ignored."));
 
     if (stretchy_count > 0)
         warnings->append(QObject::tr("%1 stretchy segment(s) imported as rigid sticks.").arg(stretchy_count));
-    if (curved_count > 0)
-        warnings->append(QObject::tr("%1 curved segment(s) straightened.").arg(curved_count));
-    if (gradient_count > 0)
-        warnings->append(QObject::tr("%1 gradient(s) flattened to a single color.").arg(gradient_count));
     if (locked_count > 0)
         warnings->append(QObject::tr("%1 angle/drag lock(s) ignored.").arg(locked_count));
     if (connector_count > 0)
@@ -2007,6 +2213,843 @@ StickFigureData *StkFormat::ImportNodes(const QString &path, const QPointF &targ
 
     RecenterFigure(figure, target_center);
     return figure;
+}
+
+// ============================================================ .nodemc import ====
+
+namespace {
+
+/**
+ * @brief Inflates a gzip stream (the .nodemc container) through the zlib Qt ships.
+ * @return the payload, or empty on a corrupt/truncated stream or past 512 MiB.
+ */
+QByteArray Gunzip(const QByteArray &gzip_stream)
+{
+    z_stream zs;
+    std::memset(&zs, 0, sizeof(zs));
+    if (inflateInit2(&zs, 16 + MAX_WBITS) != Z_OK) // +16: gzip header and trailer
+        return QByteArray();
+    zs.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(gzip_stream.constData()));
+    zs.avail_in = uInt(gzip_stream.size());
+    QByteArray out;
+    QByteArray chunk(65536, Qt::Uninitialized);
+    int ret = Z_OK;
+    while (ret == Z_OK) {
+        zs.next_out = reinterpret_cast<Bytef *>(chunk.data());
+        zs.avail_out = uInt(chunk.size());
+        ret = inflate(&zs, Z_NO_FLUSH);
+        out.append(chunk.constData(), chunk.size() - int(zs.avail_out));
+        if (out.size() > 512 * 1024 * 1024)
+            ret = Z_MEM_ERROR;
+    }
+    inflateEnd(&zs);
+    return ret == Z_STREAM_END ? out : QByteArray();
+}
+
+/// @brief A length-prefixed (i32) UTF-8 string; fails the cursor on a bad length.
+QString ReadMcString(ByteCursor &cur)
+{
+    qint32 length = cur.I32();
+    if (length < 0 || length > cur.Remaining()) {
+        cur.Fail();
+        return QString();
+    }
+    return QString::fromUtf8(cur.Bytes(length));
+}
+
+/// @brief One library node of a clip figure; the list is in depth-first pre-order, root first.
+struct McNode
+{
+    NodeFields fields;
+    int parent = -1;          ///< index into McFigure::nodes; -1 for the root
+    bool connector = false;   ///< its pose record is 20 bytes longer
+};
+
+/// @brief A polygon fill of a clip figure, its vertices named by node draw index.
+struct McPolyfill
+{
+    qint32 anchor_draw = 0;
+    QColor color;
+    bool own_color = false;
+    QList<qint32> vertex_draws;
+};
+
+/// @brief One figure of the clip's library: what every figure object of the clip instantiates.
+struct McFigure
+{
+    QString name;
+    QList<McNode> nodes;
+    QHash<qint32, int> node_of_draw;  ///< joins and polyfills name nodes by draw index
+    QList<McPolyfill> polyfills;
+    QList<QPair<qint32, qint32>> connector_pairs; ///< (connector node, node it is glued to), draw indices
+};
+
+/// @brief One sprite of the clip's library.
+struct McSprite
+{
+    QString name;
+    QImage image;
+};
+
+/// @brief A node's state in one frame (its 83-byte pose record).
+struct McPose
+{
+    double angle = 0;         ///< degrees, relative to the parent node's absolute angle
+    double length = 0;
+    double thickness = 0;
+    QColor color;
+    QColor gradient;          ///< the gradient's second colour (used only when the node has one)
+    QColor outline;
+    double curve = 0;         ///< arc sagitta in figure units, before the clip's scale (ArcPoints())
+};
+
+/// @brief One object of a frame: a posed library figure or a placed sprite.
+struct McObject
+{
+    bool sprite = false;
+    int index = 0;            ///< into the library figures or the sprites
+    qint32 id = 0;            ///< what joins name it by
+    double scale = 1;         ///< figure scale
+    QColor color;             ///< figure colour, for nodes without their own
+    QPointF position;         ///< figure root / sprite centre, clip coordinates
+    double angle = 0;         ///< sprite rotation, degrees counter-clockwise (y up)
+    double sx = 1, sy = 1;    ///< sprite scale
+    QList<McPose> poses;      ///< figure: one per library node
+    QVector<QPointF> points;  ///< figure: every node's position (forward kinematics of the poses)
+};
+
+/// @brief "Object @c child hangs on node @c node_draw of the object whose id is @c parent_id".
+struct McJoin
+{
+    qint32 child = 0;         ///< index into the frame's objects
+    qint32 parent_id = 0;
+    qint32 node_draw = 0;
+};
+
+struct McFrame
+{
+    QList<McObject> objects;
+    QList<McJoin> joins;
+};
+
+/// @brief Where a stick hanging from an object's root goes: nullptr = on the layer's master
+///        (the first stick of the layer becomes the master).
+struct McAnchor
+{
+    StickData *parent = nullptr;
+    bool stepchild = false;
+};
+
+/**
+ * @brief Reads one library figure: a .nodes body (header, node tree, polyfills) followed by
+ *        its connector table.
+ */
+bool ReadMcFigure(ByteCursor &cur, McFigure *figure)
+{
+    qint32 ver = cur.I32();
+    qint32 build = ver >= 403 ? cur.I32() : 0;
+    if (cur.Failed() || ver < 160 || ver > kNodesNewestVersion || build > kNodesNewestBuild)
+        return false;
+    cur.F32();                // figure scale: every pose carries its own
+    ReadColorAbgr(cur);       // figure colour: every object carries its own
+    struct Pending {
+        int parent;
+        qint32 remaining;
+        QList<bool> connector_flags;
+        int consumed = 0;
+    };
+    McNode root;
+    root.fields = ReadNode(cur, ver, build, false);
+    if (cur.Failed() || root.fields.child_count < 0 || root.fields.child_count > 65535)
+        return false;
+    figure->nodes.append(root);
+    QList<Pending> stack{{0, root.fields.child_count, root.fields.connector_flags}};
+    while (!stack.isEmpty()) {
+        Pending &top = stack.last();
+        if (top.remaining == 0) {
+            stack.removeLast();
+            continue;
+        }
+        McNode node;
+        node.parent = top.parent;
+        node.connector = top.connector_flags.value(top.consumed, false);
+        top.remaining--;
+        top.consumed++;
+        node.fields = ReadNode(cur, ver, build, node.connector);
+        if (cur.Failed() || node.fields.child_count < 0
+                || figure->nodes.count() + node.fields.child_count > 65535)
+            return false;
+        figure->nodes.append(node);
+        stack.append({int(figure->nodes.count()) - 1, node.fields.child_count, node.fields.connector_flags});
+    }
+    for (int i = 0; i < figure->nodes.count(); i++)
+        if (!figure->node_of_draw.contains(figure->nodes[i].fields.draw_index))
+            figure->node_of_draw.insert(figure->nodes[i].fields.draw_index, i);
+    if (ver >= 230) {
+        qint32 count = cur.I32();
+        if (count < 0 || count > 100000)
+            return false;
+        for (qint32 p = 0; p < count && !cur.Failed(); p++) {
+            McPolyfill poly;
+            poly.anchor_draw = cur.I32();
+            poly.color = ReadColorAbgr(cur);
+            poly.own_color = cur.U8() != 0;
+            qint32 vertices = cur.I32();
+            if (vertices < 0 || vertices > 65535)
+                return false;
+            for (qint32 v = 0; v < vertices && !cur.Failed(); v++)
+                poly.vertex_draws.append(cur.I32());
+            figure->polyfills.append(poly);
+        }
+    }
+    qint32 connectors = cur.I32();
+    if (connectors < 0 || connectors > 65535)
+        return false;
+    for (qint32 c = 0; c < connectors && !cur.Failed(); c++) {
+        qint32 node = cur.I32();
+        figure->connector_pairs.append({node, cur.I32()});
+    }
+    return !cur.Failed();
+}
+
+/// @brief True when @p node is @p branch or hangs (at any depth) below it.
+bool InBranch(const McFigure &lib, int node, int branch)
+{
+    for (int n = node; n >= 0; n = lib.nodes[n].parent)
+        if (n == branch)
+            return true;
+    return false;
+}
+
+/**
+ * @brief Moves every connector node onto the node it is glued to, its branch with it.
+ * @param lib the library figure (pre-order nodes, connector table).
+ * @param points the object's node positions from forward kinematics; adjusted in place.
+ * @details Stick Nodes keeps a connector glued to its partner when it draws; the pose records
+ * hold the unglued forward-kinematics position (in the Glock 19 clip the sight rail sits 127.5
+ * units under the slide). Pairs are applied in table order, pass after pass, until none moves.
+ * ponytail: "the connector moves, its partner stays" is inferred from one clip, and the connector
+ * prefix (percent, method, reversed) is not read; a pair whose partner hangs below the connector
+ * is skipped, and 8 passes cap a table that never settles. Re-check on more clips if one lands wrong.
+ */
+void ResolveConnectors(const McFigure &lib, QVector<QPointF> *points)
+{
+    for (int pass = 0; pass < 8; pass++) {
+        bool moved = false;
+        for (const QPair<qint32, qint32> &pair : lib.connector_pairs) {
+            const int connector = lib.node_of_draw.value(pair.first, -1);
+            const int partner = lib.node_of_draw.value(pair.second, -1);
+            if (connector <= 0 || partner < 0 || InBranch(lib, partner, connector))
+                continue;
+            const QPointF delta = points->at(partner) - points->at(connector);
+            if (qAbs(delta.x()) + qAbs(delta.y()) < 1e-6)
+                continue;
+            // pre-order: the connector's branch is the run of nodes right after it
+            (*points)[connector] += delta;
+            for (int j = connector + 1; j < points->count() && InBranch(lib, j, connector); j++)
+                (*points)[j] += delta;
+            moved = true;
+        }
+        if (!moved)
+            break;
+    }
+}
+
+/// @brief True for a coordinate/length a sane clip can hold.
+bool SaneMc(double value)
+{
+    return qIsFinite(value) && qAbs(value) <= 1e6;
+}
+
+/**
+ * @brief Sets an IMAGE stick to show @p image centred on @p centre, @p width x @p height
+ *        scene pixels, turned @p angle degrees clockwise (the sprite's own up is the image's up).
+ * @details An IMAGE is drawn centred on P1, upright when the line points down, its longer side
+ * as long as the line times img_w/h_scale (StickGraphicsItem::CalcImgSize()): the line is
+ * pointed at angle + 90 and the scales absorb the sprite's own (possibly unequal) x/y scale.
+ */
+void ShapeSpriteStick(StickData *stick, const QImage &image, const QString &name,
+                      const QPointF &centre, double angle, double width, double height)
+{
+    double length = qMax(1e-3, qMax(width, height));
+    double direction = qDegreesToRadians(angle + 90.0);
+    stick->my_line = QLineF(centre, centre + QPointF(length * qCos(direction), length * qSin(direction)));
+    stick->img_angle = float(-qAtan2(stick->my_line.dx(), stick->my_line.dy()) * 180.0 / M_PI);
+    double iw = qMax(1, image.width()), ih = qMax(1, image.height());
+    if (iw > ih) {
+        stick->img_w_scale = float(width / length);
+        stick->img_h_scale = float(height * iw / (ih * length));
+    } else {
+        stick->img_w_scale = float(width * ih / (iw * length));
+        stick->img_h_scale = float(height / length);
+    }
+    stick->SetSingleImage(image, name);
+}
+
+/// @brief Hangs @p stick on @p anchor (see McAnchor) and adds it to @p figure.
+void AttachMcStick(StickFigureData *figure, StickData *stick, const McAnchor &anchor)
+{
+    if (figure->master_stick == nullptr) {
+        stick->parent = nullptr;
+        figure->master_stick = stick;
+    } else if (anchor.parent == nullptr) {
+        stick->parent = figure->master_stick; // at the master's P1: the stepchild rule
+        stick->stepchild = true;
+    } else {
+        stick->parent = anchor.parent;
+        stick->stepchild = anchor.stepchild;
+    }
+    AppendToAncestors(stick);
+    figure->stick_list.append(stick);
+}
+
+/// @brief Everything one frame's build needs besides the frame.
+struct McBuild
+{
+    const QList<McFigure> *library = nullptr;
+    const QList<McSprite> *sprites = nullptr;
+    const QHash<qint32, QList<int>> *sprite_images = nullptr; ///< object id -> every sprite it shows
+    QPointF from;                  ///< clip point that lands on @c to
+    QPointF to;
+    double factor = 1;             ///< uniform fit scale
+    int broken_joins = 0;
+    int polyfills = 0;
+
+    /// Stick Nodes is y up: mirrored about @c from to SAM's y down, scaled, moved onto @c to
+    QPointF Map(const QPointF &p) const { return to + QPointF(p.x() - from.x(), from.y() - p.y()) * factor; }
+};
+
+/**
+ * @brief Builds one frame's layers: each group of joined objects becomes one figure, in the
+ *        order of the group's first object; the frame's consistency key goes to @p key.
+ */
+QList<StickFigureData *> BuildMcFrame(const McFrame &frame, McBuild &build, QString *key)
+{
+    const QList<McFigure> &library = *build.library;
+    const QList<McObject> &objects = frame.objects;
+    const int n = objects.count();
+    QHash<qint32, int> index_of_id;
+    for (int o = 0; o < n; o++)
+        if (!index_of_id.contains(objects[o].id))
+            index_of_id.insert(objects[o].id, o);
+
+    // joins: a bad target, a second join of the same child or a loop drops the join, leaving
+    // that object the root of its own layer
+    QVector<int> parent_of(n, -1);
+    QVector<qint32> join_node(n, 0);
+    for (const McJoin &join : frame.joins) {
+        if (join.child < 0 || join.child >= n || parent_of[join.child] >= 0) {
+            build.broken_joins++;
+            continue;
+        }
+        int parent = index_of_id.value(join.parent_id, -1);
+        if (parent < 0 || parent == join.child
+                || (!objects[parent].sprite && !library[objects[parent].index].node_of_draw.contains(join.node_draw))) {
+            build.broken_joins++;
+            continue;
+        }
+        parent_of[join.child] = parent;
+        join_node[join.child] = join.node_draw;
+    }
+    for (int o = 0; o < n; o++) {
+        int steps = 0;
+        for (int up = parent_of[o]; up >= 0; up = parent_of[up]) {
+            if (up == o || ++steps > n) {
+                parent_of[o] = -1;
+                build.broken_joins++;
+                break;
+            }
+        }
+    }
+    QVector<QList<int>> children(n);
+    QList<int> roots;
+    for (int o = 0; o < n; o++) {
+        if (parent_of[o] >= 0)
+            children[parent_of[o]].append(o);
+        int root = o;
+        while (parent_of[root] >= 0)
+            root = parent_of[root];
+        if (!roots.contains(root))
+            roots.append(root);
+    }
+    // z follows the file's object order (first = bottom, as the clip thumbnails show), then each
+    // figure's own draw order
+    QVector<int> z_base(n, 0);
+    for (int o = 0, base = 0; o < n; o++) {
+        z_base[o] = base;
+        base += objects[o].sprite ? 1 : library[objects[o].index].nodes.count();
+    }
+
+    QList<StickFigureData *> layers;
+    QStringList layer_keys;
+    QVector<McAnchor> anchors(n);
+    QVector<QVector<StickData *>> node_sticks(n);
+    for (int root : roots) {
+        StickFigureData *figure = new StickFigureData();
+        figure->name = objects[root].sprite ? build.sprites->value(objects[root].index).name
+                                            : library[objects[root].index].name;
+        QStringList members;
+        QList<int> queue{root};
+        for (int q = 0; q < queue.count(); q++) {
+            const int o = queue[q];
+            const McObject &object = objects[o];
+            members << QStringLiteral("%1:%2:%3:%4:%5").arg(object.sprite ? 2 : 0)
+                       .arg(object.sprite ? -1 : object.index).arg(object.id)
+                       .arg(parent_of[o] >= 0 ? objects[parent_of[o]].id : -1).arg(join_node[o]);
+            if (object.sprite) {
+                const QList<int> images = build.sprite_images->value(object.id);
+                const McSprite &shown = build.sprites->at(object.index);
+                const double width = shown.image.width() * qAbs(object.sx) * build.factor;
+                const double height = shown.image.height() * qAbs(object.sy) * build.factor;
+                StickData *stick = new StickData();
+                stick->stick_type = StickData::IMAGE;
+                stick->z = z_base[o] / 100.0;
+                ShapeSpriteStick(stick, shown.image, shown.name, build.Map(object.position),
+                                 -object.angle, width, height);
+                AttachMcStick(figure, stick, anchors[o]);
+                // one stick variation per sprite this object shows anywhere in the clip, the
+                // frame's own one live; captured once the stick hangs in the tree (the
+                // variation line is relative to the parent's)
+                if (images.count() > 1) {
+                    for (int image_index : images) {
+                        const McSprite &other = build.sprites->at(image_index);
+                        stick->variations.names << other.name;
+                        if (image_index == object.index) {
+                            stick->variations.snapshots << nullptr;
+                            continue;
+                        }
+                        ShapeSpriteStick(stick, other.image, other.name, build.Map(object.position), -object.angle,
+                                         other.image.width() * qAbs(object.sx) * build.factor,
+                                         other.image.height() * qAbs(object.sy) * build.factor);
+                        stick->variations.snapshots << CaptureWithoutVariations(*stick);
+                    }
+                    stick->variations.active = images.indexOf(object.index);
+                    ShapeSpriteStick(stick, shown.image, shown.name, build.Map(object.position),
+                                     -object.angle, width, height);
+                }
+                for (int child : children[o])
+                    anchors[child] = anchors[o]; // a sprite has one joint: its centre, its own anchor
+            } else {
+                const McFigure &lib = library[object.index];
+                QVector<StickData *> &sticks = node_sticks[o];
+                sticks.fill(nullptr, lib.nodes.count());
+                QList<int> by_draw;
+                for (int i = 0; i < lib.nodes.count(); i++)
+                    by_draw.append(i);
+                std::stable_sort(by_draw.begin(), by_draw.end(), [&lib](int a, int b) {
+                    return lib.nodes[a].fields.draw_index < lib.nodes[b].fields.draw_index;
+                });
+                QVector<int> rank(lib.nodes.count(), 0);
+                for (int r = 0; r < by_draw.count(); r++)
+                    rank[by_draw[r]] = r;
+                const double scale = object.scale * build.factor;
+                for (int i = 1; i < lib.nodes.count(); i++) {
+                    const McNode &node = lib.nodes[i];
+                    const McPose &pose = object.poses[i];
+                    StickData *stick = new StickData();
+                    stick->my_line = QLineF(build.Map(object.points[node.parent]), build.Map(object.points[i]));
+                    NodeFields style = node.fields;
+                    style.outline_color = pose.outline;
+                    style.gradient_color = pose.gradient;
+                    style.trap_start *= float(scale);
+                    style.trap_end *= float(scale);
+                    int approximations = 0; // counted once per library figure, not per frame
+                    ApplyNodeStyle(stick, style, node.fields.use_color ? pose.color : object.color,
+                                   pose.thickness * scale, &approximations);
+                    CurveNodeStick(stick, pose.curve * scale, -1.0); // -1: the line is already mirrored to y down
+                    stick->z = (z_base[o] + rank[i]) / 100.0;
+                    stick->frozen = node.fields.is_static;
+                    McAnchor anchor = anchors[o];
+                    if (node.parent > 0)
+                        anchor = {sticks[node.parent], sticks[node.parent]->stepchild};
+                    AttachMcStick(figure, stick, anchor);
+                    sticks[i] = stick;
+                }
+                for (const McPolyfill &poly : lib.polyfills) {
+                    int anchor_node = lib.node_of_draw.value(poly.anchor_draw, -1);
+                    QList<int> outline = {anchor_node}; // the anchor is the first vertex, as in ImportNodes()
+                    for (qint32 draw : poly.vertex_draws)
+                        outline.append(lib.node_of_draw.value(draw, -1));
+                    if (outline.contains(-1) || outline.count() < 2)
+                        continue;
+                    // an edge between a node and its own child follows that child's curve
+                    // (each segment shapes one edge: a two-vertex outline closes along its chord)
+                    QVector<QPointF> verts;
+                    QSet<int> arcs_used;
+                    for (int k = 0; k < outline.count(); k++) {
+                        const int a = outline[k], b = outline[(k + 1) % outline.count()];
+                        const QPointF pa = build.Map(object.points[a]), pb = build.Map(object.points[b]);
+                        verts.append(pa);
+                        if (lib.nodes[b].parent == a && !arcs_used.contains(b)) {
+                            arcs_used.insert(b);
+                            verts.append(ArcPoints(pa, pb, object.poses[b].curve * scale, -1.0, 8));
+                        } else if (lib.nodes[a].parent == b && !arcs_used.contains(a)) {
+                            arcs_used.insert(a);
+                            QList<QPointF> arc = ArcPoints(pb, pa, object.poses[a].curve * scale, -1.0, 8);
+                            std::reverse(arc.begin(), arc.end());
+                            verts.append(arc);
+                        }
+                    }
+                    StickData *anchor_stick = sticks[anchor_node];
+                    double z = (anchor_stick ? anchor_stick->z : z_base[o] / 100.0) - 0.005;
+                    StickData *stick = MakePolygonStick(verts, build.Map(object.points[anchor_node]),
+                                                        poly.own_color ? poly.color : object.color, z);
+                    AttachMcStick(figure, stick, anchor_stick ? McAnchor{anchor_stick, anchor_stick->stepchild}
+                                                              : anchors[o]);
+                    build.polyfills++;
+                }
+                for (int child : children[o]) {
+                    int node = lib.node_of_draw.value(join_node[child], 0);
+                    anchors[child] = node > 0 ? McAnchor{sticks[node], sticks[node]->stepchild} : anchors[o];
+                }
+            }
+            queue.append(children[o]);
+        }
+        if (figure->stick_list.isEmpty()) {
+            delete figure; // a lone root node: nothing to draw
+            continue;
+        }
+        figure->current_stick = figure->master_stick;
+        layers.append(figure);
+        layer_keys << members.join(QLatin1Char(','));
+    }
+    *key = layer_keys.join(QLatin1Char('|'));
+    return layers;
+}
+
+} // namespace
+
+StkFormat::NodemcClip::~NodemcClip()
+{
+    for (QList<StickFigureData *> &frame : frames)
+        qDeleteAll(frame);
+}
+
+/**
+ * @details Layout reverse-engineered from five 4.1.7..4.3.4 clips (FOREIGN_FORMATS_MANIFEST.md
+ * §1.4); the whole payload must parse to its exact last byte or the file is refused, which is
+ * what keeps an unknown variant from being half-read. Everything is parsed and validated first;
+ * the figures are built only after, so a refused file changes nothing.
+ */
+bool StkFormat::ImportNodemc(const QString &path, const QRectF &canvas, NodemcClip *clip,
+                             QStringList *warnings, QString *error)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        *error = QObject::tr("Cannot open %1.").arg(path);
+        return false;
+    }
+    QByteArray raw = file.readAll();
+    file.close();
+    static const char kMagic[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+    if (raw.size() < 9 + 18 || std::memcmp(raw.constData(), kMagic, 9) != 0) {
+        *error = QObject::tr("Not a Stick Nodes movie clip (.nodemc) file.");
+        return false;
+    }
+    QByteArray payload = Gunzip(raw.mid(9));
+    if (payload.isEmpty()) {
+        *error = QObject::tr("Not a supported .nodemc file (corrupt compressed data).");
+        return false;
+    }
+    raw.clear();
+
+    ByteCursor cur(payload, true);
+    qint32 version = cur.I32();
+    qint32 build = cur.I32();
+    if (cur.Failed() || version < 400 || version > kNodesNewestVersion || build > kNodesNewestBuild) {
+        *error = version > kNodesNewestVersion || build > kNodesNewestBuild
+                ? QObject::tr("This .nodemc file was made with a newer Stick Nodes version (v%1 build %2) than supported.")
+                  .arg(version).arg(build)
+                : QObject::tr("Unsupported .nodemc version (v%1 build %2).").arg(version).arg(build);
+        return false;
+    }
+    ReadMcString(cur);                              // clip title
+    qint32 frame_count = cur.I32();
+    qint32 figure_count = cur.I32();
+    qint32 sprite_count = cur.I32();
+    cur.I32();                                      // unknown, 0 in every sample
+    qint32 image_count = cur.I32();
+    qint32 image_w = cur.I32(), image_h = cur.I32();
+    if (cur.Failed() || frame_count < 1 || frame_count > 100000 || figure_count < 0 || figure_count > 100000
+            || sprite_count < 0 || sprite_count > 100000 || image_count < 0 || image_count > 1000
+            || image_w < 0 || image_w > 16384 || image_h < 0 || image_h > 16384) {
+        *error = QObject::tr("Corrupt .nodemc file (header).");
+        return false;
+    }
+    cur.Skip(qint64(image_w) * image_h * 4 * image_count); // embedded images, not imported
+    cur.Skip(14);                                   // i32, i32, i32, i16: clip settings, unused
+
+    QList<McFigure> library;
+    for (qint32 i = 0; i < figure_count; i++) {
+        McFigure figure;
+        figure.name = ReadMcString(cur);
+        if (cur.Failed() || !ReadMcFigure(cur, &figure)) {
+            *error = QObject::tr("Corrupt or unsupported .nodemc file (library figure %1).").arg(i + 1);
+            return false;
+        }
+        library.append(figure);
+    }
+    QList<McSprite> sprites;
+    for (qint32 i = 0; i < sprite_count; i++) {
+        McSprite sprite;
+        const bool group = cur.U8() == 1;
+        sprite.name = ReadMcString(cur);
+        if (group) {
+            // a sprite group (Harmonicans-Pack-Number-1-Movieclip): id, member count, member
+            // ids; no pixels. It keeps its slot so frame objects still index the right sprite
+            cur.I32();
+            qint32 members = cur.I32();
+            if (cur.Failed() || members < 0 || qint64(members) * 4 > cur.Remaining()) {
+                *error = QObject::tr("Corrupt .nodemc file (sprite %1).").arg(i + 1);
+                return false;
+            }
+            cur.Skip(qint64(members) * 4);
+            sprites.append(sprite);
+            continue;
+        }
+        cur.Skip(4 + 2 + 16 + 1);                  // id, two flags, anchor and scale, flag
+        qint32 w = cur.I32(), h = cur.I32(), length = cur.I32();
+        if (cur.Failed() || w < 1 || w > 8192 || h < 1 || h > 8192 || qint64(length) != qint64(w) * h * 4
+                || length > cur.Remaining()) {
+            *error = QObject::tr("Corrupt .nodemc file (sprite %1).").arg(i + 1);
+            return false;
+        }
+        QByteArray pixels = cur.Bytes(length);
+        sprite.image = QImage(reinterpret_cast<const uchar *>(pixels.constData()), w, h, w * 4,
+                              QImage::Format_RGBA8888).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        sprites.append(sprite);
+    }
+
+    // frames: a 20-byte header ending in the object count, the objects, the joins
+    const bool distortion = version >= 430;        // 4.3.0 added sprite skew/distortion (8 floats)
+    QList<McFrame> frames;
+    QHash<qint32, QList<int>> sprite_images;
+    QRectF bounds;
+    int mirrored = 0, distorted = 0;
+    QSet<int> used_figures;
+    for (qint32 f = 0; f < frame_count; f++) {
+        McFrame frame;
+        cur.Skip(16);
+        qint32 object_count = cur.I32();
+        if (cur.Failed() || object_count < 0 || object_count > 100000) {
+            *error = QObject::tr("Corrupt or truncated .nodemc file (frame %1).").arg(f + 1);
+            return false;
+        }
+        for (qint32 o = 0; o < object_count; o++) {
+            McObject object;
+            qint32 type = cur.I32();
+            object.index = cur.I32();
+            object.id = cur.I32();
+            bool sane = !cur.Failed();
+            if (sane && type == 0 && object.index >= 0 && object.index < library.count()) {
+                const McFigure &lib = library[object.index];
+                QByteArray head = cur.Bytes(96);
+                ByteCursor h(head, true);
+                object.scale = h.F32();
+                h.Skip(79);
+                object.position.setX(h.F32());
+                object.position.setY(h.F32());
+                object.color = ReadColorAbgr(h);
+                sane = !h.Failed() && SaneMc(object.scale) && object.scale > 0
+                        && SaneMc(object.position.x()) && SaneMc(object.position.y());
+                for (int i = 0; i < lib.nodes.count() && sane; i++) {
+                    QByteArray record = cur.Bytes(83);
+                    if (lib.nodes[i].connector)
+                        cur.Skip(20);              // connector state, appended to the record
+                    ByteCursor r(record, true);
+                    McPose pose;
+                    r.Skip(38);
+                    pose.length = r.F32();
+                    pose.thickness = r.I32();
+                    pose.angle = r.F32();
+                    r.Skip(8);                     // default local and default absolute angle
+                    pose.color = ReadColorAbgr(r);
+                    pose.gradient = ReadColorAbgr(r);
+                    pose.outline = ReadColorAbgr(r);
+                    r.Skip(7);                     // u8, colour, 2 bytes: unknown
+                    pose.curve = r.I32();          // per frame: may differ from the library's
+                    sane = !r.Failed() && SaneMc(pose.length) && SaneMc(pose.angle)
+                            && pose.thickness >= 0 && pose.thickness <= 1e6 && qAbs(pose.curve) <= 1000;
+                    object.poses.append(pose);
+                }
+                cur.Skip(24);
+                if (sane) {
+                    // forward kinematics: each angle is relative to the parent's absolute one,
+                    // the root's absolute itself (Stick Nodes' y-up coordinates, counter-clockwise)
+                    object.points.resize(lib.nodes.count());
+                    QVector<double> absolute(lib.nodes.count(), 0.0);
+                    object.points[0] = object.position;
+                    absolute[0] = object.poses[0].angle;
+                    for (int i = 1; i < lib.nodes.count(); i++) {
+                        int parent = lib.nodes[i].parent;
+                        absolute[i] = absolute[parent] + object.poses[i].angle;
+                        double reach = object.poses[i].length * object.scale;
+                        object.points[i] = object.points[parent]
+                                + QPointF(reach * qCos(qDegreesToRadians(absolute[i])),
+                                          reach * qSin(qDegreesToRadians(absolute[i])));
+                        sane = sane && SaneMc(object.points[i].x()) && SaneMc(object.points[i].y());
+                    }
+                    ResolveConnectors(lib, &object.points);
+                    for (const QPointF &p : object.points)
+                        bounds = bounds.isNull() ? QRectF(p, QSizeF(0.001, 0.001)) : bounds.united(QRectF(p, QSizeF(0.001, 0.001)));
+                    used_figures.insert(object.index);
+                }
+            } else if (sane && type == 2 && object.index >= 0 && object.index < sprites.count()) {
+                object.sprite = true;
+                QByteArray body = cur.Bytes(distortion ? 157 : 124);
+                ByteCursor b(body, true);
+                b.Skip(84);
+                object.sx = b.F32();
+                object.sy = b.F32();
+                if (distortion) {
+                    bool any = false;
+                    for (int k = 0; k < 8; k++)
+                        any = (b.F32() != 0.0f) || any;
+                    distorted += any;
+                }
+                b.Skip(8);                         // anchor (0.5, 0.5 = the centre)
+                object.position.setX(b.F32());
+                object.position.setY(b.F32());
+                object.angle = b.F32();
+                sane = !b.Failed() && SaneMc(object.sx) && SaneMc(object.sy) && SaneMc(object.angle)
+                        && SaneMc(object.position.x()) && SaneMc(object.position.y());
+                if (object.sx < 0 || object.sy < 0)
+                    mirrored++;
+                if (sane) {
+                    const QImage &image = sprites[object.index].image;
+                    double half = 0.5 * qMax(image.width() * qAbs(object.sx), image.height() * qAbs(object.sy));
+                    QRectF box(object.position - QPointF(half, half), QSizeF(2 * half + 0.001, 2 * half + 0.001));
+                    bounds = bounds.isNull() ? box : bounds.united(box);
+                    QList<int> &shown = sprite_images[object.id];
+                    if (!shown.contains(object.index))
+                        shown.append(object.index);
+                }
+            } else {
+                sane = false;
+            }
+            if (!sane || cur.Failed()) {
+                *error = QObject::tr("Corrupt or unsupported .nodemc file (frame %1, object %2).").arg(f + 1).arg(o + 1);
+                return false;
+            }
+            frame.objects.append(object);
+        }
+        qint32 join_count = cur.I32();
+        if (cur.Failed() || join_count < 0 || join_count > 100000) {
+            *error = QObject::tr("Corrupt or truncated .nodemc file (frame %1).").arg(f + 1);
+            return false;
+        }
+        for (qint32 j = 0; j < join_count; j++) {
+            McJoin join;
+            join.child = cur.I32();
+            join.parent_id = cur.I32();
+            join.node_draw = cur.I32();
+            cur.F32();                             // angle offset: already in the poses
+            frame.joins.append(join);
+        }
+        frames.append(frame);
+    }
+    if (cur.Failed() || !cur.AtEnd()) {
+        *error = QObject::tr("Unsupported or corrupt .nodemc layout (the file does not end where expected).");
+        return false;
+    }
+    if (bounds.isNull()) {
+        *error = QObject::tr("The movie clip contains no figures or sprites.");
+        return false;
+    }
+
+    for (QList<int> &shown : sprite_images)
+        std::sort(shown.begin(), shown.end());
+    McBuild context;
+    context.library = &library;
+    context.sprites = &sprites;
+    context.sprite_images = &sprite_images;
+    context.from = bounds.center();
+    context.to = canvas.center();
+    if (bounds.width() > canvas.width() || bounds.height() > canvas.height())
+        context.factor = qMin(canvas.width() / bounds.width(), canvas.height() / bounds.height());
+    QList<QList<StickFigureData *>> built;
+    QStringList keys;
+    int most_broken = 0;
+    bool any_layer = false;
+    for (const McFrame &frame : frames) {
+        QString key;
+        context.broken_joins = 0;
+        built.append(BuildMcFrame(frame, context, &key));
+        keys << key;
+        most_broken = qMax(most_broken, context.broken_joins);
+        any_layer = any_layer || !built.last().isEmpty();
+    }
+    if (!any_layer) {
+        for (QList<StickFigureData *> &frame : built)
+            qDeleteAll(frame);
+        *error = QObject::tr("The movie clip contains no figures or sprites.");
+        return false;
+    }
+
+    for (QList<StickFigureData *> &frame : clip->frames)
+        qDeleteAll(frame);
+    clip->frames = built;
+    clip->consistent = keys.count(keys.first()) == keys.count() && !built.first().isEmpty();
+    clip->layer_names.clear();
+    if (clip->consistent)
+        for (StickFigureData *figure : built.first())
+            clip->layer_names << figure->name;
+
+    // feature warnings, counted once per library figure used rather than once per frame
+    int stretchy = 0, locks = 0, connectors = 0, approximations = 0;
+    for (int index : used_figures) {
+        for (const McNode &node : library[index].nodes) {
+            if (node.parent < 0)
+                continue;
+            stretchy += node.fields.is_stretchy;
+            locks += node.fields.angle_locked;
+            connectors += node.connector;
+            approximations += node.fields.type == 3 || node.fields.type == 5 || node.fields.type == 6
+                    || node.fields.type == 7 || node.fields.type < 0 || node.fields.type > 7;
+        }
+    }
+    if (image_count > 0)
+        warnings->append(QObject::tr("%1 embedded image(s) of the clip not imported.").arg(image_count));
+    if (context.polyfills > 0)
+        warnings->append(QObject::tr("Polygon fills imported as polygon sticks (each attached to one joint; it moves rigidly with it instead of deforming)."));
+    if (most_broken > 0)
+        warnings->append(QObject::tr("%1 join(s) between objects could not be resolved; those objects were imported as separate layers.").arg(most_broken));
+    if (mirrored > 0)
+        warnings->append(QObject::tr("%1 mirrored sprite placement(s) imported unmirrored.").arg(mirrored));
+    if (distorted > 0)
+        warnings->append(QObject::tr("%1 skewed/distorted sprite placement(s) imported undistorted.").arg(distorted));
+    if (stretchy > 0)
+        warnings->append(QObject::tr("%1 stretchy segment(s) imported as rigid sticks.").arg(stretchy));
+    if (locks > 0)
+        warnings->append(QObject::tr("%1 angle/drag lock(s) ignored.").arg(locks));
+    if (connectors > 0)
+        warnings->append(QObject::tr("%1 connector(s) imported as normal sticks.").arg(connectors));
+    if (approximations > 0)
+        warnings->append(QObject::tr("%1 shape segment(s) (triangles/trapezoids/ellipses/polygons) approximated.").arg(approximations));
+    return true;
+}
+
+/// @details Each snapshot is a CaptureVariation() of that clip frame's layer, so applying one
+/// places the frame's pose on the layer's master, as any figure variation is.
+QList<StickFigureData *> StkFormat::NodemcLayersAsVariations(const NodemcClip &clip, const QList<int> &layers)
+{
+    QList<StickFigureData *> figures;
+    if (clip.frames.isEmpty())
+        return figures;
+    for (int layer : layers) {
+        if (layer < 0 || layer >= clip.frames.first().count())
+            continue;
+        StickFigureData *live = clip.frames.first()[layer]->Clone();
+        if (clip.frames.count() > 1) {
+            for (int k = 0; k < clip.frames.count(); k++) {
+                live->variations.names << QObject::tr("Frame %1").arg(k + 1);
+                live->variations.snapshots << (k == 0 ? nullptr : CaptureVariation(*clip.frames[k].value(layer, clip.frames.first()[layer])));
+            }
+            live->variations.active = 0;
+        }
+        figures.append(live);
+    }
+    return figures;
 }
 
 // ==================================================================== export ====
@@ -2145,12 +3188,7 @@ bool StkFormat::ExportNodes(const QString &path, const StickFigureData &figure,
         // geometry: node position = the stick's free end, expressed relative to the
         // parent node's position (both pose representations derive from this offset)
         QPointF parent_pos = (parent == 0) ? origin : stick->parent->my_line.p2();
-        QPointF offset = stick->my_line.p2() - parent_pos;
-        node.local_x = float(offset.x());
-        node.local_y = float(offset.y());
-        node.length = QLineF(QPointF(0, 0), offset).length();
-        node.global_angle_deg = (node.length > 0)
-                ? NormalizeDegrees(qAtan2(offset.y(), offset.x()) * 180.0 / M_PI) : 0.0;
+        PlaceNode(&node, stick->my_line.p2() - parent_pos);
 
         if (!IsFlatPaint(stick->pen.brush()) || !IsFlatPaint(stick->brush))
             flattened_paints++;
@@ -2201,12 +3239,7 @@ bool StkFormat::ExportNodes(const QString &path, const StickFigureData &figure,
                 link.is_static = stick->frozen; // the chain is the stick: frozen as a whole
                 link.draw_index = (v == 1) ? draw_rank[i] : next_draw++;
                 QPointF from = (up == 0) ? parent_pos : verts[up];
-                QPointF off = verts[v] - from;
-                link.local_x = float(off.x());
-                link.local_y = float(off.y());
-                link.length = QLineF(QPointF(0, 0), off).length();
-                link.global_angle_deg = (link.length > 0)
-                        ? NormalizeDegrees(qAtan2(off.y(), off.x()) * 180.0 / M_PI) : 0.0;
+                PlaceNode(&link, verts[v] - from);
                 double width_a = stick->vertex_widths.value(up, pen_width);
                 double width_b = stick->vertex_widths.value(v, pen_width);
                 link.thickness = rounded_thickness((width_a + width_b) / 2.0);
@@ -2226,6 +3259,7 @@ bool StkFormat::ExportNodes(const QString &path, const StickFigureData &figure,
             break;
         case StickData::CIRCLE:
             node.type = (stick->brush.style() == Qt::NoBrush) ? 2 : 4;
+            node.hollow = node.type == 2; // a Stick Nodes circle is filled unless hollow
             if (node.type == 4)
                 node.color = brush_color; // fill color; the outline keeps the pen color
             if (!qFuzzyCompare(stick->img_w_scale, 1.0f))
@@ -2284,26 +3318,29 @@ bool StkFormat::ExportNodes(const QString &path, const StickFigureData &figure,
             continue;
         polygons++;
         NodesPolyfill poly;
-        poly.anchor_draw = draw_rank[i];
         poly.color = FlattenFill((stick->brush.style() != Qt::NoBrush) ? stick->brush
                                                                       : stick->pen.brush());
         QTransform t = stick->PolygonTransform();
-        QPointF base = stick->my_line.p2(); // posizione del nodo dello scheletro
-        for (const QPointF &pt : stick->polygon_points) {
-            QPointF offset = t.map(pt) - base;
+        QPointF base = stick->my_line.p2(); // position of the skeleton node
+        for (int k = 0; k < stick->polygon_points.count(); k++) {
+            const QPointF &pt = stick->polygon_points[k];
             NodeExport carrier;
             carrier.type = 0;
-            carrier.draw_index = next_draw++;
-            carrier.local_x = float(offset.x());
-            carrier.local_y = float(offset.y());
-            carrier.length = QLineF(QPointF(0, 0), offset).length();
-            carrier.global_angle_deg = (carrier.length > 0)
-                    ? NormalizeDegrees(qAtan2(offset.y(), offset.x()) * 180.0 / M_PI) : 0.0;
+            if (k == 0) {
+                // the anchor is the outline's first vertex: the first carrier, taking the
+                // polygon's draw position over from its skeleton node
+                carrier.draw_index = draw_rank[i];
+                nodes[last_node_of.value(stick)].draw_index = next_draw++;
+                poly.anchor_draw = carrier.draw_index;
+            } else {
+                carrier.draw_index = next_draw++;
+                poly.attached.append(carrier.draw_index);
+            }
+            PlaceNode(&carrier, t.map(pt) - base);
             carrier.is_static = stick->frozen;
             carrier.thickness = 0; // invisible: it only exists to carry the vertex
             carrier.color = QColor(0, 0, 0, 0);
             carrier.outline_color = carrier.color;
-            poly.attached.append(carrier.draw_index);
             nodes.append(carrier);
             parent_node.append(last_node_of.value(stick));
         }

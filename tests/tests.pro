@@ -74,6 +74,8 @@ HEADERS += \
 # Media Foundation: the Windows H.264 encoder used by mfvideo.cpp (Windows builds only)
 win32: SOURCES += ../src/mfvideo.cpp
 win32: LIBS += -lmfplat -lmfreadwrite -lmfuuid -lole32
+# zlib for the .nodemc reader (stkformat.cpp), see SAM.pro
+unix: LIBS += -lz
 
 FORMS += \
     ../ui/advancedcirclewidget.ui \

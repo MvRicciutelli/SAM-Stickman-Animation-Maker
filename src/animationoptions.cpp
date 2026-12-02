@@ -9,7 +9,7 @@ float aspect_ratio = 1.0; ///< width/height captured at open, used to keep the r
  * starting aspect ratio, so the "lock aspect ratio" checkbox can keep width and height
  * proportional as the user edits either one.
  */
-AnimationOptions::AnimationOptions(QWidget *parent, int W, int H, int FPS,int handles, int auto_save_input) :
+AnimationOptions::AnimationOptions(QWidget *parent, int W, int H, int FPS, int auto_save_input) :
     QWidget(parent),
     ui(new Ui::AnimationOptions)
 {
@@ -17,9 +17,8 @@ AnimationOptions::AnimationOptions(QWidget *parent, int W, int H, int FPS,int ha
     ui->widthSpinbox->setValue(W);
     ui->heightSpinbox->setValue(H);
     ui->fpsSpinbox->setValue(FPS);
-    ui->handlesSizeSpinBox->setValue(handles);
-    // usa il parametro passato dal chiamante, non il default del membro: altrimenti la
-    // dialog mostrava sempre 50 invece dell'intervallo di autosave realmente in uso
+    // use the caller's value, not the member default: otherwise the dialog always
+    // showed 50 instead of the autosave interval actually in use
     ui->autoSaveSpinbox->setValue(auto_save_input);
     aspect_ratio = (float)W/(float)H;
 }
@@ -42,7 +41,6 @@ void AnimationOptions::on_okBtn_clicked()
     height              = ui->heightSpinbox->value();
     fps                 = ui->fpsSpinbox->value();
     auto_save_interval    = ui->autoSaveSpinbox->value();
-    handle_size          = ui->handlesSizeSpinBox->value();
 
     if(ui->repositionBtn->isChecked())
         option_val = REPO;
@@ -92,9 +90,4 @@ void AnimationOptions::on_heightSpinbox_editingFinished()
     if(ui->lockAspectRatioCheckbox->isChecked()){
         ui->widthSpinbox->setValue((int)qRound(ui->heightSpinbox->value()*aspect_ratio));
     }
-}
-
-void AnimationOptions::on_handlesSizeSpinBox_valueChanged(int arg1)
-{
-    Q_UNUSED(arg1);
 }

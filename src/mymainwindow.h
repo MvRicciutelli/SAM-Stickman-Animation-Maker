@@ -118,6 +118,11 @@ private slots:
 
     void on_actionAnimation_Options_triggered();
 
+    /**
+     * @brief File > Settings: edits the app-wide preferences (handle size), saved in config.json.
+     */
+    void on_actionSettings_triggered();
+
     void on_actionExport_video_using_FFMPEG_triggered();
 
     void on_actionExport_as_image_sequence_triggered();
@@ -159,6 +164,12 @@ private:
      */
     void ShowNotices(int tab);
 
+    /**
+     * @brief Imports the stickfigures of a Stick Nodes movie clip (.nodemc): asks where its
+     *        frames go and which layers to take, then adds them as one undo step.
+     * @param file_name the .nodemc file.
+     */
+    void ImportMovieClip(const QString &file_name);
 
     // QWidget interface
 protected:

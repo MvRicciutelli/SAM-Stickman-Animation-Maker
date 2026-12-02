@@ -14,6 +14,8 @@
 #include <QCoreApplication>
 #include <QUrl>
 #include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QSpinBox>
 #include <QFontDatabase>
 #include <QPlainTextEdit>
 #include <QTabWidget>
@@ -24,6 +26,11 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QInputDialog>
+#include <QLabel>
+#include <QListWidget>
+#include <QPushButton>
+#include <QRadioButton>
+#include "framedata.h"
 #include "stkformat.h"
 #include "uiItems.h"
 #include "updatecheck.h"
@@ -183,13 +190,41 @@ static void FitImportedFigures(const QList<StickFigure*> &figures, const QRectF 
 }
 
 /**
+ * @brief Adds converted figures to the current frame, one new layer each, as one undo step.
+ * @param view the canvas.
+ * @param central the widget owning the layer list (Widget::AddStick()).
+ * @param figures the records to copy in; the caller still owns them.
+ * @return the live figures added.
+ * @details Snapshots undo, then per figure: an empty layer (Widget::AddStick()), filled through
+ * PopulateLiveStickFigure(), its sticks appended to the frame's z-order list, handles shown.
+ */
+static QList<StickFigure*> AddImportedLayers(MyView *view, Widget *central,
+                                             const QList<StickFigureData*> &figures)
+{
+    view->StoreUndo();
+    QList<StickFigure*> imported;
+    for(StickFigureData *figure_data : figures){
+        central->AddStick();
+        PopulateLiveStickFigure(view->my_animation->CurrentFrame()->CurrentStickFigure(),
+                                *figure_data, true, true);
+        for(StickData*s:view->my_animation->CurrentFrame()->CurrentStickFigure()->stick_list){
+            view->my_animation->CurrentFrame()->total_sticks.append(s);
+        }
+        view->AddHandles(view->my_animation->CurrentFrame()->CurrentStickFigure());
+        imported.append(view->my_animation->CurrentFrame()->CurrentStickFigure());
+    }
+    return imported;
+}
+
+/**
  * @details Loads a figure into a fresh layer of the current frame: snapshots undo,
  * adds an empty figure (Widget::AddStick()), fills it from file, then registers its
  * sticks in the frame's total_sticks z-order list and shows their handles
  * (MyView::AddHandles()). Native .stck goes through LoadStickFigureData();
  * Pivot .stk (both dialects, auto-detected), the figures of a Pivot 4/5 .piv animation (one
  * layer per group of joined figures, all under one undo step) and Stick Nodes .nodes are converted by
- * StkFormat and land through the same PopulateLiveStickFigure() bridge the .stck
+ * StkFormat (a .nodemc movie clip through ImportMovieClip(), which can fill several frames)
+ * and land through the same PopulateLiveStickFigure() bridge the .stck
  * path uses. Every file is read or converted BEFORE any UI mutation, so a corrupt file —
  * or a native one saved by a newer version than this build reads (reported by
  * MyView::ReportRejectedFile()) — leaves the animation untouched; conversion warnings
@@ -204,11 +239,15 @@ void MyMainWindow::on_actionload_triggered()
 
     QString file_name = QFileDialog::getOpenFileName(this,tr("Load StickFigure"),
                        my_stick_figures_folder.path(),
-                       "All supported figures (*.stck *.stk *.piv *.nodes *.samlib *.marlib);;"
-                       "Stickfigure (*.stck);;Pivot Animator figure (*.stk *.piv);;Stick Nodes figure (*.nodes);;SAM Library (*.samlib *.marlib);;All files (*)");
+                       "All supported figures (*.stck *.stk *.piv *.nodes *.nodemc *.samlib *.marlib);;"
+                       "Stickfigure (*.stck);;Pivot Animator figure (*.stk *.piv);;Stick Nodes figure (*.nodes *.nodemc);;SAM Library (*.samlib *.marlib);;All files (*)");
     if(!QFile::exists(file_name))
         return;
     QString suffix = QFileInfo(file_name).suffix().toLower();
+    if(suffix == "nodemc"){
+        ImportMovieClip(file_name);
+        return;
+    }
     if(suffix == "samlib" || suffix == "marlib"){ // .marlib: pre-rebrand extension, same format
         view->LoadLibrary(file_name);
         my_tab_widget->setCurrentWidget(library_tab);
@@ -233,18 +272,7 @@ void MyMainWindow::on_actionload_triggered()
             QMessageBox::warning(this, tr("Import failed"), import_error);
             return;
         }
-        view->StoreUndo();
-        QList<StickFigure*> imported;
-        for(StickFigureData *figure_data : figures){
-            central_w->AddStick();
-            PopulateLiveStickFigure(view->my_animation->CurrentFrame()->CurrentStickFigure(),
-                                    *figure_data, true, true);
-            for(StickData*s:view->my_animation->CurrentFrame()->CurrentStickFigure()->stick_list){
-                view->my_animation->CurrentFrame()->total_sticks.append(s);
-            }
-            view->AddHandles(view->my_animation->CurrentFrame()->CurrentStickFigure());
-            imported.append(view->my_animation->CurrentFrame()->CurrentStickFigure());
-        }
+        QList<StickFigure*> imported = AddImportedLayers(view, central_w, figures);
         qDeleteAll(figures);
         FitImportedFigures(imported, QRectF(0, 0, W, H));
         if(!import_warnings.isEmpty())
@@ -269,6 +297,137 @@ void MyMainWindow::on_actionload_triggered()
         view->my_animation->CurrentFrame()->total_sticks.append(s);
     }
     view->AddHandles(view->my_animation->CurrentFrame()->CurrentStickFigure());
+}
+
+/**
+ * @details The clip is read and built before anything changes, so a refused file leaves the
+ * animation untouched. A clip with several frames or layers asks first:
+ * - where the frames go: each clip frame in its own frame from the current one on (frames are
+ *   appended where the animation runs out; the default), or, only when every clip frame has the
+ *   same layers, all in the current frame with one figure variation per clip frame
+ *   (StkFormat::NodemcLayersAsVariations());
+ * - which layers: a checkable list, enabled only when the layers are the same in every frame
+ *   (otherwise it shows the first frame's layers and every layer is imported).
+ * Several frames are one undo step: the rebuilt block (each frame's own layers plus the clip's)
+ * is inserted in front of the frames it replaces, which are then deleted, the two
+ * FrameBatchUndoCommands in one macro. The clip comes fitted to the canvas already.
+ */
+void MyMainWindow::ImportMovieClip(const QString &file_name)
+{
+    StkFormat::NodemcClip clip;
+    QStringList import_warnings;
+    QString import_error;
+    if(!StkFormat::ImportNodemc(file_name, QRectF(0, 0, W, H), &clip, &import_warnings, &import_error)){
+        QMessageBox::warning(this, tr("Import failed"), import_error);
+        return;
+    }
+    const int frame_count = clip.frames.count();
+    QStringList layer_names = clip.layer_names;
+    if(!clip.consistent)
+        for(StickFigureData *figure : clip.frames.first())
+            layer_names << figure->name;
+    QList<int> layers;
+    for(int i = 0; i < layer_names.count(); i++)
+        layers << i;
+    bool as_variations = false;
+    if(frame_count > 1 || layer_names.count() > 1){
+        QDialog dialog(this);
+        dialog.setObjectName("nodemcImportDialog");
+        dialog.setWindowTitle(tr("Import movie clip"));
+        QVBoxLayout *layout = new QVBoxLayout(&dialog);
+        QRadioButton *frames_radio = new QRadioButton(
+                    tr("Each clip frame in its own frame, from the current one (frames are added when needed)"), &dialog);
+        frames_radio->setObjectName("nodemcFramesRadio");
+        QRadioButton *variations_radio = new QRadioButton(
+                    tr("Everything in the current frame: each layer gets one variation per clip frame"), &dialog);
+        variations_radio->setObjectName("nodemcVariationsRadio");
+        frames_radio->setChecked(true);
+        variations_radio->setEnabled(clip.consistent);
+        if(!clip.consistent)
+            variations_radio->setToolTip(tr("The clip's layers change between frames."));
+        if(frame_count > 1){
+            layout->addWidget(new QLabel(tr("The clip has %1 frames.").arg(frame_count), &dialog));
+            layout->addWidget(frames_radio);
+            layout->addWidget(variations_radio);
+        }else{
+            frames_radio->hide();
+            variations_radio->hide();
+        }
+        layout->addWidget(new QLabel(clip.consistent ? tr("Layers to import:")
+                                                     : tr("The clip's layers change between frames: every layer is imported."), &dialog));
+        QListWidget *layer_list = new QListWidget(&dialog);
+        layer_list->setObjectName("nodemcLayerList");
+        for(const QString &name : layer_names){
+            QListWidgetItem *item = new QListWidgetItem(name, layer_list);
+            item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+            item->setCheckState(Qt::Checked);
+        }
+        layer_list->setEnabled(clip.consistent);
+        layout->addWidget(layer_list);
+        QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        layout->addWidget(buttons);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        connect(layer_list, &QListWidget::itemChanged, &dialog, [layer_list, buttons](){
+            bool any = false;
+            for(int i = 0; i < layer_list->count(); i++)
+                any = any || layer_list->item(i)->checkState() == Qt::Checked;
+            buttons->button(QDialogButtonBox::Ok)->setEnabled(any);
+        });
+        if(dialog.exec() != QDialog::Accepted)
+            return;
+        as_variations = frame_count > 1 && variations_radio->isChecked();
+        if(clip.consistent){
+            layers.clear();
+            for(int i = 0; i < layer_list->count(); i++)
+                if(layer_list->item(i)->checkState() == Qt::Checked)
+                    layers << i;
+        }
+    }
+
+    if(frame_count == 1 || as_variations){
+        QList<StickFigureData*> figures;
+        if(as_variations)
+            figures = StkFormat::NodemcLayersAsVariations(clip, layers);
+        else
+            for(int i : layers)
+                figures << clip.frames.first()[i]->Clone();
+        AddImportedLayers(view, central_w, figures);
+        qDeleteAll(figures);
+    }else{
+        if(view->draw_mode)
+            view->ExitDrawMode(); // the frames are snapshotted: finalize the canvas first
+        view->ExitVectorMode();
+        Animation *animation = view->my_animation;
+        view->UpdateFrameOrder(animation->current_frame);
+        const int start = animation->frame_list.indexOf(animation->current_frame);
+        const int replaced = qMin(frame_count, int(animation->frame_list.count()) - start);
+        QList<FrameData*> block;
+        for(int k = 0; k < frame_count; k++){
+            FrameData *data = k < replaced ? ExtractFrameData(*animation->frame_list[start + k]) : new FrameData();
+            const QList<StickFigureData*> &clip_layers = clip.frames[k];
+            for(int i = 0; i < clip_layers.count(); i++)
+                if(!clip.consistent || layers.contains(i))
+                    AppendFigureToFrame(*data, clip_layers[i]->Clone());
+            if(data->stick_figures.isEmpty()){
+                // an empty clip frame landing on a new frame: a frame always keeps one layer
+                StickFigureData *empty = new StickFigureData();
+                empty->name = QStringLiteral("0");
+                AppendFigureToFrame(*data, empty);
+            }
+            if(data->current_stick_figure == nullptr)
+                data->current_stick_figure = data->stick_figures.first();
+            block << data;
+        }
+        view->undo_stack.beginMacro(tr("Import movie clip"));
+        view->InsertFrames(start, block); // the undo stack takes the snapshots over
+        if(replaced > 0)
+            view->DeleteFrames(start + frame_count, replaced);
+        view->undo_stack.endMacro();
+        view->MoveToFrame(animation->frame_list[start]);
+    }
+    if(!import_warnings.isEmpty())
+        QMessageBox::information(this, tr("Import notes"), import_warnings.join("\n"));
 }
 
 /**
@@ -459,7 +618,7 @@ void MyMainWindow::on_actionNew_Blank_Animation_triggered()
 }
 /**
  * @details Applies the values the AnimationOptions dialog collected (fps, geometry,
- * handle size, autosave interval) and rescales/repositions the scene via SizeChange().
+ * autosave interval) and rescales/repositions the scene via SizeChange().
  * The dialog is torn down with deleteLater() because this slot fires from the dialog's
  * own OK-button handler, so an immediate delete would free it mid-callstack.
  */
@@ -467,32 +626,61 @@ void MyMainWindow::GetAnimationParams(int option_val){
     FPS = my_options->fps;
     W   = my_options->width;
     H   = my_options->height;
-    handle_size = my_options->handle_size;
-    view->ExitDrawMode(); // SizeChange riscala/riposiziona ogni stick: chiudi prima il disegno
+    auto_save_interval = my_options->auto_save_interval; // before WriteJson(), or the old one is saved
+    view->ExitDrawMode(); // SizeChange rescales/repositions every stick: close the drawing first
     view->SizeChange(option_val);
     my_widget->WriteJson();
-    auto_save_interval = my_options->auto_save_interval;
-    // deleteLater invece di delete: questo slot viene chiamato dal click handler del bottone
-    // OK dello stesso dialogo, quindi cancellarlo subito distruggerebbe l'oggetto mentre il suo
-    // stack di chiamata è ancora attivo
+    // deleteLater instead of delete: this slot is called from the OK button's click handler
+    // of the same dialog, so deleting it right away would destroy the object while its call
+    // stack is still active
     my_options->deleteLater();
 }
 /**
- * @details Opens the Animation Options dialog (fps, size, handle size, autosave). Single
+ * @details Opens the Settings dialog (handle size). Modal QDialog, so samctl's
+ * `dialog`/`answer` reach it. On OK the value is applied, saved to config.json
+ * (Widget::WriteJson()) and every stick view of every frame is refreshed, since the
+ * bounding rects pad by handle_size and off-screen frames would otherwise keep stale ones.
+ */
+void MyMainWindow::on_actionSettings_triggered()
+{
+    QDialog dialog(this);
+    dialog.setObjectName("settingsDialog");
+    dialog.setWindowTitle(tr("Settings"));
+    QSpinBox *handles = new QSpinBox(&dialog);
+    handles->setObjectName("handlesSizeSpinBox");
+    handles->setRange(Widget::MIN_HANDLE_SIZE, Widget::MAX_HANDLE_SIZE);
+    handles->setValue(handle_size);
+    QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QFormLayout *form = new QFormLayout(&dialog);
+    form->addRow(tr("Handles size"), handles);
+    form->addRow(buttons);
+    if(dialog.exec() != QDialog::Accepted || handles->value() == handle_size)
+        return;
+    handle_size = handles->value();
+    my_widget->WriteJson();
+    for(Frame *frame : view->my_animation->frame_list)
+        for(StickData *s : frame->total_sticks)
+            if(s->view)
+                s->view->Refresh(0);
+}
+/**
+ * @details Opens the Animation Options dialog (fps, size, autosave). Single
  * instance: an already-open dialog is just raised. WA_DeleteOnClose frees it if closed
  * without OK, and the destroyed hook nulls `my_options`; on OK it emits DialogOut, wired
  * to GetAnimationParams() which applies the values.
  */
 void MyMainWindow::on_actionAnimation_Options_triggered()
 {
-    // se è già aperto, portalo in primo piano invece di aprirne un altro (perderesti il puntatore al precedente)
+    // if already open, bring it to the front instead of opening another (the pointer to the previous one would be lost)
     if(my_options){
         my_options->raise();
         my_options->activateWindow();
         return;
     }
-    my_options = new AnimationOptions(nullptr,W,H,FPS,handle_size,auto_save_interval);
-    // senza questo, chiudere la finestra senza premere OK la nasconde soltanto: non viene mai distrutta
+    my_options = new AnimationOptions(nullptr,W,H,FPS,auto_save_interval);
+    // without this, closing the window without pressing OK only hides it: it is never destroyed
     my_options->setAttribute(Qt::WA_DeleteOnClose);
     my_options->show();
     QObject::connect(my_options, &AnimationOptions::DialogOut,this, &MyMainWindow::GetAnimationParams);

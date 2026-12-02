@@ -134,3 +134,14 @@ bool EditFigureInFrame(FrameData &frame, int figure_index,
     frame.num_of_items = frame.total_sticks.count();
     return true;
 }
+
+/// @details The pure-data twin of what the figure import does on a live frame (append the
+/// figure, append its sticks to total_sticks): used to fill frames that are not displayed.
+void AppendFigureToFrame(FrameData &frame, StickFigureData *figure)
+{
+    frame.stick_figures.append(figure);
+    frame.total_sticks.append(figure->stick_list);
+    for (int i = 0; i < frame.total_sticks.count(); i++)
+        frame.total_sticks[i]->order = i;
+    frame.num_of_items = frame.total_sticks.count();
+}

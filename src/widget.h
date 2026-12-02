@@ -33,6 +33,9 @@ class Widget : public QWidget
     Q_OBJECT
 
 public:
+    static constexpr int MIN_HANDLE_SIZE = 3;  ///< smallest handle size the Settings dialog and config.json accept
+    static constexpr int MAX_HANDLE_SIZE = 99; ///< largest handle size the Settings dialog and config.json accept
+
     /**
      * @brief Builds the UI, wires the canvas into it, and loads/creates the config,
      *        default library.
@@ -124,8 +127,9 @@ public:
 
     /**
      * @brief Loads settings from config.json at the given path into the corresponding
-     *        globals; if any expected key is missing (e.g. an older config format), the
-     *        file is discarded and recreated via CreateJson() instead.
+     *        globals; if the file is not valid JSON or any expected key is missing or holds
+     *        an unusable value, the globals keep their defaults and the file is rewritten
+     *        with them via CreateJson() instead.
      * @param path source file path.
      */
     void ReadJson(QString path);

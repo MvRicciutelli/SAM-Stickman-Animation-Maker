@@ -229,6 +229,8 @@ recursively. The root has `node_type = −1`, `local_x/y = 0`, and is a pure joi
 (the figure origin — its color/thickness are not rendered). A node's segment is
 drawn from its **parent's position to its own position**;
 `position = parent_position + (local_x, local_y)` — offsets, no trigonometry.
+**Y is UP** in the file (feet at negative y, head at positive; checked on Zed-Stickman v224
+and v264/v434 Kakyoin files): SAM's scene is y-down, so the importer uses `−local_y`.
 
 `node_type` (i8): −1 root, 0 rounded segment, 1 segment (flat caps), 2 circle,
 3 triangle, 4 filled circle, 5 ellipse, 6 trapezoid, 7 polygon.
@@ -250,26 +252,26 @@ don't map are still consumed at their exact size (READ+SKIP):
 | 9 | `smart_stretch_reset_impulse` | u8 | v≥403 ∧ b≥50 | skip |
 | 10 | `use_segment_color` | u8 | | 0 ⇒ node uses the FIGURE color |
 | 11 | `use_circle_outline` | u8 | v≥256 | circle pen color source |
-| 12 | `circle_is_hollow` | u8 | v≥403 ∧ b≥21 | circle brush = NoBrush |
-| 13 | `use_gradient` u8 + `reverse_gradient` u8 | 2×u8 | v≥176 | skip; count for warning |
-| 14 | `gradient_mode` | i16 | v≥403 ∧ b≥20 | skip |
+| 12 | `circle_is_hollow` | u8 | v≥403 ∧ b≥21 | circle brush = NoBrush (else every circle type is filled) |
+| 13 | `use_gradient` u8 + `reverse_gradient` u8 | 2×u8 | v≥176 | read; mapped by `NodePaint()` |
+| 14 | `gradient_mode` | i16 | v≥403 ∧ b≥20 | read; mapped by `NodePaint()` (0 sideways, else along the segment; value 2 seen on circle/ellipse nodes of a v434 Kakyoin file, meaning unknown) |
 | 15 | `use_segment_scale` | u8 | | skip |
-| 16 | `local_x` f32, `local_y` f32, `scale` f32, `default_length` f32, `length` f32, `default_thickness` i32, `thickness` i32 | 28 B | | geometry: local_x/y, thickness |
-| 17 | `segment_curve_radius` | i32 | v≥320 | ≠0 ⇒ count "curved segments straightened" |
+| 16 | `local_x` f32, `local_y` f32, `scale` f32, `default_length` f32, `length` f32, `default_thickness` i32, `thickness` i32 | 28 B | | geometry: local_x/y (y UP in the file, import negates `local_y`), thickness |
+| 17 | `segment_curve_radius` | i32 | v≥320 | arc: sagitta = value × figure scale, positive = left of the segment (y up); not a % of the chord; ArcPoints() (measured on sticknodes.com thumbnails) |
 | 18 | `curve_circulization` | u8 | v≥403 ∧ b≥20 | skip |
 | 19 | `segment_curve_polyfill_precision` | i16 | v≥403 ∧ b≥21 | skip |
-| 20 | `half_arc` u8 + `right_triangle_direction` i16 | 3 B | v≥256 | skip |
-| 21 | `triangle_upside_down` | u8 | v≥300 | skip |
-| 22 | `trapezoid_thickness_start` + `_end` | 2×i32 if b<64, else 2×f32 | v≥403 ∧ b≥36 | trapezoid widths |
+| 20 | `half_arc` u8 + `right_triangle_direction` i16 | 3 B | v≥256 | `half_arc` read: circle/ellipse ⇒ POLYGON half-disc at P1, radius = length, half toward P2 (measured on sticknodes.com thumbnails); direction skipped |
+| 21 | `triangle_upside_down` | u8 | v≥300 | read on a half arc: flips it (centred on P2, half toward P1); else skip |
+| 22 | `trapezoid_thickness_start` + `_end` | 2×i32 if b<64, else 2×f32 | v≥403 ∧ b≥36 | trapezoid widths, × header figure scale |
 | 23 | two i32 (discarded) + `use_trapezoid_thickness_start` u8 + `_end` u8 | 10 B | v≥403 ∧ b==36 | skip (format quirk of that one build) |
 | 24 | `trapezoid_top_thickness_ratio` | f32 | v≥256 ∧ b≠36 | trapezoid tip width |
-| 25 | `trapezoid_is_rounded_start` u8 + `_end` u8 | 2×u8 | v≥403 ∧ b≥36 | TAPER vs TRAPEZOID hint |
+| 25 | `trapezoid_is_rounded_start` u8 + `_end` u8 | 2×u8 | v≥403 ∧ b≥36 | independent flags: either set ⇒ TAPER, a clear end is flat (hard_bottom = !start, hard_top = !end); curved segments carry the caps into the MULTILINE |
 | 26 | `num_polygon_vertices` | i16 | v≥256 | skip |
 | 27 | `default_local_angle` | f32 | v≥248 | skip |
 | 28 | `local_angle` | f32 | | skip (redundant with local_x/y) |
 | 29 | `default_angle` | f32 | v≥248 | skip |
 | 30 | `color` | 4×u8 A,B,G,R | | pen/brush |
-| 31 | `gradient_color` | 4×u8 | v≥176 | skip |
+| 31 | `gradient_color` | 4×u8 | v≥176 | read; mapped by `NodePaint()` |
 | 32 | `circle_outline_color` | 4×u8 | v≥256 | circle pen when use_circle_outline |
 | 33 | `is_angle_locked` | u8 | v≥403 ∧ b≥39 | skip; count for warning |
 | 34 | discarded f32 | f32 | v≥403 ∧ 39≤b≤50 | skip |
@@ -289,7 +291,10 @@ don't map are still consumed at their exact size (READ+SKIP):
 
 **After the tree**: if `version ≥ 230`, a polyfill section: `poly_count` i32; per
 polyfill: `anchor_node_draw_index` i32, color 4×u8 (A,B,G,R), `use_polyfill_color`
-u8, `attached_count` i32, then `attached_count` × i32 node draw-indices. If
+u8, `attached_count` i32, then `attached_count` × i32 node draw-indices. The outline
+is the ANCHOR node as FIRST vertex, then the attached ones; an edge between a node and its
+own child follows that child's curved-segment arc, each segment shaping at most one edge
+(measured on sticknodes.com thumbnails). If
 `version ≥ 403 ∧ build ≥ 38`, a connector-endpoint section follows: `count` i32 +
 `count` × (i32, i32). Caveat: sticknodes-rs only reads these sections in its
 uncompressed branch — whether compressed files carry them is unverified; parse them
@@ -460,7 +465,7 @@ The node tree is already isomorphic to the local stick tree, with one shift: a
 node is a pure origin joint with no segment. So: **every non-root node ⇒ one
 `StickData`**; the root itself produces nothing.
 
-- Positions: `pos(node) = pos(parent) + scale · (local_x, local_y)` with
+- Positions: `pos(node) = pos(parent) + scale · (local_x, −local_y)` (file y UP) with
   `pos(root) = (0,0)` and `scale` = the header figure scale (multiply thicknesses
   by `scale` too — hypothesis, verified visually in §7.13; Zed uses 1.5).
 - Tree: the root's **first** child becomes `master_stick`; the root's other
@@ -481,19 +486,20 @@ node is a pure origin joint with no segment. So: **every non-root node ⇒ one
 | .nodes type | local |
 |---|---|
 | 0 rounded segment | `LINE`, RoundCap |
-| 1 segment | `LINE`, SquareCap |
-| 2 circle | `CIRCLE`, `brush = Qt::NoBrush` (hollow — hypothesis §7.13; pen = `circle_outline_color` when `use_circle_outline`, else effective color), `img_w_scale = 1`, `img_angle` per §3 formula |
-| 4 filled circle | `CIRCLE`, `brush =` effective color; `circle_is_hollow` (≥403 b≥21) forces NoBrush |
-| 5 ellipse | `CIRCLE` + warning (lateral scale unknown pre-403; keep `img_w_scale = 1`) |
+| 1 segment | `LINE`, `Qt::FlatCap` (a flat segment is a plain thickness x length rectangle; SquareCap would add half the thickness at each end). Export unchanged: any non-round LINE cap → type 1 |
+| 2 circle | `CIRCLE`, `brush =` segment paint (Stick Nodes 4.1.0 "hollow: no color inside": circles are filled by default; `circle_is_hollow` (≥403 b≥21) ⇒ NoBrush; pen = `circle_outline_color` when `use_circle_outline`, else effective color; thickness 0 ⇒ no outline, still filled), `img_w_scale = 1`, `img_angle` per §3 formula; with `half_arc` ⇒ POLYGON half-disc centred on P1, radius = length, half toward P2 (`triangle_upside_down`: centred on P2, half toward P1) |
+| 4 filled circle | same as 2 |
+| 5 ellipse | `CIRCLE` as long as the segment, `img_w_scale = thickness / length`, `Qt::NoPen` + warning (width = thickness deduced from the Kakyoin files, not documented by Stick Nodes); with `half_arc` ⇒ half-disc as type 2, the full width across stays the thickness |
 | 3 triangle | `TRAPEZOID`, `img_w_scale = thickness·scale` (base), `img_h_scale = 0` (tip) + warning (right-triangle/upside-down variants ignored) |
-| 6 trapezoid | `TRAPEZOID`, base = `thickness·scale`, tip = `thickness·scale·trapezoid_top_thickness_ratio` (v≥256; ≥403 b≥36 use the explicit start/end widths; rounded ends ⇒ `TAPER`) + warning when fields are pre-256 defaults |
+| 6 trapezoid | `TRAPEZOID`, base = `thickness·scale`, tip = `thickness·scale·trapezoid_top_thickness_ratio` (v≥256; ≥403 b≥36 use the explicit start/end widths, × figure scale; either rounded flag ⇒ `TAPER`, a clear end flat) + warning when fields are pre-256 defaults |
 | 7 polygon | `LINE` + warning *"polygon segment imported as plain stick"* |
 | unknown | `LINE` + warning |
 
 Ignored with ONE summary warning each (counts, not per-node spam): stretchy/smart-stretch/floaty, curved segments (`segment_curve_radius ≠
-0`), gradients, angle/drag locks, connectors (their geometry still imports via
+0`), angle/drag locks, connectors (their geometry still imports via
 local_x/y — only the elastic behavior is lost), polyfill section (§9.2 shares the
 solution), `is_stretchy`/`use_segment_scale` refinements.
+Stick Nodes gradients are now imported, not ignored (see `NodePaint()`).
 
 Defensive additions for `.nodes`: recursion depth cap (= total node budget 65535,
 matching the u16 limits elsewhere; the format nests arbitrarily deep — implement
@@ -853,6 +859,10 @@ version switches, matching what current Stick Nodes itself produces. Key decisio
 - Both pose representations are written consistently from one offset (the
   local-angle chain Stick Nodes treats as authoritative, plus the cached
   local x/y), so the figure decodes identically whichever a reader trusts.
+  Both are mirrored to Stick Nodes' y UP through `PlaceNode()` (`local_y = −offset.y`,
+  global angle = `atan2(−dy, dx)`); builds before this wrote figures upside down.
+- A hollow SAM CIRCLE (NoBrush) is written as type 2 with `circle_is_hollow = 1`, a
+  filled one as type 4.
 - Behavior fields we have no data for are written NEUTRAL, not zero
   (smart-stretch/angle-lock multipliers = 1.0), so a reader that applies them
   cannot zero the figure out.

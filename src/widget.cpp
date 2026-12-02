@@ -1,6 +1,7 @@
 #include "widget.h"
 #include "ui_widget.h"
 #include "sleeper.h"
+#include <climits>
 #include <QGraphicsRectItem>
 #include <QGraphicsView>
 #include <QGraphicsScene>
@@ -1585,29 +1586,38 @@ Widget::Widget(QWidget *parent)
 }
 
 /**
- * @details Rebuilds `recordObject` from the file and, if every expected key is present,
- * copies each value into its matching global. If any key is missing — an older or
- * hand-edited config — the file is discarded and CreateJson() writes a fresh one with
- * current defaults instead of leaving stale/missing settings in place.
+ * @details Rebuilds `recordObject` from the file and, if it parses and every expected key
+ * holds a usable value, copies each value into its matching global. Otherwise (an older,
+ * corrupt or hand-edited config) it returns before touching any global, so they keep the
+ * defaults they start with (its only caller is the constructor), and CreateJson()
+ * overwrites the file with those defaults.
  */
 void Widget::ReadJson(QString path ){
 
     QFile file(path);
     if(!file.open(QIODevice::ReadOnly | QIODevice::Text))
         return;
-    QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    QJsonParseError error;
+    QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &error);
+    file.close();
     QJsonObject recordObject = doc.object();
-    if( recordObject.value(QString("Width"))                == QJsonValue::Undefined||
-        recordObject.value(QString("Height"))               == QJsonValue::Undefined||
-        recordObject.value(QString("Fps"))                  == QJsonValue::Undefined||
-        recordObject.value(QString("First time opened"))    == QJsonValue::Undefined||
-        recordObject.value(QString("FFMPEG path"))          == QJsonValue::Undefined||
-        recordObject.value(QString("Autosave operation interval"))  == QJsonValue::Undefined||
-        recordObject.value(QString("Handles size"))                 == QJsonValue::Undefined
+    // toInt() turns a non-number into 0, so a number is checked for type and range
+    auto number_in = [&recordObject](const char *key, int min, int max){
+        const int value = recordObject.value(QString(key)).toInt(min - 1);
+        return value >= min && value <= max;
+    };
+    if( error.error != QJsonParseError::NoError ||
+        !number_in("Width", 1, INT_MAX) ||
+        !number_in("Height", 1, INT_MAX) ||
+        !number_in("Fps", 1, INT_MAX) ||
+        !recordObject.contains(QString("First time opened")) ||
+        !recordObject.value(QString("FFMPEG path")).isString() ||
+        !number_in("Autosave operation interval", 0, INT_MAX) ||
+        !number_in("Handles size", MIN_HANDLE_SIZE, MAX_HANDLE_SIZE)
        )
     {
-        file.remove();
         CreateJson(path);
+        return;
     }
 
     W           = recordObject.value(QString("Width")).toInt();
@@ -1617,8 +1627,6 @@ void Widget::ReadJson(QString path ){
     FFMPEGPath          = recordObject.value("FFMPEG path").toString();
     auto_save_interval    = recordObject.value(QString("Autosave operation interval")).toInt();
     handle_size          = recordObject.value(QString("Handles size")).toInt();
-    file.close();
-
 }
 /**
  * @details Always targets the standard config.json path under `program_folder` — unlike
