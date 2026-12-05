@@ -76,7 +76,7 @@ th { background:var(--panel); }
 
 <h3>The main window</h3>
 <figure>
-<!-- <img src="images/main-window.png" alt="The SAM main window"> -->
+<img src="images/shots/main-window.png" alt="The SAM main window">
 <figcaption>The SAM main window: canvas, frame list, layer list and tool tabs.</figcaption>
 </figure>
 <ul>
@@ -179,7 +179,7 @@ th { background:var(--panel); }
 <figure class="ba"><img src="images/shots/vector-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/vector-after.png" alt="After"><figcaption>Vector: a closed triangle.</figcaption></figure>
 
 <h3>Convert to another type</h3>
-<p>You can change a stick to another type. Use <b>Convert to</b> in the Edit tab. It is one undo step.</p>
+<p>You can change a stick to another type. Use <b>Convert to</b> in the Edit tab. It is one undo step. Converting an Image to Freehand keeps the picture and lets you paint on it, and Freehand to Image keeps the drawing as a picture. Line or Polygon to Vector keeps the shape as one vector layer. Multi-line to Vector gives an empty vector stick. A freehand drawing bent by morph vertices becomes an unbent image.</p>
 
 <h2>Selecting and posing</h2>
 
@@ -289,7 +289,7 @@ th { background:var(--panel); }
 
 <h3>The Style panel</h3>
 <figure>
-<!-- <img src="images/style-panel.png" alt="The Style panel, Paint tab"> -->
+<img src="images/shots/style-panel.png" alt="The Style panel, Paint tab">
 <figcaption>The Style panel, Paint tab.</figcaption>
 </figure>
 
@@ -386,6 +386,7 @@ th { background:var(--panel); }
 <li><b>Edit morph vertices</b>: drag a vertex to change the resting position of the skeleton. The drawing does not bend.</li>
 </ul>
 <p>Add and Edit show the drawing unbent, so you place the vertices on the original picture. Move shows the bent drawing.</p>
+<figure class="ba"><img src="images/shots/morph-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/morph-after.png" alt="After"><figcaption>Three vertices in a chain on a painted bar (Bones). Move the last vertex up: the drawing bends at the middle vertex.</figcaption></figure>
 <p>Tip (<b>Circles</b> weights): if the drawing creases sharply in front of a vertex you moved far, raise that vertex's <b>Size</b>. A vertex that travels more than about two thirds of its Size folds the drawing ahead of it. With <b>Bones</b> nothing folds at the edge of a circle.</p>
 <p>For the selected vertex, the row under the buttons has <b>Weight</b> and <b>Size</b>. <b>Weight</b> is how strongly the pixels follow the vertex (the inner dashed circle). <b>Size</b> is how far its reach goes (the outer circle).</p>
 <p>With the <b>Bones</b> option, every pixel follows its nearest bone, the line from a vertex to its parent. The outlines are then a capsule around each bone instead of a circle. To keep part of the drawing still, add a separate vertex there (a plain click) and leave it unmoved. A vertex left unmoved also keeps still the drawing behind it, away from its bone.</p>
@@ -459,6 +460,7 @@ th { background:var(--panel); }
 <p>A variation is another version of the same stick or the same layer. You keep all versions in one place and show one at a time. Use them for different faces, hands, poses or pictures.</p>
 <p>Open the <b>Variations</b> tab. It is the last tab of the tools panel. It has two lists. The <b>Selected stick</b> list is on top. The <b>Selected stickfigure</b> list is below it.</p>
 <p>Each row shows a small preview and a name. The variation that is shown now is in bold.</p>
+<figure><img src="images/shots/variations-tab.png" alt="The Variations tab"><figcaption>The Variations tab: three head variations of one stick (top) and two variations of the layer (bottom).</figcaption></figure>
 
 <h3>Stick variations</h3>
 <p>Select one stick. Its variations appear in the top list. A variation can have a different type, style, picture, text or length. What hangs from the end of the stick moves with it.</p>
@@ -483,7 +485,7 @@ th { background:var(--panel); }
 
 <h3>The frame list</h3>
 <figure>
-<!-- <img src="images/frame-list.png" alt="The frame list"> -->
+<img src="images/shots/frame-list.png" alt="The frame list">
 <figcaption>The frame list.</figcaption>
 </figure>
 <p>Click a frame to go to it. Each frame has its own pose.</p>
@@ -568,7 +570,13 @@ th { background:var(--panel); }
 <p>SAM saves automatically at the autosave interval. If you close SAM with unsaved work, it asks you to save.</p>
 
 <h3>Stick figures</h3>
-<p><b>Save StickFigure</b> and <b>Load StickFigure</b> use <b>.stck</b> files. SAM can also load Pivot Animator <b>.stk</b> files (Pivot 2 and 5), Stick Nodes <b>.nodes</b> files, and SAM libraries. In these other formats, gradients and textures become flat colours.</p>
+<p><b>Save StickFigure</b> and <b>Load StickFigure</b> use <b>.stck</b> files.</p>
+<ul>
+<li><b>Load StickFigure</b> also opens Pivot Animator <b>.stk</b> figures (Pivot 2 and 5) and the figures of a Pivot <b>.piv</b> animation (one layer for each figure), Stick Nodes <b>.nodes</b> figures and <b>.nodemc</b> movie clips, and SAM libraries (<b>.samlib</b>). A figure too big for the canvas is scaled down to fit.</li>
+<li>A <b>.nodemc</b> movie clip with several frames asks where to put them: one clip frame in each frame from the current one on, or all in the current frame as layer variations (only when every clip frame has the same layers). You can also pick which layers to import. It is one undo step.</li>
+<li><b>Save StickFigure</b> can also write <b>Pivot 5</b> or <b>Pivot 2</b> (Stick Nodes compatible) <b>.stk</b> files, Stick Nodes <b>.nodes</b> files, or a SAM library with just this figure. Pick the format in the file type list.</li>
+</ul>
+<p>In these other formats, gradients and textures become flat colours. If something cannot be converted, SAM shows a list of notes.</p>
 
 <h3>Animation Settings</h3>
 <p>Open <b>Animation Settings</b> to change:</p>
