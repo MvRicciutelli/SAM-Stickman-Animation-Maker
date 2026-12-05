@@ -174,6 +174,10 @@ the Windows build only.
 | libxcb | 1.14 | MIT/X11 | `libxcb*` |
 | xcb-util 0.4.0, -cursor 0.1.1, -wm 0.4.1, -image 0.4.0, -keysyms 0.4.0, -renderutil 0.3.9 | as listed | MIT/X11 | `libxcb-util`, `libxcb-cursor`, `libxcb-icccm`, `libxcb-image`, `libxcb-keysyms`, `libxcb-render-util` |
 | libxkbcommon | 1.4.0 | MIT | `libxkbcommon`, `libxkbcommon-x11` |
+| libXau, libXdmcp (pulled in by libxcb) | 1.0.9, 1.1.3 | MIT/X11 | `libXau`, `libXdmcp` |
+| libbsd, libmd (pulled in by libXdmcp) | 0.11.5, 1.0.4 | BSD-style, ISC, Expat, Beerware, public domain (per file) | `libbsd`, `libmd` |
+| Brotli decoder | 1.0.9 | MIT | `libbrotlicommon`, `libbrotlidec` |
+| libpng | 1.6.37 | libpng License | `libpng16` |
 
 The GLib, libsystemd, Libgcrypt and keyutils rows are the unmodified Ubuntu 22.04 binaries,
 under the LGPL-2.1.

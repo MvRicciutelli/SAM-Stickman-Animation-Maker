@@ -111,12 +111,13 @@ starts `squashfs-root/AppRun`.
 `installer/linux/bundled-libs-covered` and the runtime rows in NOTICE.md: a new linuxdeploy, plugin or
 runtime can change the bundled set.
 
-**The bundled set is settled, not measured yet.** It comes from an analysis of the Qt 6.6.1 gcc_64
-binaries' dependencies against the AppImage excludelist and the Ubuntu 22.04 packages, and NOTICE.md
-("Linux AppImage") and `LICENSES/Linux-bundled-libraries.txt` follow it. The first CI run on
-`ubuntu-22.04` is the confirmation: any difference between the analysis and what linuxdeploy bundles
-fails the gate, and the fix is a notice and an allowlist line (plus a `source` marker if the library is
-LGPL-2.1). A test checks that every `LICENSES/*.txt` is in exactly one qrc and linked from NOTICE.md,
+**The bundled set is measured.** It started from an analysis of the Qt 6.6.1 gcc_64 binaries'
+dependencies against the AppImage excludelist and the Ubuntu 22.04 packages. The first CI run that
+reached the gate (December 2026) found seven libraries the analysis missed: libXau, libXdmcp, libbsd,
+libmd, libbrotlicommon, libbrotlidec and libpng16, all permissive. Their texts are the jammy package
+copyright files, verbatim (libpng's GPL-2+ entries cover only `contrib/` and the Debian packaging, not
+the library). Any later difference fails the gate the same way, and the fix is a notice and an allowlist
+line (plus a `source` marker if the library is LGPL-2.1). A test checks that every `LICENSES/*.txt` is in exactly one qrc and linked from NOTICE.md,
 and that every notice named in `bundled-libs-covered` exists.
 
 **Install layout.** `SAM.pro` has a `unix:!macx:!android` block (`make install INSTALL_ROOT=<dir>`,

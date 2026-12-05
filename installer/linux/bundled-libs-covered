@@ -77,3 +77,10 @@ lib/libxcb-xfixes.so.0*                 LICENSES/Linux-bundled-libraries.txt
 lib/libxcb-xkb.so.1*                    LICENSES/Linux-bundled-libraries.txt
 lib/libxkbcommon.so.0*                  LICENSES/Linux-bundled-libraries.txt
 lib/libxkbcommon-x11.so.0*              LICENSES/Linux-bundled-libraries.txt
+lib/libXau.so.6*                        LICENSES/Linux-bundled-libraries.txt
+lib/libXdmcp.so.6*                      LICENSES/Linux-bundled-libraries.txt
+lib/libbsd.so.0*                        LICENSES/Linux-bundled-libraries.txt
+lib/libmd.so.0*                         LICENSES/Linux-bundled-libraries.txt
+lib/libbrotlicommon.so.1*               LICENSES/Linux-bundled-libraries.txt
+lib/libbrotlidec.so.1*                  LICENSES/Linux-bundled-libraries.txt
+lib/libpng16.so.16*                     LICENSES/Linux-bundled-libraries.txt
