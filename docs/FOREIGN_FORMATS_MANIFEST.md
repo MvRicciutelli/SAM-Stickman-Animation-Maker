@@ -140,8 +140,10 @@ the offsets; export writes BOTH, consistent by construction.
 
 ### 1.4 Stick Nodes .nodemc movie clip — read (v400..434, build ≤121)
 
-No public spec exists. The layout was reverse-engineered from five clips (4.1.7 v417 b35,
-4.2.3 v423 b72, 4.3.1 v431 b117, two 4.3.4 v434 b121); every one parses to its exact last byte.
+No public spec exists. The layout was reverse-engineered from these clips (4.1.7 v417 b35,
+4.2.3 v423 b72, 4.2.7 v427 b108 Kratos, 4.3.0 v430 b115 M1-Abrams, 4.3.1 v431 b117 incl.
+Attack-Titan Eren and Kit Bodega (4.3.1 v431 b117, 8 frames, 46 library figures, 1 sprite),
+two 4.3.4 v434 b121); every one parses to its exact last byte.
 
 ```
 FILE: 9-byte magic 01 02 03 04 05 06 07 08 09, then a gzip stream
@@ -151,9 +153,14 @@ PAYLOAD (big-endian) ───────────────────�
   version i32, build i32, title (i32 length + UTF-8)
   frame_count i32, figure_count i32, sprite_count i32, unknown i32 (0), image_count i32
   image_w i32, image_h i32, image_count × (w*h*4 RGBA)        embedded images, skipped
-        (= per-frame THUMBNAILS: image_count == frame_count, each frame rendered at 640x360,
-         the 1920x1080 canvas at 1/3, rows stored bottom-up (OpenGL); skipped on import,
-         useful as ground truth when reverse-engineering)
+        (= frame THUMBNAILS, each rendered at 640x360, the 1920x1080 stage at 1/3, rows
+         stored bottom-up (OpenGL); skipped on import, useful as ground truth when
+         reverse-engineering. NOT always one per frame: Kit Bodega has 8 frames but 3
+         images, showing frames 1, 3 and 5 (matched by projecting each frame's nodes onto
+         the thumbnails. Drawn WITHOUT anti-aliasing: a line or rim under 1 thumbnail px
+         (3 stage px) shows as a solid 1-2 px line or as dashes, where a 1920x1080 render
+         scaled down by 3 blends it to grey instead. Such differences are not import
+         errors (Spider-Man: 4-unit eye border lines, a 1.8-unit black head rim)))
   i32, i32, i32, i16                                           clip settings, skipped
   figure_count × LIBRARY FIGURE { name string, a .nodes body (version, build, scale, ABGR colour,
                                   node tree, polyfills), connector_count i32 + count × (i32,i32) }
@@ -174,15 +181,17 @@ PAYLOAD (big-endian) ───────────────────�
                   (library node count incl. root) × 83-byte POSE record, in the library's
                   depth-first order (+20 bytes appended to a connector node's record),
                   24-byte trailer
-        2 SPRITE: sprite_index i32, object_id i32, then 124 bytes (v<430) or 157 bytes (v≥430:
-                  4.3.0 added 8 skew/distortion floats + 1 byte): sx f32 @84, sy f32 @88,
-                  [v≥430: 8 × f32 distortion], anchor 0.5/0.5, x f32, y f32, angle f32 (degrees)
+        2 SPRITE: sprite_index i32, object_id i32, then a body of 124 bytes (v≤423), 125 (v427:
+                  one trailing byte more) or 157 (v≥430 = 125 + 8 distortion f32): sx f32 @84,
+                  sy f32 @88, [v≥430: 8 × f32 distortion], anchor 0.5/0.5, x f32, y f32,
+                  angle f32 (degrees)
      join_count i32, join_count × JOIN { child object INDEX (position in this frame's list) i32,
                                          parent object ID i32, parent node DRAW INDEX i32,
                                          angle offset f32 }
   }
 
-POSE record offsets: length f32 @38, thickness i32 @42, local angle f32 @46 (relative to the
+POSE record offsets: u8 @33 = use_segment_scale, f32 @34 = segment scale (per frame; in every
+  sample equal to the library node's own use_segment_scale/scale), length f32 @38, thickness i32 @42, local angle f32 @46 (relative to the
   parent node's absolute angle; the root's value is the figure's absolute rotation),
   default local angle @50, default absolute angle @54, colour ABGR @58, gradient colour @62 (read per frame),
   outline colour @66, u8 @70, colour @71, 2 unknown bytes @75, curve i32 @77 (per frame; may
@@ -209,14 +218,22 @@ half_arc (.nodes field 20, v>=256): a circle/ellipse with half_arc becomes a POL
   an ellipse keeps the full width across as thickness. triangle_upside_down (field 21, v>=300)
   on a half arc flips it: centred on P2, the half toward P1 (Stylized-Tripod's dome).
   Measured on sticknodes.com thumbnails.
+right_triangle_direction (.nodes field 20, i16 after half_arc, v>=256): -1/+1 on a triangle (type 3)
+  = a right triangle (see §2.3 type mapping); 0 = isosceles. triangle_upside_down swaps base and tip.
+Segment scale (use_segment_scale + scale; .nodes library node fields, .nodemc POSE @33/@34): when set,
+  THIS node's length (in .nodes its local_x/local_y offset), thickness, trapezoid widths and curve
+  are multiplied by the scale. NOT inherited by children: Kratos' beard is a 30-node chain with every
+  node at 0.5; inherited it would vanish, unapplied it came out twice too big. Measured on
+  sticknodes.com thumbnails.
 ```
 
 Verified facts: every figure-figure join of the samples lands its child's (x, y) exactly on
 the parent node computed this way (157 of 157); every joined sprite sits exactly on its parent
 node, with angle = parent absolute angle + join angle offset.
 
-Sprite object size gate: v≥430 → 157 bytes, else 124 (4.3.0 = v430 is when distortion
-appeared; v418..429 is assumed 124, no sample).
+Sprite object size gate: v≥430 → 157 bytes (= 125 + 32), v≥424 → 125, else 124. Samples: v423 =
+124, v427 (Kratos) = 125, v430/431 = 157. v424..426 unseen, assumed 125 (v424..429 other than
+427 are not measured); 4.3.0 = v430 is when the distortion floats appeared.
 
 ---
 
@@ -335,11 +352,37 @@ overflow the C++ stack; total node budget 65535):
                              paint unless circle_is_hollow (v≥403 b≥21) · 5→CIRCLE as long
                              as the segment, as wide as thickness (img_w_scale = thickness/length,
                              NoPen; deduced from Kakyoin files, no spec), counted as approximation
-                             · 3→TRAPEZOID zero tip · 6→TRAPEZOID/TAPER
+                             · 3→right_triangle_direction -1/+1: POLYGON right triangle, base
+                               centred on P1 as wide as the thickness, tip at P2 shifted half the
+                               thickness to that side (that leg runs parallel to the segment);
+                               -1 = screen-left of P1->P2 (= left in y-up). Measured on Abrams'
+                               turret corners and bore evacuator. direction 0 → isosceles
+                               TRAPEZOID with a zero tip
+                             · triangle_upside_down: base at P2, tip at P1 (both kinds);
+                               inferred, NOT verified (see Known limits)
+                             · 6→TRAPEZOID/TAPER
                              7→POLYGON as a regular num_polygon_vertices-gon inscribed
                                in the circle whose diameter is the segment (assumed
                                convention, counted as approximation; <3 verts → LINE)
                              unknown→LINE+warn)
+               fills without outline: 3/6 and 7 get NoPen. Their widths are the whole shape; a pen
+                  stroked the outline and added the thickness around it (Abrams' barrel, widths
+                  21/20, came out 69 units wide instead of 31.5)
+               segment scale: ReadNode() keeps use_segment_scale/scale as NodeFields::segment_scale
+                  (accepted only if finite, >0, <=1000; before it was read and dropped). It
+                  multiplies THIS node's local_x/local_y, thickness, trapezoid widths and curve;
+                  never inherited by children (§1.4)
+               DOTS: a zero-length node is a dot whose diameter is its thickness (Abrams' road
+                  wheels = 12 concentric zero-length circles). Qt strokes nothing for a
+                  zero-length path, so ApplyNodeStyle() gives it a 1/63-unit hair (as
+                  QPaintEngineEx::drawPoints does) along the node's direction (a .nodes dot with
+                  no direction points straight down; .nodemc keeps the FK absolute angle,
+                  McObject::angles). A zero-length circle (types 2/4) becomes a round-capped LINE
+                  dot (outline colour if use_outline); a CIRCLE that small paints nothing.
+                  A dot's gradient is LogicalMode in the LINE's own frame (+y along the line),
+                  spanning +-radius: an ObjectMode gradient resolves against the hair's degenerate
+                  box and paints one flat end colour (the wheel rims came out dark, not light at
+                  the bottom)
                effective color = use_segment_color ? node color : figure color (alpha as-is)
                z = draw_order_index / 100.0
                                      │
@@ -358,10 +401,14 @@ trailing sections parsed TOLERANTLY (any inconsistency stops the section, keeps 
     connectors (v≥403 b>38) → consumed when count + count×(i32,i32) fills the rest of the
     file exactly; any other trailing bytes → "trailing data ignored" warning
 curved LINE/TRAPEZOID/TAPER nodes → MULTILINE arcs via CurveNodeStick(), side −1 (§2.4; line already mirrored)
-gradients → ObjectMode QLinearGradient via NodePaint(): mode 0 sideways, else along the stick; reverse swaps;
-    segment colour at the parent joint, gradient colour at the child (assumption, undocumented)
-    observed: gradient_mode 2 in the v434 Kakyoin file on circle/ellipse nodes, meaning unknown
-    (sticknodes-rs knows only 0 sideways / 1 normal); NodePaint() treats any value ≠ 0 as normal
+gradients → ObjectMode gradient via NodePaint() (measured against thumbnails, same in .nodemc):
+    mode 1 (and any value other than 0/2): along the segment, gradient colour at P1 (parent
+        joint), segment colour at P2 (child); reverse_gradient swaps
+    mode 0: sideways, across the segment (the mirror side)
+    mode 2: radial (ObjectMode QRadialGradient 0.5,0.5,0.5): segment colour at the centre,
+        gradient colour at the edge; reverse swaps (Eren's shading ellipses; seen first in the
+        v434 Kakyoin file on circle/ellipse nodes)
+    (sticknodes-rs knows only 0 sideways / 1 normal)
 summary warnings: stretchy, locks, connectors, shapes
 RecenterFigure() as above
 ```
@@ -384,9 +431,19 @@ PARSE + VALIDATE EVERYTHING FIRST: bounded counts, finite/plausible floats,
   (figures are built only after, so a refused file changes nothing)
      │
      ▼
-FIT: ONE uniform factor for the whole clip (all frames' node positions + sprite boxes),
-     only scales DOWN to the canvas, centred on it.
+FIT: the clip's frame is Stick Nodes' 1920x1080 STAGE, y up from its bottom-left corner (the
+     embedded thumbnails are exactly that stage at 1/3). McBuild::Map sends the stage centre
+     (960, 540) to the canvas centre, y mirrored, with factor = min(1, canvas.w/1920,
+     canvas.h/1080): scaled DOWN only, never up. What lies off the stage stays off the canvas
+     (still imported and editable). Content bounds do NOT take part.
+     Why: Kit Bodega (v431 b117) parks its spare parts below the stage under a "(Her assets
+     below here)" note; fitting the content shrank the whole clip to 0.85 and showed them. A
+     thickness-0 helper node of Kratos' body reaching 1418 units off the stage had the same effect.
+     Measured: every compared clip lands at offset 0,0 against its thumbnail (Abrams, Kit).
+     ASSUMPTION: every sample's stage is 1920x1080; no stored stage size was found.
      (the live FitImportedFigures() is NOT used for .nodemc)
+     The "contains no figures or sprites" error now comes only from the later check that no
+     frame produced a layer.
      │
      ▼
 PER FRAME
@@ -401,7 +458,7 @@ PER FRAME
          + rank of the node's draw index, all / 100
        (file order = bottom, first object lowest: verified against the Obi-Wan thumbnail)
   COORDINATES: Stick Nodes is Y-UP. One mapping, McBuild::Map: x kept, y mirrored about the
-     clip's bounds centre, then scaled and centred. Sprite angles are negated (a sprite turned
+     stage centre (960, 540), then scaled by the FIT factor onto the canvas centre. Sprite angles are negated (a sprite turned
      +a in Stick Nodes turns a counter-clockwise on screen); sprite pixel rows used as stored.
   CURVES: CurveNodeStick() (stkformat.cpp), called with side -1 here (already mirrored);
      .nodes calls it with side +1 (coordinates as stored). A curved LINE/TRAPEZOID/TAPER
@@ -414,6 +471,10 @@ PER FRAME
      (stepchild inherited), or on the parent's own root anchor when joined at the root.
   STYLE: ApplyNodeStyle(), same as .nodes; colour = use_color ? pose colour : object figure
      colour; thickness and trapezoid widths × object scale × fit factor.
+     Segment scale (McPose::scale, POSE @34, §1.4) is folded into length/thickness/curve at read
+     time; trapezoid widths multiply by it in BuildMcFrame(). Own node only, not inherited.
+     Zero-length nodes are dots (hair along the FK absolute angle, McObject::angles; gradient
+     LogicalMode), triangles/trapezoids/polygons get NoPen, right triangles: all as §2.3.
      Library polyfills → POLYGON sticks per frame (same rigid approximation as .nodes).
   SPRITES → IMAGE sticks:
      P1 on the sprite centre (= its parent node); line pointed at angle+90° so the image
@@ -589,19 +650,33 @@ guards: non-empty; ≤65535 sticks
   byte-identity pins against files Pivot itself wrote.
 - `.nodes` v434: `NodesV434FileImportsWithoutTrailingWarning` (4.3.4 sample, connector table
   consumed, no trailing warning).
+- `.nodes`/`.nodemc` segment scale and shapes: `NodesSegmentScaleScalesOnlyItsNode` (.nodes record
+  with segment scale + .nodemc pose), `NodesRightTriangleAndDotGradient`;
+  `NodesGradientSegmentImportsAsAGradient` now pins the measured direction (gradient colour at P1).
 - `.nodemc`: `NodemcClipImportsPosesSpritesAndVariations`, `NodemcInconsistentAndRefusedClips`,
   `NodemcFramesImportIsOneUndoStep`, `NodemcCurvedSegmentsBecomeArcs` (curve 50 → MULTILINE
   with 8 interior vertices, 5 px sagitta on the left of the segment; a sprite turned 90° CCW
-  points right). They use synthetic gzip clips built in the test (figure
+  points right), `NodemcStageMapsOntoTheCanvas` (the stage maps onto the canvas; an object
+  parked at (5000, -3000) stays off it and does not shrink the clip; a 960x540 canvas puts
+  the stage at 0.5). They use synthetic gzip clips built in the test (figure
   "arm" + sprites "red"/"blue", 2 frames). Real sample clips are NOT in the repo (third-party
   content).
+- Measured against the per-frame thumbnails embedded in five sticknodes.com clips, the import now
+  matches their bounding boxes within 1-3 thumbnail px (Abrams 494x177 vs 495x178, Kratos 461x287
+  vs 461x288, Eren 68x334 vs 69x335; Kit Bodega: thumbnails 2 and 3 match frames 3 and 5 at
+  123x329 vs 123x330 and 163x330 vs 164x331, offset 0,0; Yeezatron's Spider-Man (4.3.4 v434 b121,
+  1 frame, 6 objects) at 47x313 vs 48x314, offset 0,1, with no import change needed: its remaining
+  mismatches are anti-aliasing only, see the thumbnail note in §1.4). The clips are third-party and not in the repo.
 - Manual checks that still need a real app (plan §7.13): open exports in Pivot
   Animator 5 / Stick Nodes; confirms the STK opacity direction, draw-order
   direction, and hollow-circle hypotheses documented in the plan.
 
 ### Known limits
 
-- `.nodemc` sprite object size for v418..429 is assumed 124 bytes (no sample).
+- `.nodemc` sprite object size for v424..426 and v428..429 is assumed 125 bytes (samples: v423 =
+  124, v427 = 125, v430+ = 157).
+- `triangle_upside_down` on a triangle (base at P2, tip at P1) is inferred from the name and the
+  half-arc rule, NOT verified: Eren's upside-down triangles are under 1.5 thumbnail px.
 - Sprite flips/distortion, stretch and Stick Nodes' per-frame tweening are not imported.
 - `.nodes` offsets are y UP (feet at negative y; checked on Zed-Stickman v224, a v264 and a v434
   Kakyoin file). The importer negates `local_y`; the exporter mirrors back. Files exported by

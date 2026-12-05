@@ -89,10 +89,10 @@ struct NodemcClip
  * @brief Reads every frame of a Stick Nodes movie clip (.nodemc, versions up to 434 build 121).
  *        Figures are posed as in each frame; sprites become IMAGE sticks hung on the node they
  *        are joined to, each carrying one stick variation per sprite image its object shows in
- *        the clip. The whole clip is scaled down (never up) to fit @p canvas and centred on it,
- *        one factor for every frame.
+ *        the clip. Stick Nodes' 1920x1080 stage is scaled down (never up) to fit @p canvas and
+ *        centred on it, one factor for every frame; what lies off the stage stays off the canvas.
  * @param path file to read.
- * @param canvas scene rectangle the clip is fitted into.
+ * @param canvas scene rectangle the stage is fitted into.
  * @param clip receives the frames; untouched on failure.
  * @param warnings receives one line per degraded/skipped foreign feature; never null.
  * @param error receives the failure reason when false is returned; never null.

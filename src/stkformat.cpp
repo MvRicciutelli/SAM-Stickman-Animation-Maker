@@ -1258,8 +1258,11 @@ struct NodeFields
     float trap_start = 0, trap_end = 0;
     bool trap_explicit = false;
     bool trap_round_start = false, trap_round_end = false; // rounded P1 / P2 end
-    bool upside_down = false;  // triangle_upside_down; also flips a half arc (centred on P2)
+    bool upside_down = false;  // triangle_upside_down (base at P2); also flips a half arc (centred on P2)
+    qint16 right_triangle = 0; // right_triangle_direction: 0 isosceles, -1/1 the right angle's side
     float trap_ratio = 1.0f;
+    float segment_scale = 1.0f; // use_segment_scale: this node's offset, thickness, widths and curve
+                                // times scale; not inherited (Kratos' beard: a 30-node chain, all 0.5)
     qint16 poly_vertices = 0;
     QColor color;
     QColor gradient_color;
@@ -1305,10 +1308,12 @@ NodeFields ReadNode(ByteCursor &cur, qint32 ver, qint32 build, bool is_connector
     if (ver >= 403 && build >= 21) n.hollow = cur.U8() != 0;
     if (ver >= 176) { n.gradient = cur.U8() != 0; n.reverse_gradient = cur.U8() != 0; }
     if (ver >= 403 && build >= 20) n.gradient_mode = cur.I16();
-    cur.U8();                                           // use_segment_scale
+    const bool use_scale = cur.U8() != 0;               // use_segment_scale
     n.local_x = cur.F32();
     n.local_y = cur.F32();
-    cur.F32();                                          // scale
+    const float scale = cur.F32();
+    if (use_scale && qIsFinite(scale) && scale > 0 && scale <= 1000)
+        n.segment_scale = scale;
     cur.F32();                                          // default_length
     cur.F32();                                          // length (redundant with local_x/y)
     cur.I32();                                          // default_thickness
@@ -1316,7 +1321,7 @@ NodeFields ReadNode(ByteCursor &cur, qint32 ver, qint32 build, bool is_connector
     if (ver >= 320) n.curve = cur.I32();
     if (ver >= 403 && build >= 20) cur.U8();            // curve_circulization
     if (ver >= 403 && build >= 21) cur.I16();           // curve polyfill precision
-    if (ver >= 256) { n.half_arc = cur.U8() != 0; cur.I16(); } // half_arc, right_triangle_direction
+    if (ver >= 256) { n.half_arc = cur.U8() != 0; n.right_triangle = cur.I16(); }
     if (ver >= 300) n.upside_down = cur.U8() != 0;      // triangle_upside_down
     if (ver >= 403 && build >= 36) {
         n.trap_explicit = true;
@@ -1363,24 +1368,40 @@ NodeFields ReadNode(ByteCursor &cur, qint32 ver, qint32 build, bool is_connector
  * @brief The paint of a Stick Nodes segment: its colour, or its gradient when use_gradient is on.
  * @param node the node record (gradient flag, reverse flag, mode, gradient colour).
  * @param effective the segment colour after the use_segment_color/figure-colour resolution.
- * @return a solid brush, or an ObjectMode linear gradient from @p effective to the gradient colour.
+ * @param dot_radius above 0 for a dot (ApplyNodeStyle()'s near-zero-length round LINE): the gradient
+ *        is then LogicalMode in the LINE's own frame (+y along, AlignBrush() maps it) over
+ *        +-dot_radius, because an ObjectMode one resolves against the hair's degenerate box and
+ *        paints one flat end colour (M1-Abrams' wheel rims, dark instead of light at the bottom).
+ * @return a solid brush, or a gradient between @p effective and the gradient colour.
  * @details ObjectMode spans the painted shape's 0..1 box, and every stick's frame has +y running
  * P1 -> P2 (AlignBrush() turns the box with the stick), so (0.5,0)->(0.5,1) runs along the
- * segment and (0,0.5)->(1,0.5) across it. Any mode other than 0 is read as normal, as
- * sticknodes-rs does.
- * ponytail: which end (or side) gets the segment colour is not documented anywhere; this takes
- * Pivot's convention (segment colour at the parent joint) and its mirror for sideways. Swap the
- * stops here if a Stick Nodes file shows the opposite.
+ * segment and (0,0.5)->(1,0.5) across it. Mode 2 is radial: the box's centre to its edge.
+ * Measured on sticknodes.com clip thumbnails (M1-Abrams, Attack-Titan-Eren; nothing documents
+ * it): along the segment the segment colour sits at the child end (P2) unless reversed; sideways
+ * it takes the mirror side; radial puts it in the middle unless reversed (Eren's shading
+ * ellipses fade to the skin colour at their edge). Any other mode is read as normal.
  */
-QBrush NodePaint(const NodeFields &node, const QColor &effective)
+QBrush NodePaint(const NodeFields &node, const QColor &effective, double dot_radius)
 {
     if (!node.gradient || !node.gradient_color.isValid())
         return QBrush(effective);
-    QLinearGradient fade = node.gradient_mode == 0 ? QLinearGradient(0, 0.5, 1, 0.5)
-                                                   : QLinearGradient(0.5, 0, 0.5, 1);
-    fade.setCoordinateMode(QGradient::ObjectMode);
-    fade.setColorAt(node.reverse_gradient ? 1.0 : 0.0, effective);
-    fade.setColorAt(node.reverse_gradient ? 0.0 : 1.0, node.gradient_color);
+    const double r = dot_radius;
+    const QGradient::CoordinateMode mode = r > 0 ? QGradient::LogicalMode : QGradient::ObjectMode;
+    if (node.gradient_mode == 2) {
+        QRadialGradient glow = r > 0 ? QRadialGradient(0, 0, r) : QRadialGradient(0.5, 0.5, 0.5);
+        glow.setCoordinateMode(mode);
+        glow.setColorAt(0.0, node.reverse_gradient ? node.gradient_color : effective);
+        glow.setColorAt(1.0, node.reverse_gradient ? effective : node.gradient_color);
+        return QBrush(glow);
+    }
+    QLinearGradient fade;
+    if (r > 0)
+        fade = node.gradient_mode == 0 ? QLinearGradient(-r, 0, r, 0) : QLinearGradient(0, -r, 0, r);
+    else
+        fade = node.gradient_mode == 0 ? QLinearGradient(0, 0.5, 1, 0.5) : QLinearGradient(0.5, 0, 0.5, 1);
+    fade.setCoordinateMode(mode);
+    fade.setColorAt(node.reverse_gradient ? 0.0 : 1.0, effective);
+    fade.setColorAt(node.reverse_gradient ? 1.0 : 0.0, node.gradient_color);
     return QBrush(fade);
 }
 
@@ -1392,11 +1413,22 @@ QBrush NodePaint(const NodeFields &node, const QColor &effective)
 void ApplyNodeStyle(StickData *stick, const NodeFields &node, const QColor &effective,
                     double thickness, int *approximations)
 {
-    const QBrush paint = NodePaint(node, effective);
-    QPen pen(paint, thickness);
+    // a zero-length node is a dot in Stick Nodes (M1-Abrams' road wheels are length-0 circles, the
+    // thickness alone their diameter), but Qt strokes nothing for a zero-length path: give it a
+    // hair of length, as QPaintEngineEx::drawPoints() does (1/63 px), along the line if it has
+    // any direction (a caller may keep the node's, for its gradient), else straight down
+    const bool dot = stick->my_line.length() < 1.0 / 63.0;
+    const QBrush paint = NodePaint(node, effective, 0.0); // fills: the shape's own box
+    QPen pen(dot ? NodePaint(node, effective, thickness / 2) : paint, thickness);
     if (thickness == 0.0)
         pen.setStyle(Qt::NoPen);
     stick->pen = pen;
+    if (dot) {
+        QLineF hair = stick->my_line.length() > 0
+                ? stick->my_line : QLineF(stick->my_line.p1(), stick->my_line.p1() + QPointF(0, 1));
+        hair.setLength(1.0 / 63.0);
+        stick->my_line = hair;
+    }
     QLineF line = stick->my_line;
     switch (node.type) {
     case 0: // rounded segment
@@ -1411,6 +1443,15 @@ void ApplyNodeStyle(StickData *stick, const NodeFields &node, const QColor &effe
     case 2: // circle
     case 4: // filled circle
     case 5: // ellipse (lateral scale unknown pre-403: approximate as circle)
+        if (dot && node.type != 5) {
+            // a ring of diameter 0 is all outline: a round dot as wide as the thickness. A CIRCLE
+            // that small paints nothing (the stroker drops the tiny ellipse), a round LINE does
+            stick->stick_type = StickData::LINE;
+            stick->pen.setCapStyle(Qt::RoundCap);
+            if (node.use_outline && node.outline_color.isValid())
+                stick->pen.setBrush(QBrush(node.outline_color));
+            return;
+        }
         stick->stick_type = StickData::CIRCLE;
         stick->img_w_scale = 1;
         stick->img_h_scale = 1;
@@ -1450,15 +1491,29 @@ void ApplyNodeStyle(StickData *stick, const NodeFields &node, const QColor &effe
     case 6: // trapezoid
         stick->stick_type = (node.type == 6 && (node.trap_round_start || node.trap_round_end))
                 ? StickData::TAPER : StickData::TRAPEZOID;
+        // the widths are the whole shape: a pen would stroke the outline and add the thickness
+        // around it (M1-Abrams' barrel, widths 21/20, came out 69 units wide instead of 31.5)
+        stick->pen.setStyle(Qt::NoPen);
         if (stick->stick_type == StickData::TAPER) {
             // each end rounds on its own (Stylized-Tripod's legs: round top, flat foot)
             stick->hard_bottom = !node.trap_round_start;
             stick->hard_top = !node.trap_round_end;
         }
         stick->img_angle = float(-qAtan2(line.dx(), line.dy()) * 180.0 / M_PI);
-        if (node.type == 3) {
-            stick->img_w_scale = float(thickness);
-            stick->img_h_scale = 0;
+        if (node.type == 3 && node.right_triangle != 0 && line.length() > 0) {
+            // right triangle: the tip sits on the edge of the right_triangle_direction side, not on
+            // the segment (M1-Abrams' turret corners left white wedges as isosceles); -1 = the
+            // screen-left of P1 -> P2. POLYGON frame: unit = segment length, +y toward P2, +x to
+            // the screen-left (see PolygonTransform())
+            const double half = thickness / line.length() / 2;
+            const double base = node.upside_down ? 1.0 : 0.0;
+            stick->stick_type = StickData::POLYGON;
+            stick->img_w_scale = 1;
+            stick->polygon_points = {QPointF(-half, base), QPointF(half, base),
+                                     QPointF(-node.right_triangle * half, 1.0 - base)};
+        } else if (node.type == 3) { // upside down: the base at P2, the tip at P1
+            stick->img_w_scale = node.upside_down ? 0.0f : float(thickness);
+            stick->img_h_scale = node.upside_down ? float(thickness) : 0.0f;
         } else if (node.trap_explicit) {
             stick->img_w_scale = node.trap_start;
             stick->img_h_scale = node.trap_end;
@@ -1475,6 +1530,7 @@ void ApplyNodeStyle(StickData *stick, const NodeFields &node, const QColor &effe
             stick->stick_type = StickData::POLYGON;
             stick->img_angle = float(-qAtan2(line.dx(), line.dy()) * 180.0 / M_PI);
             stick->brush = paint;
+            stick->pen.setStyle(Qt::NoPen); // filled shape, no outline (as the trapezoids)
             // normalized local frame: +y along the stick, so the center sits at (0, 0.5)
             for (int k = 0; k < node.poly_vertices; k++) {
                 double phi = 2.0 * M_PI * k / node.poly_vertices;
@@ -2033,7 +2089,7 @@ StickFigureData *StkFormat::ImportNodes(const QString &path, const QPointF &targ
     QVector<QPointF> positions;   // slot 0 = root joint
     QVector<StickData *> sticks;  // parallel to positions; nullptr for the root
     QVector<int> parent_slots;    // parallel to positions; -1 for the root
-    QVector<qint32> curves;       // parallel to positions: each node's curve (polyfill edges follow it)
+    QVector<double> curves;       // parallel to positions: each node's scaled curve (polyfill edges follow it)
     QHash<qint32, int> slot_of_draw_index; // the polyfill trailer references nodes by draw index
     int stretchy_count = 0;
     int locked_count = 0, connector_count = 0, approximations = 0;
@@ -2075,16 +2131,15 @@ StickFigureData *StkFormat::ImportNodes(const QString &path, const QPointF &targ
         }
 
         // Stick Nodes is y up: local_y is negated into SAM's y down
-        QPointF pos = positions[parent_slot]
-                + QPointF(node.local_x * figure_scale, -node.local_y * figure_scale);
+        const float scale = figure_scale * node.segment_scale;
+        QPointF pos = positions[parent_slot] + QPointF(node.local_x * scale, -node.local_y * scale);
         StickData *stick = new StickData();
         stick->my_line = QLineF(positions[parent_slot], pos);
         QColor effective = node.use_color ? node.color : figure_color;
-        node.trap_start *= figure_scale; // explicit widths scale like the thickness (as .nodemc does)
-        node.trap_end *= figure_scale;
-        ApplyNodeStyle(stick, node, effective, double(node.thickness) * figure_scale,
-                       &approximations);
-        CurveNodeStick(stick, node.curve * figure_scale, -1.0); // -1: the line is already mirrored to y down
+        node.trap_start *= scale; // explicit widths scale like the thickness (as .nodemc does)
+        node.trap_end *= scale;
+        ApplyNodeStyle(stick, node, effective, double(node.thickness) * scale, &approximations);
+        CurveNodeStick(stick, node.curve * scale, -1.0); // -1: the line is already mirrored to y down
         stick->z = node.draw_index / 100.0;
         stick->frozen = node.is_static;
         StickData *parent_stick = sticks[parent_slot];
@@ -2103,7 +2158,7 @@ StickFigureData *StkFormat::ImportNodes(const QString &path, const QPointF &targ
         positions.append(pos);
         sticks.append(stick);
         parent_slots.append(parent_slot);
-        curves.append(node.curve);
+        curves.append(node.curve * scale);
         slot_of_draw_index.insert(node.draw_index, positions.count() - 1);
         if (node.is_stretchy) stretchy_count++;
         if (node.angle_locked) locked_count++;
@@ -2160,10 +2215,10 @@ StickFigureData *StkFormat::ImportNodes(const QString &path, const QPointF &targ
                     verts.append(positions[a]);
                     if (parent_slots[b] == a && !arcs_used.contains(b)) {
                         arcs_used.insert(b);
-                        verts.append(ArcPoints(positions[a], positions[b], curves[b] * figure_scale, -1.0, 8));
+                        verts.append(ArcPoints(positions[a], positions[b], curves[b], -1.0, 8));
                     } else if (parent_slots[a] == b && !arcs_used.contains(a)) {
                         arcs_used.insert(a);
-                        QList<QPointF> arc = ArcPoints(positions[b], positions[a], curves[a] * figure_scale, -1.0, 8);
+                        QList<QPointF> arc = ArcPoints(positions[b], positions[a], curves[a], -1.0, 8);
                         std::reverse(arc.begin(), arc.end());
                         verts.append(arc);
                     }
@@ -2301,6 +2356,7 @@ struct McPose
     QColor gradient;          ///< the gradient's second colour (used only when the node has one)
     QColor outline;
     double curve = 0;         ///< arc sagitta in figure units, before the clip's scale (ArcPoints())
+    double scale = 1;         ///< segment scale, already in length/thickness/curve (NodeFields::segment_scale)
 };
 
 /// @brief One object of a frame: a posed library figure or a placed sprite.
@@ -2316,6 +2372,7 @@ struct McObject
     double sx = 1, sy = 1;    ///< sprite scale
     QList<McPose> poses;      ///< figure: one per library node
     QVector<QPointF> points;  ///< figure: every node's position (forward kinematics of the poses)
+    QVector<double> angles;   ///< figure: every node's absolute angle, degrees (y up)
 };
 
 /// @brief "Object @c child hangs on node @c node_draw of the object whose id is @c parent_id".
@@ -2648,11 +2705,15 @@ QList<StickFigureData *> BuildMcFrame(const McFrame &frame, McBuild &build, QStr
                     const McPose &pose = object.poses[i];
                     StickData *stick = new StickData();
                     stick->my_line = QLineF(build.Map(object.points[node.parent]), build.Map(object.points[i]));
+                    if (stick->my_line.length() == 0) { // a dot: keep its direction, for its gradient
+                        const double turn = qDegreesToRadians(object.angles[i]);
+                        stick->my_line.setP2(stick->my_line.p1() + QPointF(qCos(turn), -qSin(turn)) * 1e-6);
+                    }
                     NodeFields style = node.fields;
                     style.outline_color = pose.outline;
                     style.gradient_color = pose.gradient;
-                    style.trap_start *= float(scale);
-                    style.trap_end *= float(scale);
+                    style.trap_start *= float(scale * pose.scale);
+                    style.trap_end *= float(scale * pose.scale);
                     int approximations = 0; // counted once per library figure, not per frame
                     ApplyNodeStyle(stick, style, node.fields.use_color ? pose.color : object.color,
                                    pose.thickness * scale, &approximations);
@@ -2726,7 +2787,7 @@ StkFormat::NodemcClip::~NodemcClip()
 }
 
 /**
- * @details Layout reverse-engineered from five 4.1.7..4.3.4 clips (FOREIGN_FORMATS_MANIFEST.md
+ * @details Layout reverse-engineered from 4.1.7..4.3.4 sample clips (FOREIGN_FORMATS_MANIFEST.md
  * §1.4); the whole payload must parse to its exact last byte or the file is refused, which is
  * what keeps an unknown variant from being half-read. Everything is parsed and validated first;
  * the figures are built only after, so a refused file changes nothing.
@@ -2822,9 +2883,11 @@ bool StkFormat::ImportNodemc(const QString &path, const QRectF &canvas, NodemcCl
 
     // frames: a 20-byte header ending in the object count, the objects, the joins
     const bool distortion = version >= 430;        // 4.3.0 added sprite skew/distortion (8 floats)
+    // sprite object body: 124 bytes up to v423, one trailing byte more from v427 (Kratos clip,
+    // 4.2.7 b108), then the 8 distortion floats; ponytail: v424..426 unseen, assumed 125
+    const int sprite_body = distortion ? 157 : version > 423 ? 125 : 124;
     QList<McFrame> frames;
     QHash<qint32, QList<int>> sprite_images;
-    QRectF bounds;
     int mirrored = 0, distorted = 0;
     QSet<int> used_figures;
     for (qint32 f = 0; f < frame_count; f++) {
@@ -2858,7 +2921,11 @@ bool StkFormat::ImportNodemc(const QString &path, const QRectF &canvas, NodemcCl
                         cur.Skip(20);              // connector state, appended to the record
                     ByteCursor r(record, true);
                     McPose pose;
-                    r.Skip(38);
+                    r.Skip(33);
+                    const bool use_scale = r.U8() != 0; // the node's segment scale, per frame
+                    const float scale = r.F32();
+                    if (use_scale && qIsFinite(scale) && scale > 0 && scale <= 1000)
+                        pose.scale = scale;
                     pose.length = r.F32();
                     pose.thickness = r.I32();
                     pose.angle = r.F32();
@@ -2870,6 +2937,9 @@ bool StkFormat::ImportNodemc(const QString &path, const QRectF &canvas, NodemcCl
                     pose.curve = r.I32();          // per frame: may differ from the library's
                     sane = !r.Failed() && SaneMc(pose.length) && SaneMc(pose.angle)
                             && pose.thickness >= 0 && pose.thickness <= 1e6 && qAbs(pose.curve) <= 1000;
+                    pose.length *= pose.scale;
+                    pose.thickness *= pose.scale;
+                    pose.curve *= pose.scale;
                     object.poses.append(pose);
                 }
                 cur.Skip(24);
@@ -2877,7 +2947,8 @@ bool StkFormat::ImportNodemc(const QString &path, const QRectF &canvas, NodemcCl
                     // forward kinematics: each angle is relative to the parent's absolute one,
                     // the root's absolute itself (Stick Nodes' y-up coordinates, counter-clockwise)
                     object.points.resize(lib.nodes.count());
-                    QVector<double> absolute(lib.nodes.count(), 0.0);
+                    QVector<double> &absolute = object.angles;
+                    absolute.fill(0.0, lib.nodes.count());
                     object.points[0] = object.position;
                     absolute[0] = object.poses[0].angle;
                     for (int i = 1; i < lib.nodes.count(); i++) {
@@ -2890,13 +2961,11 @@ bool StkFormat::ImportNodemc(const QString &path, const QRectF &canvas, NodemcCl
                         sane = sane && SaneMc(object.points[i].x()) && SaneMc(object.points[i].y());
                     }
                     ResolveConnectors(lib, &object.points);
-                    for (const QPointF &p : object.points)
-                        bounds = bounds.isNull() ? QRectF(p, QSizeF(0.001, 0.001)) : bounds.united(QRectF(p, QSizeF(0.001, 0.001)));
                     used_figures.insert(object.index);
                 }
             } else if (sane && type == 2 && object.index >= 0 && object.index < sprites.count()) {
                 object.sprite = true;
-                QByteArray body = cur.Bytes(distortion ? 157 : 124);
+                QByteArray body = cur.Bytes(sprite_body);
                 ByteCursor b(body, true);
                 b.Skip(84);
                 object.sx = b.F32();
@@ -2916,10 +2985,6 @@ bool StkFormat::ImportNodemc(const QString &path, const QRectF &canvas, NodemcCl
                 if (object.sx < 0 || object.sy < 0)
                     mirrored++;
                 if (sane) {
-                    const QImage &image = sprites[object.index].image;
-                    double half = 0.5 * qMax(image.width() * qAbs(object.sx), image.height() * qAbs(object.sy));
-                    QRectF box(object.position - QPointF(half, half), QSizeF(2 * half + 0.001, 2 * half + 0.001));
-                    bounds = bounds.isNull() ? box : bounds.united(box);
                     QList<int> &shown = sprite_images[object.id];
                     if (!shown.contains(object.index))
                         shown.append(object.index);
@@ -2952,21 +3017,21 @@ bool StkFormat::ImportNodemc(const QString &path, const QRectF &canvas, NodemcCl
         *error = QObject::tr("Unsupported or corrupt .nodemc layout (the file does not end where expected).");
         return false;
     }
-    if (bounds.isNull()) {
-        *error = QObject::tr("The movie clip contains no figures or sprites.");
-        return false;
-    }
-
     for (QList<int> &shown : sprite_images)
         std::sort(shown.begin(), shown.end());
     McBuild context;
     context.library = &library;
     context.sprites = &sprites;
     context.sprite_images = &sprite_images;
-    context.from = bounds.center();
+    // the clip's frame is Stick Nodes' 1920x1080 stage, y up from its bottom-left corner (its
+    // thumbnails are that stage at 1/3): the stage goes onto the canvas, scaled down only, so what
+    // lies off the stage stays off the canvas (Kit Bodega parks spare parts below the stage, and a
+    // thickness-0 helper of Kratos' body reaches 1418 units off it: fitting either shrank the clip)
+    // ponytail: every sample's stage is 1920x1080; none stores another size that was found
+    const QRectF stage(0, 0, 1920, 1080);
+    context.from = stage.center();
     context.to = canvas.center();
-    if (bounds.width() > canvas.width() || bounds.height() > canvas.height())
-        context.factor = qMin(canvas.width() / bounds.width(), canvas.height() / bounds.height());
+    context.factor = qMin(1.0, qMin(canvas.width() / stage.width(), canvas.height() / stage.height()));
     QList<QList<StickFigureData *>> built;
     QStringList keys;
     int most_broken = 0;
