@@ -20,7 +20,8 @@ costs nothing. `StickData::freehand_grid` (`QSize`) is the grid = the composite'
 `CalcImgSize()`). It is set by `EnsureFreehandLayers()`, `MyView::EnterDrawMode()` (the D x D session
 canvas), `CropFreehandLayers()` and the loader; deleting or emptying a layer never changes it.
 `FreehandGrid()` returns it, or while unset the composite's size, else the layers' extent from (0,0).
-`CopyFrom()` copies it (hand-written; it must). `ConvertStick()` clears it.
+`CopyFrom()` copies it (hand-written; it must). `ConvertStick()` clears it (FREEHAND -> IMAGE keeps the
+composite as the image; IMAGE -> FREEHAND sets it again through `EnterDrawMode()`).
 
 `stick_img` / `stick_img_list[0]` stays, but for FREEHAND it is a DERIVED composite: a grid-sized image
 with each visible non-null layer drawn at its origin, masks applied, depth ignored, rebuilt by
@@ -43,7 +44,8 @@ to the session's, then calls it), the file writer and the library add. Do not wr
 
 `EnsureFreehandLayers()` turns `stick_img` into one layer "Layer 1" when the list is empty (on load
 of a FREEHAND record, and in `EnterDrawMode()` on any stick). `ConvertStick()` clears
-`freehand_layers`.
+`freehand_layers`, except that IMAGE -> FREEHAND keeps the picture as the one layer and FREEHAND -> IMAGE
+keeps the composite as the image (see `docs/ARCH_STICK_TRANSFORM.md`).
 
 Per-layer depth reuses `StickData::vector_depth_enabled` (now "VECTOR and FREEHAND").
 `FreehandLayerDepth(i)` is the twin of `VectorShapeDepth()`: `z + depth_offset`, read only while the

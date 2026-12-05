@@ -422,6 +422,15 @@ width, `depth_offset` and solid colours only (masks are left alone: the generate
 frames take the base frame's), and guards on compatibility too. Disabling the check
 fails `VectorBucketCopyPasteAndInbetween` (counterproof done).
 
-`ConvertStick()` clears `vector_shapes` and the anchor selection; VECTOR is not a
-conversion target. The foreign `.stk`/`.nodes` exporters write a vector stick as a
+`ConvertStick()` clears `vector_shapes` and the anchor selection. VECTOR is a "Convert to"
+target (combo item "Vector", last in `widget.cpp`): LINE and POLYGON keep what is drawn as ONE
+shape layer with the stick's `pen`, `brush_follows_stick`, `texture_tiled` and `stroke_brush`. A
+POLYGON's shape takes the stick's `brush` and is closed; a LINE's shape ("Line") is open with
+`Qt::NoBrush`. The file-static `PathNodes()` (`myview.cpp`) builds the outline in SCENE space
+(LINE: `DrawnLine()`; POLYGON: `CurvedPath()` over the scene vertices, now a free function declared
+in `stick.h`, so a rounded corner measured on screen comes out exact: two anchors whose handles are
+the quadratic's control points as cubic), then `MapShape()` maps it into the new frame through the
+inverse of the new `PolygonTransform()`. `Animation::vector_shape_row` is set to 0. Any other type
+(MULTILINE included) converts to an empty VECTOR stick: skeleton shown, vector mode not entered.
+`ConvertStickKeepsPixelsAndOutlines` pins it. The foreign `.stk`/`.nodes` exporters write a vector stick as a
 plain segment (default branch).

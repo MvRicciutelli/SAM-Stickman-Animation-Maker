@@ -889,4 +889,13 @@ void SceneRemover(QGraphicsScene *scene_to_clear);
  * @return placement rect centered on the segment origin.
  */
 QRectF CalcImgRect(QLineF l,QSizeF s);
+
+/**
+ * @brief Centerline through @p verts with per-vertex quadratic corner smoothing (a POLYGON's outline).
+ * @param verts the vertices, in the space the path is wanted in (scene for paint()).
+ * @param curvatures per-vertex curvature 0..1, index i belongs to verts[i]; missing entries read as 0.
+ * @param closed true for a closed polygon, false for an open chain.
+ * @return the path; fewer than 3 vertices give a plain segment (or a lone point).
+ */
+QPainterPath CurvedPath(const QPolygonF &verts, const QList<float> &curvatures, bool closed);
 #endif // STICK_H

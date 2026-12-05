@@ -4527,6 +4527,93 @@ private slots:
         QCOMPARE(CurrentStickFigure()->stick_list.last()->stick_type, (qint32)StickData::POLYGON);
     }
 
+    // ConvertStick() keeps what is drawn for two pairs (spec). IMAGE -> FREEHAND: the picture is the
+    // drawing's one layer, in place and editable in the draw session. FREEHAND -> IMAGE: the drawing
+    // is the picture (no file asked), in place. LINE / POLYGON -> VECTOR: one shape layer with the
+    // stick's paint tracing the same outline, a rounded polygon corner included (measured on screen,
+    // so a non-uniform Stick Transform must not bend it).
+    void ConvertStickKeepsPixelsAndOutlines()
+    {
+        AddFrame();
+        view->resize(800, 600);
+        auto render = [](StickData *live){ // a clone: a second view must not wrap the live record
+            StickData *copy = live->Clone();
+            const QImage shot = RenderFreehand(copy);
+            delete copy;
+            return shot;
+        };
+        auto red = [](QRgb px){ return qAlpha(px) > 200 && qRed(px) > 200 && qGreen(px) < 60 && qBlue(px) < 60; };
+
+        StickData *s = DrawStick(QPointF(100, 60), QPointF(100, 160));
+        QImage picture(40, 40, QImage::Format_ARGB32_Premultiplied);
+        picture.fill(Qt::red);
+        view->ConvertStick(s, StickData::IMAGE, picture, "red.png");
+        QTransform place = s->ShapeFrame(); // where paint() centres the 100 x 100 picture
+        place.rotate(s->img_angle_offset);
+        place.translate(s->img_offset.x(), s->img_offset.y());
+        const QPointF inside = place.map(QPointF(-30, -30)), outside = place.map(QPointF(-30, 70));
+        const QImage before = render(s);
+        QVERIFY(red(before.pixel(inside.toPoint())));
+        QVERIFY(!red(before.pixel(outside.toPoint())));
+
+        view->ConvertStick(s, StickData::FREEHAND);
+        QVERIFY(view->draw_mode);
+        QCOMPARE(s->freehand_layers.size(), 1);
+        const FreehandLayer layer = s->freehand_layers.at(0);
+        auto layer_px = [this, &layer](const QPointF &scene){
+            const QPoint px = view->SceneToCanvas(scene).toPoint() - layer.origin;
+            return layer.image.valid(px) ? layer.image.pixel(px) : QRgb(0);
+        };
+        QVERIFY(red(layer_px(inside)));
+        QCOMPARE(qAlpha(layer_px(outside)), 0);
+
+        view->ConvertStick(s, StickData::IMAGE); // no image passed: the drawing is the picture
+        QVERIFY(!view->draw_mode);
+        QCOMPARE(s->stick_type, (qint32)StickData::IMAGE);
+        QVERIFY(s->freehand_layers.isEmpty());
+        QCOMPARE(s->stick_img_list.size(), 1);
+        const QImage after = render(s);
+        QVERIFY(red(after.pixel(inside.toPoint())));
+        QVERIFY(!red(after.pixel(outside.toPoint())));
+        QVERIFY(DifferingPixels(after, before) <= 500); // the edge ring at most: nothing moved
+        view->ConvertStick(s, StickData::LINE); // AnimationFileWritesEachDistinctImageOnce checks every IMAGE
+
+        StickData *line = DrawStick(QPointF(300, 100), QPointF(400, 180));
+        line->pen = QPen(Qt::blue, 5);
+        const QLineF drawn = line->DrawnLine();
+        view->ConvertStick(line, StickData::VECTOR);
+        QCOMPARE(line->vector_shapes.size(), 1);
+        const VectorShape stroke = line->vector_shapes.at(0);
+        QVERIFY(!stroke.closed);
+        QCOMPARE(stroke.nodes.size(), 2);
+        QCOMPARE(stroke.pen, QPen(Qt::blue, 5));
+        QCOMPARE(stroke.brush.style(), Qt::NoBrush);
+        const QPainterPath traced_line = VectorPath(stroke, line->PolygonTransform());
+        QVERIFY(QLineF(traced_line.elementAt(0), drawn.p1()).length() < 0.01);
+        QVERIFY(QLineF(traced_line.elementAt(1), drawn.p2()).length() < 0.01);
+        QCOMPARE(view->my_animation->CurrentVectorShape(line), 0);
+
+        StickData *poly = DrawStick(QPointF(500, 100), QPointF(500, 200));
+        view->ConvertStick(poly, StickData::POLYGON); // the diamond through both ends
+        poly->vertex_curvatures = { 0, 0.8f, 0, 0 };   // one rounded corner
+        poly->local_xf.scale = QPointF(2, 1);
+        poly->brush = QBrush(Qt::green);
+        QPolygonF verts;
+        for (const QPointF &pt : poly->polygon_points)
+            verts << poly->PolygonTransform().map(pt);
+        const QPainterPath outline = CurvedPath(verts, poly->vertex_curvatures, true); // what paint() fills
+        view->ConvertStick(poly, StickData::VECTOR);
+        QCOMPARE(poly->vector_shapes.size(), 1);
+        const VectorShape shape = poly->vector_shapes.at(0);
+        QVERIFY(shape.closed);
+        QCOMPARE(shape.nodes.size(), 5); // the rounded corner is two anchors
+        QCOMPARE(shape.brush, QBrush(Qt::green));
+        const QPainterPath traced = VectorPath(shape, poly->PolygonTransform());
+        QCOMPARE(traced.elementCount(), outline.elementCount());
+        for (int i = 0; i < outline.elementCount(); i++)
+            QVERIFY2(QLineF(traced.elementAt(i), outline.elementAt(i)).length() < 0.01, qPrintable(QString::number(i)));
+    }
+
     // A band that encloses nothing clears the selection (CurrentStickFigure() == nullptr). It
     // must clear the layer list's CURRENT row too, not just its selected rows: the list selects
     // through currentItemChanged (Widget::on_stickLayerView_currentItemChanged), which Qt does
@@ -8062,9 +8149,9 @@ private slots:
         QVERIFY2(error.contains("newer"), qPrintable(error));
     }
 
-    // A Stick Nodes gradient segment imports as an ObjectMode gradient from its colour at the parent
-    // joint to its gradient colour at the child; reverse_gradient swaps the ends and gradient mode 0
-    // (sideways) runs it across the segment. Rendered for the normal case, on a diagonal segment,
+    // A Stick Nodes gradient segment imports as an ObjectMode gradient from its gradient colour at the
+    // parent joint to its colour at the child (measured on sticknodes.com clip thumbnails);
+    // reverse_gradient swaps the ends and gradient mode 0 (sideways) runs it across the segment. Rendered for the normal case, on a diagonal segment,
     // because the direction on the canvas comes from AlignBrush() turning the box with the stick.
     void NodesGradientSegmentImportsAsAGradient()
     {
@@ -8103,7 +8190,7 @@ private slots:
         const QGradient *fade = stick->pen.brush().gradient();
         QVERIFY(fade != nullptr);
         QCOMPARE(fade->coordinateMode(), QGradient::ObjectMode);
-        QCOMPARE(fade->stops(), red_to_blue);
+        QCOMPARE(fade->stops(), blue_to_red);
         QVERIFY2(warnings.filter("gradient").isEmpty(), qPrintable(warnings.join("; ")));
         QColor near_p1, near_p2;
         {
@@ -8118,13 +8205,13 @@ private slots:
             near_p1 = img.pixelColor(stick->my_line.pointAt(0.15).toPoint());
             near_p2 = img.pixelColor(stick->my_line.pointAt(0.85).toPoint());
         }
-        QVERIFY2(near_p1.red() > near_p1.blue() + 60, qPrintable(near_p1.name()));
-        QVERIFY2(near_p2.blue() > near_p2.red() + 60, qPrintable(near_p2.name()));
+        QVERIFY2(near_p1.blue() > near_p1.red() + 60, qPrintable(near_p1.name()));
+        QVERIFY2(near_p2.red() > near_p2.blue() + 60, qPrintable(near_p2.name()));
         delete figure;
 
         figure = StkFormat::ImportNodes(file_with(true, 1), QPointF(100, 100), &warnings, &error);
         QVERIFY2(figure, qPrintable(error));
-        QCOMPARE(figure->stick_list.first()->pen.brush().gradient()->stops(), blue_to_red);
+        QCOMPARE(figure->stick_list.first()->pen.brush().gradient()->stops(), red_to_blue);
         delete figure;
 
         figure = StkFormat::ImportNodes(file_with(false, 0), QPointF(100, 100), &warnings, &error);
@@ -8133,6 +8220,133 @@ private slots:
         QVERIFY(across != nullptr && across->type() == QGradient::LinearGradient);
         QCOMPARE(static_cast<const QLinearGradient *>(across)->start(), QPointF(0, 0.5));
         QCOMPARE(static_cast<const QLinearGradient *>(across)->finalStop(), QPointF(1, 0.5));
+        delete figure;
+    }
+
+    // use_segment_scale multiplies one node's length and thickness by its scale, not its children's
+    // (Kratos' beard is a 30-node chain, every node at 0.5: inherited, it would vanish). The .nodes
+    // record carries it at bytes 18/27, a .nodemc pose at bytes 33/34.
+    void NodesSegmentScaleScalesOnlyItsNode()
+    {
+        QByteArray file;
+        PutBe32(file, 434);
+        PutBe32(file, 121);
+        PutBeF32(file, 1.0f);
+        PutBe32(file, 0xFF000000);
+        file += McNodeRecord(-1, 0, 1);
+        QByteArray a = McNodeRecord(0, 1, 1);           // A: 40 up, thickness 10, segment scale 0.5
+        a[18] = 1;
+        PokeBeF32(a, 19, 0);
+        PokeBeF32(a, 23, 40);
+        PokeBeF32(a, 27, 0.5f);
+        PokeBe32(a, 43, 10);
+        QByteArray b = McNodeRecord(0, 2, 0);           // B: child of A, 30 right, thickness 4
+        PokeBeF32(b, 19, 30);
+        PokeBeF32(b, 23, 0);
+        PokeBe32(b, 43, 4);
+        file += a + b;
+        PutBe32(file, 0);                               // polyfills
+        PutBe32(file, 0);                               // connector table
+        QStringList warnings;
+        QString error;
+        StickFigureData *figure = StkFormat::ImportNodes(WriteTempFile(file), QPointF(100, 100),
+                                                         &warnings, &error);
+        QVERIFY2(figure, qPrintable(error));
+        QCOMPARE(figure->stick_list.count(), 2);
+        const StickData *sa = figure->stick_list[0], *sb = figure->stick_list[1];
+        QVERIFY2(qAbs(sa->my_line.length() - 20) < 1e-4, qPrintable(QString::number(sa->my_line.length())));
+        QVERIFY(qAbs(sa->pen.widthF() - 5) < 1e-6);
+        QVERIFY2(qAbs(sb->my_line.length() - 30) < 1e-4, qPrintable(QString::number(sb->my_line.length())));
+        QVERIFY(qAbs(sb->pen.widthF() - 4) < 1e-6);
+        QVERIFY(QLineF(sa->my_line.p2(), sb->my_line.p1()).length() < 1e-6);
+        delete figure;
+
+        // the clip: A's pose (node 1) scaled 0.5, B's not; both 10 long and 3 thick in the record
+        QByteArray object = McArmObject(7, 2, QPointF(100, 100), {{0, 0}, {0, 10}, {90, 10}});
+        object[12 + 96 + 83 + 33] = 1;
+        PokeBeF32(object, 12 + 96 + 83 + 34, 0.5f);
+        StkFormat::NodemcClip clip;
+        QVERIFY2(StkFormat::ImportNodemc(WriteMovieClip(McClip(434, {McFrame({object}, {})})),
+                                         QRectF(0, 0, 2000, 2000), &clip, &warnings, &error),
+                 qPrintable(error));
+        const QList<StickData *> &sticks = clip.frames[0][0]->stick_list;
+        QCOMPARE(sticks.count(), 2);
+        const double ratio = sticks[0]->my_line.length() / sticks[1]->my_line.length();
+        QVERIFY2(qAbs(ratio - 0.5) < 1e-4, qPrintable(QString::number(ratio)));
+        QVERIFY(qAbs(sticks[0]->pen.widthF() / sticks[1]->pen.widthF() - 0.5) < 1e-4);
+    }
+
+    // Measured on the M1-Abrams clip thumbnail: a right triangle (right_triangle_direction -1/1) puts
+    // its tip on the edge of that side, not on the segment (-1 = the screen-left of P1 -> P2; its
+    // turret corners left white wedges as isosceles triangles). A dot's gradient (a zero-length
+    // circle, the thickness its diameter) spans the dot along the node: an ObjectMode gradient on
+    // the near-zero-length line painted it one flat end colour (the road wheels' rims).
+    void NodesRightTriangleAndDotGradient()
+    {
+        auto file_with = [this](const QByteArray &node) {
+            QByteArray file;
+            PutBe32(file, 434);
+            PutBe32(file, 121);
+            PutBeF32(file, 1.0f);
+            PutBe32(file, 0xFF000000);
+            file += McNodeRecord(-1, 0, 1) + node;
+            PutBe32(file, 0);                           // polyfills
+            PutBe32(file, 0);                           // connector table
+            return WriteTempFile(file);
+        };
+        QStringList warnings;
+        QString error;
+        for (int side : {-1, 1}) {
+            QByteArray triangle = McNodeRecord(3, 1, 0); // 60 right, 20 thick
+            PokeBeF32(triangle, 19, 60);
+            PokeBeF32(triangle, 23, 0);
+            PokeBe32(triangle, 43, 20);
+            triangle[55] = char(side < 0 ? 0xFF : 0x00); // right_triangle_direction, an i16
+            triangle[56] = char(side < 0 ? 0xFF : 0x01);
+            StickFigureData *figure = StkFormat::ImportNodes(file_with(triangle), QPointF(100, 100),
+                                                             &warnings, &error);
+            QVERIFY2(figure, qPrintable(error));
+            const StickData *stick = figure->stick_list.first();
+            QCOMPARE(stick->stick_type, StickData::POLYGON);
+            QCOMPARE(stick->polygon_points.count(), 3);
+            const QPointF tip = stick->PolygonTransform().map(stick->polygon_points[2]);
+            const QPointF expected = stick->my_line.p2() + QPointF(0, side < 0 ? -10 : 10); // y down
+            QVERIFY2(QLineF(tip, expected).length() < 1e-3,
+                     qPrintable(QString("%1,%2").arg(tip.x()).arg(tip.y())));
+            delete figure;
+        }
+
+        QByteArray dot = McNodeRecord(2, 1, 0);         // zero-length circle, 40 thick: a dot
+        dot[14] = 1;                                    // use_gradient, mode 1 (along)
+        dot[17] = 1;
+        PokeBe32(dot, 43, 40);
+        PokeBe32(dot, 86, 0xFF0000FF);                  // colour, ABGR: red
+        PokeBe32(dot, 90, 0xFFFF0000);                  // gradient colour: blue
+        StickFigureData *figure = StkFormat::ImportNodes(file_with(dot), QPointF(100, 100),
+                                                         &warnings, &error);
+        QVERIFY2(figure, qPrintable(error));
+        StickData *stick = figure->stick_list.first();
+        QCOMPARE(stick->stick_type, StickData::LINE);
+        const QGradient *fade = stick->pen.brush().gradient();
+        QVERIFY(fade != nullptr && fade->type() == QGradient::LinearGradient);
+        QCOMPARE(fade->coordinateMode(), QGradient::LogicalMode);
+        QCOMPARE(static_cast<const QLinearGradient *>(fade)->start(), QPointF(0, -20));
+        QCOMPARE(static_cast<const QLinearGradient *>(fade)->finalStop(), QPointF(0, 20));
+        QColor top, bottom;                             // no direction: the hair points down
+        {
+            QGraphicsScene render_scene; // destroyed (with the view) before the data it wraps
+            render_scene.setSceneRect(0, 0, 200, 200);
+            render_scene.addItem(new StickGraphicsItem(stick));
+            QImage img(200, 200, QImage::Format_ARGB32);
+            img.fill(Qt::white);
+            QPainter painter(&img);
+            render_scene.render(&painter, QRectF(0, 0, 200, 200), QRectF(0, 0, 200, 200));
+            painter.end();
+            top = img.pixelColor((stick->my_line.p1() + QPointF(0, -15)).toPoint());
+            bottom = img.pixelColor((stick->my_line.p1() + QPointF(0, 15)).toPoint());
+        }
+        QVERIFY2(top.blue() > top.red() + 60, qPrintable(top.name()));
+        QVERIFY2(bottom.red() > bottom.blue() + 60, qPrintable(bottom.name()));
         delete figure;
     }
 
@@ -8378,6 +8592,34 @@ private slots:
         QVERIFY2(sprite->my_line.dx() > 0 && qAbs(sprite->my_line.dy()) < 1e-3,
                  qPrintable(QStringLiteral("(%1, %2)").arg(sprite->my_line.dx()).arg(sprite->my_line.dy())));
         QVERIFY(warnings.filter("curved").isEmpty());
+    }
+
+    // The clip's frame is Stick Nodes' 1920x1080 stage (y up from its bottom-left corner): it maps
+    // onto the canvas, scaled down only, and an object parked off the stage (Kit Bodega's spare
+    // parts) stays off the canvas instead of shrinking the clip.
+    void NodemcStageMapsOntoTheCanvas()
+    {
+        QByteArray f1 = McFrame({McArmObject(7, 2, QPointF(960, 540), {{0, 0}, {0, 10}, {90, 5}}),
+                                 McArmObject(8, 2, QPointF(5000, -3000), {{0, 0}, {0, 10}, {90, 5}})},
+                                {});
+        StkFormat::NodemcClip clip;
+        QStringList warnings;
+        QString error;
+        QVERIFY2(StkFormat::ImportNodemc(WriteMovieClip(McClip(434, {f1})), QRectF(0, 0, 1920, 1080),
+                                         &clip, &warnings, &error), qPrintable(error));
+        QCOMPARE(clip.frames[0].count(), 2);
+        const StickData *on_stage = clip.frames[0][0]->master_stick;
+        QVERIFY(QLineF(on_stage->my_line.p1(), QPointF(960, 540)).length() < 1e-3);
+        QVERIFY(qAbs(on_stage->my_line.length() - 20) < 1e-3); // not shrunk by the far object
+        const QPointF far = clip.frames[0][1]->master_stick->my_line.p1();
+        QVERIFY(QLineF(far, QPointF(5000, 1080 + 3000)).length() < 1e-3); // y mirrored about the stage
+
+        StkFormat::NodemcClip half;                     // a half-size canvas: the stage at 0.5
+        QVERIFY2(StkFormat::ImportNodemc(WriteMovieClip(McClip(434, {f1})), QRectF(0, 0, 960, 540),
+                                         &half, &warnings, &error), qPrintable(error));
+        const StickData *scaled = half.frames[0][0]->master_stick;
+        QVERIFY(QLineF(scaled->my_line.p1(), QPointF(480, 270)).length() < 1e-3);
+        QVERIFY(qAbs(scaled->my_line.length() - 10) < 1e-3);
     }
 
     void NodemcInconsistentAndRefusedClips()

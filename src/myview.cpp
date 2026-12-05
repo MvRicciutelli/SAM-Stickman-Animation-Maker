@@ -3404,11 +3404,39 @@ void MyView::SetVertexCap(qint32 cap)
     my_animation->current_frame->UpdateIcon();
 }
 
+/// @brief The anchors of a one-subpath @p path, as a shape's nodes in the path's own space: a line
+///        is a straight segment, a cubic hands its control points to the two anchors' handles.
+/// @param closed set true when the path ends where it starts (a closed CurvedPath()); that last,
+///        duplicate anchor is dropped and its incoming handle moves to the first one.
+/// @details QPainterPath stores quadTo() as a cubic, so CurvedPath()'s rounded corners come out exact.
+static QList<VectorNode> PathNodes(const QPainterPath &path, bool *closed)
+{
+    QList<VectorNode> nodes;
+    for(int i = 0; i < path.elementCount(); i++){
+        VectorNode node;
+        if(path.elementAt(i).isCurveTo()){ // Qt: always after a point, followed by its 2 data elements
+            const QPointF c1 = path.elementAt(i), c2 = path.elementAt(i + 1);
+            node.pos = path.elementAt(i + 2);
+            nodes.last().out_handle = c1 - nodes.last().pos;
+            node.in_handle = c2 - node.pos;
+            i += 2;
+        }
+        else
+            node.pos = path.elementAt(i);
+        nodes << node;
+    }
+    *closed = nodes.size() > 2 && nodes.first().pos == nodes.last().pos;
+    if(*closed)
+        nodes.first().in_handle = nodes.takeLast().in_handle;
+    return nodes;
+}
+
 /**
  * @details Called by the "Convert to" row of the advanced panels (Widget's ctor, moved
  * between panels by Animation::UpdateTab()). Destructive on purpose (spec): everything only
  * the old type reads is dropped before the new type is seeded, so nothing stale can resurface
- * if the stick is later converted back.
+ * if the stick is later converted back. Two pairs keep what is drawn (spec): IMAGE <-> FREEHAND
+ * keep the pixels and their placement, and LINE / POLYGON -> VECTOR become one shape layer.
  */
 void MyView::ConvertStick(StickData *stick, int new_type, const QImage &image,
                           const QString &image_name, const QString &text)
@@ -3420,16 +3448,52 @@ void MyView::ConvertStick(StickData *stick, int new_type, const QImage &image,
     ExitVectorMode();
     StoreUndo();
 
+    // IMAGE and FREEHAND paint stick_img the same way (CalcImgSize(), img_offset, img_angle_offset):
+    // keeping it and that placement keeps the picture where it is. A FREEHAND's stick_img is its
+    // composite, so an IMAGE gets what was shown (visible layers, masks; the morph pose is dropped).
+    // stick_img is null only in a record from a corrupt file: that one converts like any other type
+    const bool keep_pixels = stick->IsImageType() && stick->stick_img != nullptr
+            && (new_type == StickData::IMAGE || new_type == StickData::FREEHAND);
+    // LINE / POLYGON -> VECTOR: the drawn outline, in SCENE space (the polygon's rounded corners
+    // are measured there), becomes the one shape; it is mapped into the new frame below
+    VectorShape drawn_shape;
+    if(new_type == StickData::VECTOR
+            && (stick->stick_type == StickData::LINE || stick->stick_type == StickData::POLYGON)){
+        QPainterPath outline;
+        if(stick->stick_type == StickData::LINE){
+            const QLineF drawn = stick->DrawnLine();
+            outline.moveTo(drawn.p1());
+            outline.lineTo(drawn.p2());
+            drawn_shape.name = tr("Line");
+            drawn_shape.brush = Qt::NoBrush; // an open shape is filled as if closed: a line had no fill
+        }
+        else{
+            QPolygonF verts;
+            for(const QPointF &pt : stick->polygon_points)
+                verts << stick->PolygonTransform().map(pt);
+            outline = CurvedPath(verts, stick->vertex_curvatures, true);
+            drawn_shape.name = tr("Polygon");
+            drawn_shape.brush = stick->brush;
+        }
+        drawn_shape.nodes = PathNodes(outline, &drawn_shape.closed);
+        drawn_shape.pen = stick->pen;
+        drawn_shape.brush_follows_stick = stick->brush_follows_stick;
+        drawn_shape.texture_tiled = stick->texture_tiled;
+        drawn_shape.stroke_brush = stick->stroke_brush;
+    }
+
     // --- whatever only the source type can read is lost ---
     if(stick->view){
         stick->view->selected_vertices.clear();
         stick->view->ClearPolygonPreview();
         stick->view->selected_vector_nodes.clear();
     }
-    qDeleteAll(stick->stick_img_list);
-    stick->stick_img_list.clear();
-    stick->img_name_list.clear();
-    stick->stick_img = nullptr;
+    if(!keep_pixels){
+        qDeleteAll(stick->stick_img_list);
+        stick->stick_img_list.clear();
+        stick->img_name_list.clear();
+        stick->stick_img = nullptr;
+    }
     stick->polygon_points.clear();
     stick->vertex_widths.clear();
     stick->vertex_curvatures.clear();
@@ -3440,15 +3504,18 @@ void MyView::ConvertStick(StickData *stick, int new_type, const QImage &image,
     stick->freehand_grid = QSize();
     stick->morph_vertices.clear();
     stick->text.clear();
-    stick->img_offset = QPointF(0, 0);
-    stick->img_angle_offset = 0;
-    stick->img_w_scale = 1;
-    stick->img_h_scale = 1;
+    if(!keep_pixels){
+        stick->img_offset = QPointF(0, 0);
+        stick->img_angle_offset = 0;
+        stick->img_w_scale = 1;
+        stick->img_h_scale = 1;
+    }
     poly_session_active = false;
 
     // --- the new type is born as DrawCmd() would make it; endpoints, IK, pen and brush stay ---
     stick->stick_type = new_type;
-    stick->img_angle = -atan2(stick->my_line.dx(), stick->my_line.dy())*180/M_PI;
+    if(!keep_pixels)
+        stick->img_angle = -atan2(stick->my_line.dx(), stick->my_line.dy())*180/M_PI;
     switch(new_type){
     case StickData::RECT:
         stick->img_w_scale = advanced_rect_slider->value();
@@ -3468,14 +3535,23 @@ void MyView::ConvertStick(StickData *stick, int new_type, const QImage &image,
         stick->vertex_curvatures << 0.0f << 0.0f;
         break;
     case StickData::IMAGE:
-        stick->SetSingleImage(image, image_name);
+        if(!keep_pixels) // from FREEHAND, its composite is already the one image
+            stick->SetSingleImage(image, image_name);
         if(stick->view)
-            stick->view->img_rect = CalcImgRect(stick->my_line, image.size());
+            stick->view->img_rect = CalcImgRect(stick->my_line, stick->stick_img->size());
         break;
     case StickData::TEXT:
         stick->text = text;
         break;
-    default: // LINE, CIRCLE, FREEHAND (EnterDrawMode gives it the canvas, below)
+    case StickData::VECTOR:
+        // the frame is the new one (placement reset above), so the scene outline is mapped into it
+        if(drawn_shape.nodes.size() >= 2){
+            stick->vector_shapes = { MapShape(drawn_shape, stick->PolygonTransform().inverted()) };
+            my_animation->vector_shape_row = 0; // the panel's current layer, as SwitchVectorStick() sets it
+        }
+        break;
+    default: // LINE, CIRCLE, FREEHAND (EnterDrawMode gives it the canvas, below; an IMAGE's
+             // pixels become its one layer there)
         break;
     }
 

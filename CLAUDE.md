@@ -116,7 +116,8 @@ void Widget::on_someBtn_clicked(){
 - A LINE's frame comes from its line, never from `img_angle`. `img_*` fields are internal placement,
   not the user's. MULTILINE is edited where it is drawn (`SceneVertices()`/`SetDrawnLine()`).
 - `ConvertStick()` is destructive by spec and one undo step; the caller asks for IMAGE/TEXT input
-  BEFORE calling it. Stick-branch copy/paste is `CopyStickBranch()`/`PasteStickBranch()`.
+  BEFORE calling it. Except IMAGE<->FREEHAND (pixels and placement kept) and LINE/POLYGON->VECTOR
+  (one shape layer); no file is asked for FREEHAND->IMAGE. Stick-branch copy/paste is `CopyStickBranch()`/`PasteStickBranch()`.
 - ZOOMVIEW/ROTATEVIEW/PANVIEW change only the `QGraphicsView` transform: no `StoreUndo()`, nothing a
   render reads. Not the same as `ROTATESCENE`/`MOVESCENE`.
 
@@ -321,7 +322,8 @@ release/tst_characterization.exe
 - VECTOR shapes have no texture arrow handle (v1 scope).
 - Vector layer thumbnails (`VectorShapeIcon`) ignore brush borders, texture placement and masks.
 - `ShapeAt()` ignores masks (a masked-away area is still clickable).
-- VECTOR is not a "Convert to" target.
+- MULTILINE -> VECTOR converts to an empty vector stick (the vertex tree with per-vertex widths has no single-shape equivalent).
+- FREEHAND -> IMAGE takes the rest-pose composite: a posed morph rig is not baked.
 - `.stk`/`.nodes` export a vector stick as a plain segment.
 - Layer/frame thumbnails and onion skins ignore layer options; a drag inside a layer with effects, and zoom, recompose the layer per change (idle repaints and scroll are cached), bounded by the viewport size; "Fast move" avoids it during drags. Zoomed in, a stick wholly outside the viewport is culled, so its shadow/glow does not reach into the viewport edge; scrolling over a layer larger than the viewport shows the new strip without effects for one repaint. A group's BSP rect stays stale while it is on screen, so a partial repaint can miss it where the layer moved to.
 

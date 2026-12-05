@@ -837,6 +837,7 @@ Widget::Widget(QWidget *parent)
         convert_type_combo->addItem(tr("Image"), StickData::IMAGE);
         convert_type_combo->addItem(tr("Freehand"), StickData::FREEHAND);
         convert_type_combo->addItem(tr("Text"), StickData::TEXT);
+        convert_type_combo->addItem(tr("Vector"), StickData::VECTOR);
         row_layout->addWidget(convert_type_combo, 1);
         QPushButton *convert_btn = new QPushButton(tr("Convert"), row);
         convert_btn->setObjectName("convertBtn");
@@ -853,7 +854,7 @@ Widget::Widget(QWidget *parent)
             // non deve lasciare né uno stick convertito a metà né un passo di undo vuoto
             QImage image;
             QString image_name, text;
-            if(type == StickData::IMAGE){
+            if(type == StickData::IMAGE && stick->stick_type != StickData::FREEHAND){ // a drawing brings its own pixels
                 QString file_name = QFileDialog::getOpenFileName(this, tr("Load Image"),
                                     QString(), tr("Images (*.png *.bmp *.jpg)"));
                 image = QImage(file_name);

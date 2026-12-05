@@ -80,8 +80,9 @@ StickGraphicsItem::~StickGraphicsItem(){
 /// @details Centerline with per-vertex quadratic corner smoothing: a vertex with
 /// curvature c trades its sharp angle for a quadratic curve entering/leaving at
 /// c·½·(shorter adjacent edge). Shared by the POLYGON (closed) render and usable for
-/// open chains; curvature index i belongs to verts[i], missing entries read as 0.
-static QPainterPath CurvedPath(const QPolygonF &verts, const QList<float> &curvatures, bool closed)
+/// open chains; curvature index i belongs to verts[i], missing entries read as 0. ConvertStick()
+/// reads it too, so a POLYGON turned VECTOR keeps exactly the outline it had.
+QPainterPath CurvedPath(const QPolygonF &verts, const QList<float> &curvatures, bool closed)
 {
     QPainterPath path;
     int n = verts.size();

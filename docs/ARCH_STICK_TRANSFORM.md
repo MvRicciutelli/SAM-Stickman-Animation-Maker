@@ -163,6 +163,21 @@ BEFORE calling, so cancelling leaves neither a half-converted stick nor an empty
 The Stick Transform survives a conversion, since every type reads it (a FREEHAND's draw-mode
 entry then bakes it into the canvas).
 
+Two exceptions to "destructive":
+- **IMAGE <-> FREEHAND keep the pixels and their placement.** Both paint `stick_img` with the same
+  placement (`CalcImgSize()`, `img_offset`, `img_angle_offset`, `img_w_scale`/`img_h_scale`,
+  `img_angle`), so `ConvertStick()` keeps `stick_img_list` and those fields (flag `keep_pixels`; a
+  corrupt-file record with a null `stick_img` converts like any other type). IMAGE -> FREEHAND: the
+  picture becomes the one layer "Layer 1" (`EnsureFreehandLayers()` in `EnterDrawMode()`), baked onto
+  the session canvas in place and editable; like any draw-mode entry the canvas covers the viewport at
+  screen resolution, so pixels outside the view are cut and a high-resolution picture is resampled.
+  FREEHAND -> IMAGE: the composite (visible layers, masks applied, depth ignored) becomes the one
+  image; layers, grid and morph rig are dropped (a posed rig is not baked: the image is the rest
+  pose). The Widget lambda therefore no longer asks for an image file when the source is FREEHAND.
+- **LINE and POLYGON -> VECTOR keep what is drawn** as one shape layer; see `docs/ARCH_VECTOR.md`.
+
+`ConvertStickKeepsPixelsAndOutlines` pins both (no counterproof done).
+
 The UI is a single "Convert to" row (combo + button; `convert_type_combo` in `uiItems.h`,
 its parent is the row). A widget has one parent, so `Animation::UpdateTab()` moves that row
 to the top of the first advanced panel of whatever type it is showing, and preselects that
