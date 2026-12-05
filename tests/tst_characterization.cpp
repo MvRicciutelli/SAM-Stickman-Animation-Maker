@@ -7678,15 +7678,18 @@ private slots:
         QCOMPARE(patterns[1].tile.size(), QSize(10, 10));
     }
 
-    // mfvideo.cpp: l'mp4 lo encoda Media Foundation (l'encoder H.264 di Windows), non ffmpeg.
-    // Replica quello che ImageExport::run() fa in modalita' MFVIDEO, che a sua volta arriva da
+    // mfvideo.cpp: the mp4 is encoded by Media Foundation (Windows' H.264 encoder), not ffmpeg.
+    // Replicates what ImageExport::run() does in MFVIDEO mode, which in turn comes from
     // MyMainWindow::StartMediaFoundationRender().
     void MediaFoundationEncodesAnMp4FromAnImageSequence()
     {
+#ifndef Q_OS_WIN
+        QSKIP("Media Foundation is Windows-only (mfvideo.cpp is compiled only on win32)");
+#else
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
 
-        // lati dispari di proposito: l'H.264 li rifiuta e il writer deve arrotondarli
+        // odd sides on purpose: H.264 rejects them and the writer must round them
         QStringList frames;
         for(int i = 0; i < 12; ++i){
             QImage img(321, 241, QImage::Format_ARGB32);
@@ -7708,13 +7711,14 @@ private slots:
         QVERIFY(f.open(QIODevice::ReadOnly));
         const QByteArray written = f.readAll();
         f.close();
-        QVERIFY(written.size() > 2000);        // un container vuoto pesa poche centinaia di byte
-        QVERIFY(written.contains("ftyp"));     // e' davvero un mp4...
-        QVERIFY(written.contains("avc1"));     // ...con una traccia H.264 dentro
+        QVERIFY(written.size() > 2000);        // an empty container weighs a few hundred bytes
+        QVERIFY(written.contains("ftyp"));     // it really is an mp4...
+        QVERIFY(written.contains("avc1"));     // ...with an H.264 track inside
 
-        // un fallimento deve restare un fallimento, non un file vuoto dichiarato buono
+        // a failure must stay a failure, not an empty file reported as good
         QVERIFY(!WriteMp4WithMediaFoundation(dir.filePath("none.mp4"), QStringList(), 24, &error));
         QVERIFY(!error.isEmpty());
+#endif
     }
 
     // ImageExport gira in un thread mentre l'utente continua a modificare l'animazione: deve
