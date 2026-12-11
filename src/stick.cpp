@@ -2,6 +2,8 @@
 #include <QGraphicsItem>
 #include <QPainterPath>
 #include <QTextLayout>
+#include <QGlyphRun>
+#include <QRawFont>
 #include <QVector>
 #include <QCache>
 #include <QCoreApplication>
@@ -176,6 +178,40 @@ static QRectF LayoutText(const StickData *d, QTextLayout &layout)
     }
     layout.endLayout();
     return layout.boundingRect();
+}
+
+/// @details Same LayoutText() and TextFrame() as paint(), so the outlines sit where the text was
+/// drawn. Used by MyView::ConvertStick() (TEXT -> VECTOR).
+///
+/// Algorithm: the paragraph is laid out with LayoutText() (wrapping, alignment and line spacing as
+/// on screen), then QTextLayout::glyphRuns() is walked. A run is a stretch of glyphs in one font;
+/// for each glyph the outline comes from QRawFont::pathForGlyph() (unhinted, in the run's font at
+/// its pixel size). It is translated to the glyph's position in the layout and mapped through
+/// TextFrame() (the stick's frame, its offset and the vertical stretch) into scene coordinates.
+/// There is one path per glyph, so the conversion gives one layer per letter. Glyphs with an empty
+/// outline (spaces) are skipped, and empty text returns an empty list.
+///
+/// ponytail: glyphs only; a font's underline/strike-out is not in the glyph runs and is dropped.
+QList<QPainterPath> TextGlyphOutlines(const StickData *d)
+{
+    QList<QPainterPath> glyphs;
+    if(d->text.isEmpty())
+        return glyphs;
+    QTextLayout layout;
+    LayoutText(d, layout); // the return value (bounding rect) is not needed, only the laid-out glyphs
+    const QTransform to_scene = TextFrame(d); // layout (local) space -> scene
+    for(const QGlyphRun &run : layout.glyphRuns()){
+        const QRawFont font = run.rawFont();
+        const auto indexes = run.glyphIndexes();
+        const auto positions = run.positions();
+        for(int i = 0; i < indexes.size(); i++){
+            // outline at the origin; positions[i] is where the layout put this glyph
+            const QPainterPath glyph = font.pathForGlyph(indexes[i]);
+            if(!glyph.isEmpty())
+                glyphs << to_scene.map(glyph.translated(positions[i]));
+        }
+    }
+    return glyphs;
 }
 
 /// @details True for every type whose paint() branch enters the stick's translated+rotated

@@ -898,4 +898,11 @@ QRectF CalcImgRect(QLineF l,QSizeF s);
  * @return the path; fewer than 3 vertices give a plain segment (or a lone point).
  */
 QPainterPath CurvedPath(const QPolygonF &verts, const QList<float> &curvatures, bool closed);
+
+/**
+ * @brief The outlines of a TEXT stick's glyphs, laid out and placed exactly as paint() draws them.
+ * @param d the TEXT stick.
+ * @return one path per glyph, in SCENE coordinates; empty for an empty text.
+ */
+QList<QPainterPath> TextGlyphOutlines(const StickData *d);
 #endif // STICK_H

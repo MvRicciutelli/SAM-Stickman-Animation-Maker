@@ -595,7 +595,9 @@ public:
 
     /**
      * @brief Every layer cut to its own pixels and the grid shrunk to their joint box, with the
-     *        placement re-solved so the drawing stays exactly where it is on screen.
+     *        placement re-solved so the drawing stays exactly where it is on screen. The new grid can
+     *        be larger than the old one (or start at negative coordinates) when a layer was moved past
+     *        the old grid, as the morph pose bake does. The rig is shifted with the grid.
      * @return the result; the stick itself is untouched (operator<< writes it, CropFreehandLayers()
      *         applies it). Nothing painted at all: a 1x1 grid at the old centre, every layer null.
      */

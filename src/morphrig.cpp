@@ -113,6 +113,10 @@ void RemoveMorphSubtree(QList<MorphVertex> &rig, int index)
 }
 
 /// @details theta in y-down coordinates (atan2(y, x)), which is the sense QTransform::rotateRadians() turns.
+/// Circles binding. theta = angle of the posed bone (parent.pos -> pos) minus the angle of the rest bone
+/// (parent.rest -> rest). The transform moves rest to the origin, rotates by theta, then moves the
+/// origin to pos: T(x) = pos + R(theta)(x - rest). It is a pure rotation about the vertex, so the bone
+/// keeps its length and a stretched bone is not followed (MorphSegmentTransform() does that).
 QTransform MorphBoneTransform(const QList<MorphVertex> &rig, int index)
 {
     const MorphVertex &v = rig[index];
@@ -130,6 +134,11 @@ QTransform MorphBoneTransform(const QList<MorphVertex> &rig, int index)
 /// @details In the rest bone's frame a point is (along, across): the fraction of the bone's length
 /// and the distance off it. The posed point is the same fraction of the posed bone plus the same
 /// distance off it, so a stretched bone stretches the pixels along it and not across.
+/// Bones binding. The map is x -> p.pos + d2 * (d . (x - p.rest)) / |d|^2 + n2 * (n . (x - p.rest)),
+/// with p the parent, d / d2 the rest / posed bone vectors and n / n2 their unit normals. It is affine,
+/// and it sends p.rest to p.pos and the vertex's rest to its pos exactly. A root, or a zero-length rest
+/// bone, has no direction: it translates by pos - rest. A zero-length posed bone collapses the along
+/// axis and keeps the rest normal for the across axis.
 QTransform MorphSegmentTransform(const QList<MorphVertex> &rig, int index)
 {
     const MorphVertex &v = rig[index];
@@ -223,9 +232,11 @@ double SegmentDistance(const QPointF &x, const QPointF &a, const QPointF &b)
     return std::hypot(x.x() - closest.x(), x.y() - closest.y());
 }
 
-/// Bones binding: (vertex, weight) of the node at @p x, inverse distance to every bone (the rest
+/// @details Bones binding: (vertex, weight) of the node at @p x, inverse distance to every bone (the rest
 /// segment parent -> vertex, the point for a root) over its size, to the 4th power, times its weight,
-/// normalized to sum 1. Behind its parent's joint a bone's distance also counts the depth behind it,
+/// normalized to sum 1. Per vertex: w = weight / (1e-4 + (d / size)^4); the 1e-4 keeps w finite on the
+/// bone itself. Vertices with weight <= 0 or size <= 0 are ignored. The pairs are appended to
+/// skin.influences (the caller records where the node's run starts). Behind its parent's joint a bone's distance also counts the depth behind it,
 /// or the pixels behind a root (equally far from the root and from its first bone) would follow the
 /// bone half way. Shares under MIN_SHARE are dropped (and the rest renormalized), so the far nodes of
 /// a moved bone stay put instead of shifting by a hundredth of its move.
@@ -242,6 +253,7 @@ void BonesInfluences(MorphSkin &skin, const QPointF &x, const QList<MorphVertex>
         if(v.parent >= 0 && v.parent < i){
             const QPointF a = rig[v.parent].rest, ab = v.rest - a;
             const double length = std::hypot(ab.x(), ab.y());
+            // distance to the bone segment, plus how far x lies behind the parent's end (along -ab)
             d = SegmentDistance(x, a, v.rest)
                     + (length > 0 ? qMax(0.0, -QPointF::dotProduct(x - a, ab) / length) : 0.0);
         }
@@ -249,6 +261,7 @@ void BonesInfluences(MorphSkin &skin, const QPointF &x, const QList<MorphVertex>
         raw.append(qMakePair(i, v.weight / (1e-4 + u2 * u2)));
         total += raw.last().second;
     }
+    // drop tiny shares first, then normalize what is left to sum 1
     double kept = 0;
     for(const auto &r : raw)
         if(r.second >= MIN_SHARE * total)
@@ -258,9 +271,18 @@ void BonesInfluences(MorphSkin &skin, const QPointF &x, const QList<MorphVertex>
             skin.influences << qMakePair(r.first, float(r.second / kept));
 }
 
-/// Brings @p skin in line with the source pixels and the rig's rest setup: the premultiplied source and
+/// @details Brings @p skin in line with the source pixels and the rig's rest setup: the premultiplied source and
 /// its filled cells when the pixels changed, every node's influences when the setup (or the source's
 /// place, or the binding) changed. A pose alone changes neither, which is what makes a drag cheap.
+///
+/// Two cached parts, each with its own key:
+/// - Source (key: image cacheKey() and size): the image as premultiplied ARGB32, and one "filled" flag
+///   per mesh cell, true if the cell holds any pixel with alpha > 0 (a transparent cell is never drawn).
+/// - Influences (key: binding, rest x/y, weight, size and parent of every vertex, plus the origin): for
+///   every mesh node, the list of (vertex, weight) pairs that pull it, stored sparsely in one array
+///   with per-node start indices (skin.first). Bones binding: BonesInfluences(). Circles binding: a
+///   vertex counts when the node is inside its size box, with weight = vertex weight * CoreFalloff(distance / size, 0).
+/// The pose (pos) is not part of either key.
 void PrepareSkin(MorphSkin &skin, const QImage &image, const QPoint &origin, const QList<MorphVertex> &rig,
                  const Mesh &mesh, MorphBinding binding)
 {
@@ -270,7 +292,7 @@ void PrepareSkin(MorphSkin &skin, const QImage &image, const QPoint &origin, con
         skin.source_key = image.cacheKey();
         skin.premultiplied = image.format() == QImage::Format_ARGB32_Premultiplied
                 ? image : image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        skin.filled.fill(false, mesh.cols * mesh.rows);
+        skin.filled.fill(false, mesh.cols * mesh.rows); // one flag per cell: any pixel with alpha
         for(int y = 0; y < mesh.h; y++){
             const QRgb *row = reinterpret_cast<const QRgb*>(skin.premultiplied.constScanLine(y));
             bool *cells = skin.filled.data() + (y / MORPH_MESH_STEP) * mesh.cols;
@@ -300,6 +322,7 @@ void PrepareSkin(MorphSkin &skin, const QImage &image, const QPoint &origin, con
                 BonesInfluences(skin, x, rig);
                 continue;
             }
+            // Circles: only vertices whose circle (box test first, as a cheap reject) holds the node
             for(int i = 0; i < rig.size(); i++){
                 const MorphVertex &v = rig[i];
                 const double dx = x.x() - v.rest.x(), dy = x.y() - v.rest.y();
@@ -314,7 +337,7 @@ void PrepareSkin(MorphSkin &skin, const QImage &image, const QPoint &origin, con
     skin.first[mesh.Nodes()] = skin.influences.size();
 }
 
-/// Fills one destination triangle of @p out (whose top-left is grid point @p out_origin) from the source
+/// @details Fills one destination triangle of @p out (whose top-left is grid point @p out_origin) from the source
 /// triangle of @p src (image pixels), affinely, row by row over the span the triangle covers at each
 /// pixel centre's height. Fully transparent samples are not written, so a moved cell never punches a
 /// hole in what is already there. Where the triangle squeezes the source (one output pixel spans more
@@ -323,6 +346,13 @@ void PrepareSkin(MorphSkin &skin, const QImage &image, const QPoint &origin, con
 /// there would pick a single stroke out of several and draw the squeezed band as jagged noise.
 /// Only output rows @p band_first..@p band_last are touched, through @p out_bits (@p stride pixels a
 /// row), so threads drawing disjoint bands never share a pixel or call into the QImage.
+///
+/// Logic: (1) invert the affine map destination triangle -> source triangle once, so any output pixel
+/// centre gives its source point; (2) for each output row, require the three barycentric coordinates
+/// >= 0, which gives limits on x, so the first and last pixel the triangle covers on that row; (3) for
+/// each such pixel, take one bilinear sample of the source, or the mean of an nx x ny grid of samples
+/// when the triangle squeezes the source (nx, ny = source pixels per output step along x and y,
+/// rounded, clamped 1..8); (4) write it unless its alpha is 0.
 void RasterTriangle(QRgb *out_bits, qsizetype stride, const QSize &out_size, const QPoint &out_origin,
                     const QImage &src, const QPointF d[3], const QPointF s[3], int band_first, int band_last)
 {
@@ -400,10 +430,36 @@ void RasterTriangle(QRgb *out_bits, qsizetype stride, const QSize &out_size, con
 /// vertex reaches are copied row by row, and only the rest is rasterized, on top of the copies (a
 /// limb swung over the body is drawn over it). The node weights depend on the rest setup only and
 /// live in @p skin across a drag.
+///
+/// Steps:
+/// 1. PrepareSkin(): the pose-independent data (weights per mesh node), rebuilt only if the rest setup changed.
+/// 2. One transform T_i per vertex (rest -> posed). Bones binding: MorphSegmentTransform(); Circles
+///    binding: MorphBoneTransform().
+/// 3. Each mesh node x moves to x + sum w_i (T_i(x) - x) / max(sum w, 1). Only vertices that really move
+///    add a shift (an unmoved vertex adds none, but its weight still counts in sum w, so it holds the
+///    node back). A node no moving vertex reaches is "still". Dividing by max(sum w, 1): weights that
+///    add up to less than 1 move the node only partly (Circles falloff), larger sums are averaged.
+/// 4. The output rect is the box of the moved corners of every filled cell. If no filled cell moves, or
+///    a side would pass MORPH_MAX_SIDE, the input is returned unchanged (@p out_origin = @p origin).
+/// 5. A cell with four still corners is memcpy'd row by row. Any other filled cell is split into two
+///    triangles (a-b-e and a-e-d), each mapped from its source triangle by RasterTriangle().
+/// 6. Draw order of the moved triangles: turned-over ones first (they are back faces), then by
+///    increasing displacement (squared length of the sum of the cell's four corner shifts), so the most
+///    moved part ends on top. Why: where the mesh folds, the fold's back face then lies under the front
+///    as one piece, instead of cells taking turns in mesh order (see the comment at the sort).
+/// 7. The output rows are split into equal bands, one thread per band: at most 8, at most one per core,
+///    at most height / 32 + 1, and a single band under 512 triangles. Each band draws ALL triangles in the sorted order, clipped to its rows, so overlaps come out
+///    as in a single pass.
+/// A cell with no pixel of alpha (not "filled") is skipped in steps 4 to 7.
+///
+/// The map is forward (source -> output): it never fills the place a pixel left, so that place stays
+/// transparent unless another cell lands there.
 QImage DeformImage(const QImage &image, const QPoint &origin, const QList<MorphVertex> &rig,
-                   QPoint *out_origin, MorphSkin *skin, MorphBinding binding)
+                   QPoint *out_origin, MorphSkin *skin, MorphBinding binding, bool *too_large)
 {
     *out_origin = origin;
+    if(too_large != nullptr)
+        *too_large = false;
     if(image.isNull() || !MorphPosed(rig))
         return image;
     MorphSkin local;
@@ -423,6 +479,7 @@ QImage DeformImage(const QImage &image, const QPoint &origin, const QList<MorphV
     for(int r = 0, n = 0; r <= mesh.rows; r++){
         for(int c = 0; c <= mesh.cols; c++, n++){
             const QPointF x = mesh.Node(c, r) + QPointF(origin);
+            // blend: total = sum w_i, (mx, my) = sum w_i * (T_i(x) - x) over the vertices that move
             double total = 0, mx = 0, my = 0;
             bool any = false;
             for(int e = k.first[n]; e < k.first[n + 1]; e++){
@@ -437,6 +494,7 @@ QImage DeformImage(const QImage &image, const QPoint &origin, const QList<MorphV
                 my += w * (to.y() - x.y());
             }
             still[n] = !any;
+            // max(total, 1): a node with a weak pull follows it only partly, a strong pull is averaged
             moved[n] = any ? QPointF(x.x() + mx / qMax(total, 1.0), x.y() + my / qMax(total, 1.0)) : x;
         }
     }
@@ -462,7 +520,12 @@ QImage DeformImage(const QImage &image, const QPoint &origin, const QList<MorphV
         return image; // nothing painted moves: the source as it is, no copy
     const QRect out_rect(QPoint(int(std::floor(left)), int(std::floor(top))),
                          QPoint(int(std::ceil(right)) - 1, int(std::ceil(bottom)) - 1));
-    if(out_rect.isEmpty() || out_rect.width() > MORPH_MAX_SIDE || out_rect.height() > MORPH_MAX_SIDE)
+    if(out_rect.width() > MORPH_MAX_SIDE || out_rect.height() > MORPH_MAX_SIDE){
+        if(too_large != nullptr)
+            *too_large = true;
+        return image;
+    }
+    if(out_rect.isEmpty())
         return image;
     const QImage &src = k.premultiplied;
     QImage out(out_rect.size(), QImage::Format_ARGB32_Premultiplied);
@@ -509,6 +572,8 @@ QImage DeformImage(const QImage &image, const QPoint &origin, const QList<MorphV
             const int r = triangle.second / 2 / mesh.cols, c = triangle.second / 2 % mesh.cols;
             const int a = r * (mesh.cols + 1) + c, b = a + 1, d = a + mesh.cols + 1, e = d + 1;
             const QPointF sa = mesh.Node(c, r), se = mesh.Node(c + 1, r + 1);
+            // even index: upper-right triangle a-b-e; odd: lower-left triangle a-e-d. dst = moved corners,
+            // from = the same corners in the source (the triangle's inverse map is built from the pair)
             const QPointF dst[3] = {moved[a], triangle.second % 2 == 0 ? moved[b] : moved[e],
                                     triangle.second % 2 == 0 ? moved[e] : moved[d]};
             const QPointF from[3] = {sa, triangle.second % 2 == 0 ? mesh.Node(c + 1, r) : se,

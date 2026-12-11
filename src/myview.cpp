@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <math.h>
 #include <cmath>
+#include <limits>
 #include <QDebug>
 #include <QPainterPath>
 #include <QBitmap>
@@ -3431,12 +3432,370 @@ static QList<VectorNode> PathNodes(const QPainterPath &path, bool *closed)
     return nodes;
 }
 
+/// @brief Splices the closed anchor loop @p loop into the closed loop @p into through a zero-width
+///        cut between their two nearest anchors (both ends of the cut are doubled, the cut straight).
+/// @details A VectorShape is ONE contour (a single node loop) and VectorPath() fills it with Qt's
+/// default odd-even rule. To keep several closed loops in one shape (glyph counters, holes in a
+/// traced drawing, separate pieces of one colour) each extra loop is joined to the accumulated one
+/// through a "keyhole", a zero-width cut:
+///  1. Find the pair of anchors (one in @p into, one in @p loop) with the smallest squared
+///     distance. Brute force, O(n*m) over the two anchor counts.
+///  2. Walk @p into up to its anchor A, step to the loop's anchor B, go all the way round the loop
+///     back to B, step back to A and carry on along @p into.
+///  3. A and B each appear twice in the result (the copies @c leave/@c back and @c enter/@c exit).
+///     The handles facing the cut are zeroed, so both crossings of the cut are straight segments
+///     (VectorPath() draws a lineTo when both inner handles of a segment are null). The handles
+///     facing away from the cut are kept, so the outline's own curves are untouched.
+///
+/// A segment walked in both directions encloses zero area and flips the crossing parity twice, so
+/// under the odd-even rule the cut is invisible whatever the loops' orientation: a loop inside
+/// @p into becomes a hole, a loop outside it a separate filled part. A stroke WOULD draw the cut,
+/// which is why AddFilledShape() gives the shape no pen. The first loop (empty @p into) simply
+/// becomes the list.
+static void BridgeLoop(QList<VectorNode> &into, const QList<VectorNode> &loop)
+{
+    if(into.isEmpty()){
+        into = loop;
+        return;
+    }
+    // nearest pair of anchors: into[at] (A) and loop[from] (B)
+    int at = 0, from = 0;
+    qreal best = std::numeric_limits<qreal>::max();
+    for(int i = 0; i < into.size(); i++)
+        for(int j = 0; j < loop.size(); j++){
+            const QPointF d = into[i].pos - loop[j].pos;
+            if(QPointF::dotProduct(d, d) < best){
+                best = QPointF::dotProduct(d, d);
+                at = i;
+                from = j;
+            }
+        }
+    // A leaves along the cut (no outgoing handle), B is entered from it (no incoming handle);
+    // on the way back B leaves (no outgoing handle) and A is re-entered (no incoming handle)
+    VectorNode leave = into[at], back = into[at], enter = loop[from], exit = loop[from];
+    leave.out_handle = QPointF();
+    back.in_handle = QPointF();
+    enter.in_handle = QPointF();
+    exit.out_handle = QPointF();
+    // into[0..at-1], A, B, the rest of the loop in order (wrapping past its end), B again, A again,
+    // into[at+1..]
+    QList<VectorNode> spliced = into.mid(0, at);
+    spliced << leave << enter;
+    for(int k = 1; k < loop.size(); k++)
+        spliced << loop[(from + k) % loop.size()];
+    spliced << exit << back << into.mid(at + 1);
+    into = spliced;
+}
+
+/// @brief Appends to @p shapes one closed, unstroked shape filled with @p colour whose outline is
+///        every subpath of @p path (holes and separate parts bridged by BridgeLoop()).
+/// @details Steps:
+///  1. Split @p path into subpaths by walking its elements: a MoveTo starts a new subpath, a LineTo
+///     appends a line, a CurveTo (always followed by its two data elements) appends one cubic.
+///  2. Turn each subpath into anchors with PathNodes(), which is exact: the cubic control points
+///     become the anchors' handles.
+///  3. Skip subpaths with fewer than 3 anchors (they enclose no area) and BridgeLoop() the others
+///     into one node list.
+///  4. Append one closed, unstroked, solid-filled shape holding that list.
+/// Nothing is appended when no subpath has 3 anchors. The anchors are @p path's (scene) space.
+static void AddFilledShape(QList<VectorShape> &shapes, const QPainterPath &path, const QColor &colour,
+                           const QString &name)
+{
+    // step 1: split into subpaths
+    QList<QPainterPath> subpaths;
+    for(int i = 0; i < path.elementCount(); i++){
+        const QPainterPath::Element e = path.elementAt(i);
+        if(e.isMoveTo())
+            subpaths << QPainterPath(e);
+        else if(e.isLineTo())
+            subpaths.last().lineTo(e);
+        else{ // curveTo, followed by its 2 data elements
+            subpaths.last().cubicTo(e, path.elementAt(i + 1), path.elementAt(i + 2));
+            i += 2;
+        }
+    }
+    // steps 2-3: anchors per subpath, each loop spliced into the shape's one contour
+    VectorShape shape;
+    for(const QPainterPath &sub : subpaths){
+        bool closed;
+        const QList<VectorNode> loop = PathNodes(sub, &closed);
+        if(loop.size() >= 3)
+            BridgeLoop(shape.nodes, loop);
+    }
+    if(shape.nodes.isEmpty())
+        return;
+    shape.name = name;
+    shape.closed = true;
+    shape.pen = QPen(Qt::NoPen); // a stroke would draw the bridges (the zero-width cuts of BridgeLoop())
+    shape.brush = QBrush(colour);
+    shapes << shape;
+}
+
+/// @brief Douglas-Peucker on the closed polygon @p poly with tolerance @p tolerance.
+/// @details Ramer-Douglas-Peucker on a closed polygon. The classic algorithm needs two fixed
+/// endpoints and a closed loop has none, so:
+///  1. The loop is cut at vertex 0 and at the vertex farthest from it (both are always kept). That
+///     gives two open chains, 0..farthest and farthest..n, over a copy of the polygon with its
+///     first point appended at the end (index n), which closes the second chain.
+///  2. For a span, the chord joins its two end vertices. The vertex with the largest perpendicular
+///     distance to that chord is found; if the distance exceeds @p tolerance the vertex is kept and
+///     the span is split there into two spans, otherwise every vertex between the ends is dropped.
+///     A zero-length chord (both ends on the same point) has no direction, so the plain distance
+///     to that point is used instead.
+///  3. Spans wait on an explicit stack instead of recursing, because a long pixel staircase can
+///     split thousands of levels deep.
+/// The result is the kept vertices in their original order. Polygons under 4 vertices are returned
+/// as they are. With a tolerance of 1 grid pixel (TracedShapes()) a staircase of pixel corners
+/// becomes a straight diagonal.
+static QPolygonF SimplifyLoop(const QPolygonF &poly, qreal tolerance)
+{
+    const int n = poly.size();
+    if(n < 4)
+        return poly;
+    QPolygonF open = poly;
+    open << poly.first();
+    // second cut point: the vertex farthest from vertex 0
+    int farthest = 0;
+    for(int i = 1; i < n; i++)
+        if(QLineF(poly[0], poly[i]).length() > QLineF(poly[0], poly[farthest]).length())
+            farthest = i;
+    QVector<bool> keep(n + 1, false);
+    keep[0] = keep[farthest] = keep[n] = true;
+    QVector<QPair<int, int>> todo = { {0, farthest}, {farthest, n} };
+    while(!todo.isEmpty()){
+        const QPair<int, int> span = todo.takeLast();
+        const QLineF chord(open[span.first], open[span.second]);
+        // vertex of the span farthest from its chord, and only if beyond the tolerance
+        int worst = -1;
+        qreal worst_d = tolerance;
+        for(int i = span.first + 1; i < span.second; i++){
+            const QPointF v = open[i] - chord.p1();
+            // |cross(v, chord)| / |chord| is the perpendicular distance to the chord's line
+            const qreal d = chord.length() > 0
+                    ? qAbs(v.x() * chord.dy() - v.y() * chord.dx()) / chord.length()
+                    : QLineF(chord.p1(), open[i]).length();
+            if(d > worst_d){
+                worst_d = d;
+                worst = i;
+            }
+        }
+        if(worst >= 0){
+            keep[worst] = true;
+            todo << qMakePair(span.first, worst) << qMakePair(worst, span.second);
+        }
+    }
+    // index n is the copy of vertex 0, so only 0..n-1 are collected
+    QPolygonF kept;
+    for(int i = 0; i < n; i++)
+        if(keep[i])
+            kept << poly[i];
+    return kept;
+}
+
+/// @brief The pixel-edge outlines of the pixels labelled @p k in @p label (@p w x @p h), corners only,
+///        in pixel-grid coordinates.
+/// @details Crack-following boundary tracing. The vertices are the pixel CORNERS, a lattice of
+/// (@p w + 1) x (@p h + 1) points, and the edges run along the cracks between pixels.
+///  1. Every side of a k pixel whose neighbour (or the image border) is not k becomes a directed
+///     unit edge, oriented clockwise around the pixel on screen (y down), so the k pixel is always
+///     on the edge's right. A side shared by two k pixels makes no edge, so only the boundary is
+///     left.
+///  2. Each lattice vertex has at most two outgoing edges (@c out0, @c out1 hold their indexes).
+///     It has two only at a "saddle", where k pixels touch just by a corner.
+///  3. The successor of an edge is the outgoing edge at its end point; at a saddle it is the one
+///     that turns right (direction (-dy, dx) in y-down coordinates). Turning right keeps pixels
+///     that touch only diagonally in separate loops and makes "successor" a bijection on the edges,
+///     so following successors from any unused edge always returns to it: each cycle is one closed
+///     loop. An outer boundary comes out clockwise on screen, a hole counter-clockwise.
+///  4. Only the corners (vertices where the direction changes) are stored, so a straight run of
+///     edges is one segment.
+/// Time and memory are O(pixels).
+static QList<QPolygonF> TraceLabelLoops(const QVector<int> &label, int w, int h, int k)
+{
+    struct Edge { QPoint a, dir; bool used; };
+    QVector<Edge> edges;
+    QVector<int> out0((w + 1) * (h + 1), -1), out1((w + 1) * (h + 1), -1);
+    auto inside = [&](int x, int y){ return x >= 0 && y >= 0 && x < w && y < h && label[y * w + x] == k; };
+    // registers an edge from lattice vertex a in direction dir under its start vertex
+    auto add = [&](QPoint a, QPoint dir){
+        const int v = a.y() * (w + 1) + a.x();
+        (out0[v] < 0 ? out0[v] : out1[v]) = edges.size();
+        edges.append({a, dir, false});
+    };
+    // step 1: one edge per exposed side, clockwise around the pixel: top goes right, right side
+    // goes down, bottom goes left, left side goes up
+    for(int y = 0; y < h; y++)
+        for(int x = 0; x < w; x++){
+            if(!inside(x, y))
+                continue;
+            if(!inside(x, y - 1)) add(QPoint(x, y), QPoint(1, 0));
+            if(!inside(x + 1, y)) add(QPoint(x + 1, y), QPoint(0, 1));
+            if(!inside(x, y + 1)) add(QPoint(x + 1, y + 1), QPoint(-1, 0));
+            if(!inside(x - 1, y)) add(QPoint(x, y + 1), QPoint(0, -1));
+        }
+    // steps 2-4: every unused edge starts a loop that is followed until it comes back to a used edge
+    // (its own start)
+    QList<QPolygonF> loops;
+    for(int first = 0; first < edges.size(); first++){
+        if(edges[first].used)
+            continue;
+        QPolygonF loop;
+        int e = first;
+        while(!edges[e].used){
+            edges[e].used = true;
+            const QPoint end = edges[e].a + edges[e].dir;
+            const int v = end.y() * (w + 1) + end.x();
+            // out0 is the only outgoing edge, except at a saddle: there take the right turn
+            int next = out0[v];
+            const QPoint right(-edges[e].dir.y(), edges[e].dir.x());
+            if(out1[v] >= 0 && edges[out1[v]].dir == right)
+                next = out1[v];
+            // the end point is a corner of the outline only when the direction changes there
+            if(edges[next].dir != edges[e].dir)
+                loop << QPointF(end);
+            e = next;
+        }
+        loops << loop;
+    }
+    return loops;
+}
+
+/// @brief A drawing as vector shapes: its colours, one shape each (largest first, so at the bottom),
+///        traced along the pixel edges and simplified.
+/// @param image the drawing (a FREEHAND composite); pixels under half opacity are left out.
+/// @param to_scene maps the image's pixel grid to the scene.
+/// @param name format string with one @c %1, filled with the shape's 1-based position in the result.
+/// @details Pipeline:
+///  1. Convert to non-premultiplied ARGB32, so the colour of an antialiased pixel is its real
+///     colour and not one darkened by its alpha.
+///  2. Quantize the colours (a cheap popularity quantizer). A histogram over a 16x16x16 RGB grid
+///     (top 4 bits per channel, 4096 bins) counts the pixels with alpha >= 128. The bins are sorted
+///     by count and accepted greedily as palette colours (the bin's centre) when their squared RGB
+///     distance to every colour already accepted is above 48^2, up to 16 colours. Near-duplicate
+///     shades (antialiasing, brush jitter) therefore merge into the dominant colour.
+///  3. A lookup table gives every used bin its nearest palette colour. Each pixel then gets that
+///     colour's index as its label (-1 under half opacity, so it belongs to no shape) while the
+///     label's pixel count, RGB sums and alpha histogram (votes) are accumulated.
+///  4. The labels are sorted by pixel count, largest first: the largest colour ends up at index 0
+///     of the layer list, which is painted first, i.e. at the bottom.
+///  5. Per label: TraceLabelLoops(), then SimplifyLoop() with a tolerance of 1 grid pixel, then
+///     loops whose shoelace sum (twice the area) is under 4, i.e. under 2 px^2, are dropped
+///     (specks vanish and tiny holes fill in). The rest are mapped through @p to_scene and
+///     collected as closed subpaths of one QPainterPath, which AddFilledShape() turns into one
+///     shape (holes and separate parts bridged).
+/// A shape's colour is the mean RGB of its pixels with the MOST COMMON alpha (the mode): the
+/// antialiased rim would pull a mean alpha down and make a solid stroke slightly translucent.
+///
+/// ponytail: at most 16 colours, straight segments only, and each colour simplified on its own, so
+/// two touching colours can leave a hairline gap between them; a gradient becomes bands. Fit curves
+/// / share borders between colours if traced drawings need to look cleaner.
+static QList<VectorShape> TracedShapes(const QImage &image, const QTransform &to_scene, const QString &name)
+{
+    const int MAX_COLOURS = 16, MIN_DISTANCE2 = 48 * 48;
+    // step 1
+    const QImage img = image.convertToFormat(QImage::Format_ARGB32);
+    const int w = img.width(), h = img.height();
+    // bin: the top 4 bits of each channel packed as 0xRGB; centre: the middle colour of a bin
+    // (inverse of bin(), +8 is half a bin); distance2: squared RGB distance
+    auto bin = [](QRgb c){ return (qRed(c) >> 4) << 8 | (qGreen(c) >> 4) << 4 | qBlue(c) >> 4; };
+    auto centre = [](int b){ return QColor(((b >> 8) << 4) + 8, (((b >> 4) & 15) << 4) + 8, ((b & 15) << 4) + 8); };
+    auto distance2 = [](const QColor &a, const QColor &b){
+        const int dr = a.red() - b.red(), dg = a.green() - b.green(), db = a.blue() - b.blue();
+        return dr * dr + dg * dg + db * db;
+    };
+    // step 2: histogram of the sufficiently opaque pixels
+    QVector<int> histogram(4096, 0);
+    for(int y = 0; y < h; y++){
+        const QRgb *row = reinterpret_cast<const QRgb *>(img.constScanLine(y));
+        for(int x = 0; x < w; x++)
+            if(qAlpha(row[x]) >= 128)
+                histogram[bin(row[x])]++;
+    }
+    QVector<int> used_bins;
+    for(int b = 0; b < 4096; b++)
+        if(histogram[b] > 0)
+            used_bins << b;
+    // most popular bin first; the stable sort keeps equal counts in bin order, so the result is deterministic
+    std::stable_sort(used_bins.begin(), used_bins.end(), [&](int a, int b){ return histogram[a] > histogram[b]; });
+    // greedy palette: a bin becomes a colour unless an accepted colour is already within 48
+    QList<QColor> palette;
+    for(int b : used_bins){
+        if(palette.size() == MAX_COLOURS)
+            break;
+        bool distinct = true;
+        for(const QColor &c : palette)
+            distinct = distinct && distance2(c, centre(b)) > MIN_DISTANCE2;
+        if(distinct)
+            palette << centre(b);
+    }
+    // step 3: bin -> index of the nearest palette colour (measured from the bin centre)
+    QVector<int> nearest(4096, -1);
+    for(int b : used_bins)
+        for(int i = 0; i < palette.size(); i++)
+            if(nearest[b] < 0 || distance2(palette[i], centre(b)) < distance2(palette[nearest[b]], centre(b)))
+                nearest[b] = i;
+
+    // label per pixel plus, per label: pixel count, alpha histogram and the RGB sums of the shape colour
+    const int n = palette.size();
+    QVector<int> label(w * h, -1), count(n, 0), alpha_votes(n * 256, 0);
+    QVector<qint64> red(n, 0), green(n, 0), blue(n, 0);
+    for(int y = 0; y < h; y++){
+        const QRgb *row = reinterpret_cast<const QRgb *>(img.constScanLine(y));
+        for(int x = 0; x < w; x++){
+            if(qAlpha(row[x]) < 128)
+                continue;
+            const int k = nearest[bin(row[x])];
+            label[y * w + x] = k;
+            count[k]++;
+            alpha_votes[k * 256 + qAlpha(row[x])]++;
+            red[k] += qRed(row[x]);
+            green[k] += qGreen(row[x]);
+            blue[k] += qBlue(row[x]);
+        }
+    }
+    // step 4: labels by pixel count, largest first (so the first shape is the bottom layer)
+    QVector<int> order;
+    for(int k = 0; k < n; k++)
+        order << k;
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b){ return count[a] > count[b]; });
+    // step 5: one shape per label
+    QList<VectorShape> shapes;
+    for(int k : order){
+        if(count[k] == 0)
+            continue;
+        QPainterPath outline;
+        for(const QPolygonF &loop : TraceLabelLoops(label, w, h, k)){
+            const QPolygonF simple = SimplifyLoop(loop, 1.0);
+            // shoelace sum = twice the signed area (the sign is the loop's orientation, ignored
+            // here), so `< 4` means under 2 px^2: specks are dropped (a hole that small fills in)
+            qreal area = 0;
+            for(int i = 0; i < simple.size(); i++){
+                const QPointF &p = simple[i], &q = simple[(i + 1) % simple.size()];
+                area += p.x() * q.y() - q.x() * p.y();
+            }
+            if(simple.size() < 3 || qAbs(area) < 4)
+                continue;
+            outline.addPolygon(to_scene.map(simple));
+            outline.closeSubpath();
+        }
+        // mode of the alpha votes (only alpha >= 128 was ever counted)
+        int alpha = 255;
+        for(int a = 128; a < 256; a++)
+            if(alpha_votes[k * 256 + a] > alpha_votes[k * 256 + alpha])
+                alpha = a;
+        AddFilledShape(shapes, outline, QColor(red[k] / count[k], green[k] / count[k], blue[k] / count[k], alpha),
+                       name.arg(shapes.size() + 1));
+    }
+    return shapes;
+}
+
 /**
  * @details Called by the "Convert to" row of the advanced panels (Widget's ctor, moved
  * between panels by Animation::UpdateTab()). Destructive on purpose (spec): everything only
  * the old type reads is dropped before the new type is seeded, so nothing stale can resurface
- * if the stick is later converted back. Two pairs keep what is drawn (spec): IMAGE <-> FREEHAND
- * keep the pixels and their placement, and LINE / POLYGON -> VECTOR become one shape layer.
+ * if the stick is later converted back. These keep what is drawn (spec): IMAGE <-> FREEHAND
+ * keep the pixels and their placement, LINE / POLYGON -> VECTOR become one shape layer, TEXT ->
+ * VECTOR one filled shape per glyph and FREEHAND -> VECTOR one traced shape per colour.
  */
 void MyView::ConvertStick(StickData *stick, int new_type, const QImage &image,
                           const QString &image_name, const QString &text)
@@ -3481,6 +3840,29 @@ void MyView::ConvertStick(StickData *stick, int new_type, const QImage &image,
         drawn_shape.texture_tiled = stick->texture_tiled;
         drawn_shape.stroke_brush = stick->stroke_brush;
     }
+    QList<VectorShape> drawn_shapes;
+    if(drawn_shape.nodes.size() >= 2)
+        drawn_shapes << drawn_shape;
+    // TEXT -> VECTOR: one filled shape per glyph outline (TextGlyphOutlines()), in the text colour
+    // (the pen's), so each letter becomes one layer; a glyph's counters (the hole of an "o") are
+    // bridged into its shape by AddFilledShape(). Like the LINE / POLYGON case above, the shapes are
+    // built in SCENE space and BEFORE the "whatever only the source type can read is lost" block
+    // below: TextGlyphOutlines() reads the text and TextFrame()'s img_offset / img_angle_offset,
+    // which that block wipes. They are mapped into the new VECTOR frame (inverse of the new
+    // PolygonTransform()) in the VECTOR case of the switch further down.
+    if(new_type == StickData::VECTOR && stick->stick_type == StickData::TEXT){
+        const QList<QPainterPath> glyphs = TextGlyphOutlines(stick);
+        for(const QPainterPath &glyph : glyphs)
+            AddFilledShape(drawn_shapes, glyph, stick->pen.color(), tr("Letter %1").arg(drawn_shapes.size() + 1));
+    }
+    // FREEHAND -> VECTOR: the composite stick_img (visible layers with their masks; the rest pose,
+    // as for FREEHAND -> IMAGE) traced into one shape per colour. It also has to run before the wipe
+    // below, which wipes the placement (img_offset / img_angle_offset) that FreehandGridToScene()
+    // uses to map grid pixels to scene space. That map comes from the view: without one nothing is
+    // traced and the stick becomes an empty vector stick.
+    if(new_type == StickData::VECTOR && stick->stick_type == StickData::FREEHAND
+            && stick->stick_img != nullptr && stick->view != nullptr)
+        drawn_shapes = TracedShapes(*stick->stick_img, stick->view->FreehandGridToScene(), tr("Colour %1"));
 
     // --- whatever only the source type can read is lost ---
     if(stick->view){
@@ -3545,10 +3927,10 @@ void MyView::ConvertStick(StickData *stick, int new_type, const QImage &image,
         break;
     case StickData::VECTOR:
         // the frame is the new one (placement reset above), so the scene outline is mapped into it
-        if(drawn_shape.nodes.size() >= 2){
-            stick->vector_shapes = { MapShape(drawn_shape, stick->PolygonTransform().inverted()) };
+        for(const VectorShape &shape : drawn_shapes)
+            stick->vector_shapes << MapShape(shape, stick->PolygonTransform().inverted());
+        if(!drawn_shapes.isEmpty())
             my_animation->vector_shape_row = 0; // the panel's current layer, as SwitchVectorStick() sets it
-        }
         break;
     default: // LINE, CIRCLE, FREEHAND (EnterDrawMode gives it the canvas, below; an IMAGE's
              // pixels become its one layer there)
@@ -8299,6 +8681,44 @@ bool MyView::SetMorphBinding(MorphBinding binding)
         return false;
     StoreUndo();
     s->morph_binding = binding;
+    MorphEdited(s);
+    return true;
+}
+
+/// @details Steps:
+/// 1. Warp a COPY of every layer with DeformImage(), the stick's binding and the rig as it is (rest
+///    still differs from pos: the warp reads rest as its pose-free setup). Hidden and mask layers are
+///    warped too, each one unmasked, so a mask moves with the layers it cuts. paint() instead warps a
+///    layer already cut by its mask, so a masked layer matches the screen up to resampling and may
+///    differ where the mesh folds.
+/// 2. Refuse (no undo step, nothing changed) if any layer hit DeformImage()'s MORPH_MAX_SIDE fallback:
+///    that layer would stay at rest while the rig's rest moves, so later poses would no longer fit it.
+/// 3. One undo snapshot, then install the warped layers and set rest = pos (the rig is unposed).
+/// 4. CropFreehandLayers(): a warped layer can sit outside the old grid (even at negative
+///    coordinates), so the grid is re-fitted to the painted pixels; every pixel keeps its scene place
+///    and the rig shifts with the grid.
+/// Only this frame's live record changes: other frames and the stick's stored variations keep theirs.
+bool MyView::ApplyMorphPose()
+{
+    StickData *s = MorphStick();
+    if(s == nullptr || !MorphPosed(s->morph_vertices))
+        return false;
+    QList<FreehandLayer> warped = s->freehand_layers;
+    for(FreehandLayer &layer : warped){
+        QPoint origin;
+        bool too_large = false;
+        // a throwaway skin (nullptr): the bake runs once
+        layer.image = DeformImage(layer.image, layer.origin, s->morph_vertices, &origin, nullptr,
+                                  s->morph_binding, &too_large);
+        if(too_large)
+            return false;
+        layer.origin = origin;
+    }
+    StoreUndo();
+    s->freehand_layers = warped;
+    for(MorphVertex &v : s->morph_vertices)
+        v.rest = v.pos;
+    s->CropFreehandLayers();
     MorphEdited(s);
     return true;
 }

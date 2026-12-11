@@ -631,6 +631,17 @@ public:
      * @return false without a morph stick or when it already uses @p binding.
      */
     bool SetMorphBinding(MorphBinding binding);
+    /**
+     * @brief Bakes the morph stick's pose into its layers: the deformed pixels become the drawing
+     *        and every vertex's posed position its rest, as one undo step.
+     * @details Warps every layer (hidden and mask layers too, each unmasked, so a mask moves with the
+     * layers it cuts) with DeformImage() and the stick's morph binding, sets rest = pos, then
+     * StickData::CropFreehandLayers() re-fits the grid to the warped pixels (they can leave the old
+     * grid) and moves the rig with it. Current frame only.
+     * @return false, changing nothing, without a morph stick, with an unposed rig, or when a warped
+     *         layer would exceed MORPH_MAX_SIDE pixels a side.
+     */
+    bool ApplyMorphPose();
     /// @brief Delete key: removes the selected morph vertex and its subtree as one undo step. @return false with none selected.
     bool DeleteSelectedMorphVertex();
     /// @brief Switches the vector tool (VT_NONE without a vector stick); leaving the pen ends the shape being drawn.
@@ -951,6 +962,8 @@ public:
      * the vertices of a POLYGON/MULTILINE, the image(s) of an IMAGE/FREEHAND, the text of a
      * TEXT, and the image-placement fields they share. The new type is then seeded the way
      * DrawCmd() seeds a freshly drawn one; a FREEHAND enters draw mode on a blank canvas.
+     * A VECTOR keeps the drawing of a LINE/POLYGON (one shape), a TEXT (filled glyph outlines)
+     * and a FREEHAND (traced, one shape per colour); from other types it starts empty.
      */
     void ConvertStick(StickData *stick, int new_type, const QImage &image = QImage(),
                       const QString &image_name = QString(), const QString &text = QString());

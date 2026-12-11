@@ -139,11 +139,14 @@ struct MorphSkin
  * @param out_origin receives where the result's top-left sits on the grid.
  * @param skin the pose-independent part to reuse between calls (nullptr: built for this call only).
  * @param binding how the vertices weigh the pixels.
+ * @param too_large if not nullptr, set to true when the result would exceed MORPH_MAX_SIDE (and
+ *        @p image is returned undeformed), false otherwise. Tells that fallback apart from "nothing moves".
  * @return the deformed image, or @p image itself (and @p origin) when nothing painted moves or the
  *         result would exceed MORPH_MAX_SIDE pixels a side.
  */
 QImage DeformImage(const QImage &image, const QPoint &origin, const QList<MorphVertex> &rig,
-                   QPoint *out_origin, MorphSkin *skin = nullptr, MorphBinding binding = MorphBinding::Circles);
+                   QPoint *out_origin, MorphSkin *skin = nullptr, MorphBinding binding = MorphBinding::Circles,
+                   bool *too_large = nullptr);
 
 constexpr int MORPH_MESH_STEP = 8;    ///< skin mesh cell, grid pixels
 constexpr int MORPH_MAX_SIDE = 8192;  ///< a deformed layer larger than this is drawn undeformed

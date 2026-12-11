@@ -668,6 +668,16 @@ void StickData::CropFreehandLayer(FreehandLayer &layer)
 /// img_angle_offset's rotation, in the same frame as the image, so no rotation is involved. On a
 /// session record (img_angle_offset 0, a D x D grid, k = MyView::draw_px_scale) this is exactly what
 /// ExitDrawMode() computed through draw_disp, whose global part cancels.
+///
+/// Steps: (1) copy the layers, the rig and the placement, so the stick is not touched; (2) cut each
+/// layer to its opaque box (CropFreehandLayer()); (3) the new grid is the union of the layers' boxes,
+/// in old grid coordinates; (4) shift every layer origin and every rig vertex (rest and pos) by
+/// -topLeft of that union, so each stays on its pixels; (5) recompute img_offset and the two scales as
+/// described above. The union is not limited to the old grid: a layer moved by ApplyMorphPose() can
+/// reach past its edges or sit at negative coordinates, so the new grid may be larger than the old one
+/// and its top-left may be negative. Early outs: no grid at all (nothing to do), a union equal to the
+/// old grid (nothing moves). A union that is empty (nothing painted) becomes a 1x1 grid at the old
+/// centre. With my_line.length() == 0 the placement is left as it was.
 StickData::FreehandCrop StickData::CroppedFreehand() const
 {
     FreehandCrop crop;
@@ -713,6 +723,9 @@ StickData::FreehandCrop StickData::CroppedFreehand() const
     return crop;
 }
 
+/// @details Writes the result of CroppedFreehand() into the stick (layers, grid, rig, placement), then
+/// rebuilds the composite, because the grid size and the layer origins changed. A stick with no layers
+/// is left alone.
 void StickData::CropFreehandLayers()
 {
     if (freehand_layers.isEmpty())

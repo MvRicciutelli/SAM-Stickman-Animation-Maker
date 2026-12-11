@@ -1514,6 +1514,19 @@ Widget::Widget(QWidget *parent)
         binding_layout->addWidget(circles_radio);
         binding_layout->addWidget(bones_radio);
         binding_layout->addStretch();
+        QPushButton *apply_pose_btn = new QPushButton(tr("Apply pose"), binding_row);
+        apply_pose_btn->setObjectName("drawMorphApplyBtn");
+        apply_pose_btn->setToolTip(tr("Make the deformed drawing the new drawing and the current vertex "
+                                      "positions the new rest pose (this frame only)"));
+        binding_layout->addWidget(apply_pose_btn);
+        connect(apply_pose_btn, &QPushButton::clicked, this, [this]{
+            const StickData *s = view->MorphStick();
+            // refused although posed: a warped layer would pass MORPH_MAX_SIDE
+            if(!view->ApplyMorphPose() && s != nullptr && MorphPosed(s->morph_vertices))
+                QMessageBox::warning(this, tr("Apply pose"),
+                    tr("The deformed drawing would be larger than %1 pixels a side: the pose was not applied.")
+                        .arg(MORPH_MAX_SIDE));
+        });
         binding_row->hide();
         col->insertWidget(col->indexOf(morph_row) + 1, binding_row);
         connect(circles_radio, &QRadioButton::clicked, this, [this]{ view->SetMorphBinding(MorphBinding::Circles); });

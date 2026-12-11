@@ -4614,6 +4614,74 @@ private slots:
             QVERIFY2(QLineF(traced.elementAt(i), outline.elementAt(i)).length() < 0.01, qPrintable(QString::number(i)));
     }
 
+    // ConvertStick() FREEHAND -> VECTOR traces the drawing, one unstroked shape per colour, largest
+    // first, holes kept (the bridge cut encloses nothing); TEXT -> VECTOR fills each glyph's outline,
+    // its counter staying a hole. The text half needs fonts (skipped offscreen).
+    void ConvertTextAndFreehandToVector()
+    {
+        AddFrame();
+        view->resize(800, 600);
+        StickData *s = DrawStick(QPointF(100, 60), QPointF(100, 160));
+        QImage picture(40, 40, QImage::Format_ARGB32_Premultiplied);
+        picture.fill(Qt::transparent);
+        QPainter p(&picture);
+        p.fillRect(0, 0, 20, 20, Qt::red);
+        p.setCompositionMode(QPainter::CompositionMode_Clear);
+        p.fillRect(6, 6, 8, 8, Qt::transparent); // the ring's hole
+        p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        p.fillRect(26, 26, 10, 10, Qt::blue);
+        p.end();
+        view->ConvertStick(s, StickData::IMAGE, picture, "ring.png");
+        QTransform place = s->ShapeFrame(); // paint() centres the picture at 100 x 100: 2.5 per pixel
+        place.rotate(s->img_angle_offset);
+        place.translate(s->img_offset.x(), s->img_offset.y());
+        auto scene = [&](qreal x, qreal y){ return place.map(QPointF(x * 2.5 - 50, y * 2.5 - 50)); };
+        const QPointF ring = scene(3, 3), hole = scene(10, 10), square = scene(31, 31), empty = scene(38, 2);
+        view->ConvertStick(s, StickData::FREEHAND); // resampled onto the drawing grid, same place
+
+        view->ConvertStick(s, StickData::VECTOR);
+        QCOMPARE(s->vector_shapes.size(), 2);
+        const VectorShape red = s->vector_shapes.at(0), blue = s->vector_shapes.at(1);
+        QCOMPARE(red.brush.color(), QColor(Qt::red));
+        QCOMPARE(blue.brush.color(), QColor(Qt::blue));
+        QCOMPARE(red.pen.style(), Qt::NoPen);
+        QVERIFY(red.closed && blue.closed);
+        const QPainterPath red_path = VectorPath(red, s->PolygonTransform());
+        const QPainterPath blue_path = VectorPath(blue, s->PolygonTransform());
+        QVERIFY(red_path.contains(ring));
+        QVERIFY(!red_path.contains(hole));
+        QVERIFY(!red_path.contains(square) && !red_path.contains(empty));
+        QVERIFY(blue_path.contains(square));
+        QVERIFY(!blue_path.contains(ring) && !blue_path.contains(hole));
+
+        if (QFontDatabase::families().isEmpty())
+            QSKIP("no fonts on this platform (offscreen QPA): the TEXT half needs a font");
+        StickData *t = DrawStick(QPointF(300, 100), QPointF(500, 100));
+        view->ConvertStick(t, StickData::TEXT, QImage(), QString(), "O");
+        t->text_font.setPointSize(48);
+        t->pen = QPen(Qt::darkGreen, 2);
+        const QList<QPainterPath> glyphs = TextGlyphOutlines(t);
+        QCOMPARE(glyphs.size(), 1);
+        QPainterPath glyph = glyphs.at(0);
+        glyph.setFillRule(Qt::WindingFill); // as the text is painted
+        view->ConvertStick(t, StickData::VECTOR);
+        QCOMPARE(t->vector_shapes.size(), 1);
+        const VectorShape letter = t->vector_shapes.at(0);
+        QCOMPARE(letter.brush.color(), QColor(Qt::darkGreen));
+        const QPainterPath traced = VectorPath(letter, t->PolygonTransform());
+        const QRectF box = glyph.boundingRect();
+        QVERIFY(!traced.contains(box.center())); // the counter of the O
+        int inside = 0, differ = 0;
+        for (int i = 0; i <= 40; i++)
+            for (int j = 0; j <= 40; j++) {
+                const QPointF pt(box.left() + box.width() * i / 40, box.top() + box.height() * j / 40);
+                inside += glyph.contains(pt);
+                differ += glyph.contains(pt) != traced.contains(pt);
+            }
+        QVERIFY(inside > 100);
+        QVERIFY2(differ * 100 < inside, qPrintable(QString("%1 of %2 differ").arg(differ).arg(inside)));
+    }
+
     // A band that encloses nothing clears the selection (CurrentStickFigure() == nullptr). It
     // must clear the layer list's CURRENT row too, not just its selected rows: the list selects
     // through currentItemChanged (Widget::on_stickLayerView_currentItemChanged), which Qt does
@@ -12760,6 +12828,74 @@ private slots:
         QCOMPARE(bones_sticks(), 1);
         view->ExitVectorMode();
         view->SetTool(NOTOOL);
+    }
+
+    // MyView::ApplyMorphPose(): the posed drawing becomes the layers and pos the rest, as one undo
+    // step; the canvas looks the same before and after (the bend swings the bar's end out of the
+    // old grid, so the re-fitted grid must keep every pixel in place); undo restores the pose
+    void MorphApplyPose()
+    {
+        AddFrame();
+        view->resize(800, 600);
+        StickData *bar = BarFreehand(QPointF(100, 150));
+        MorphVertex shoulder, hand;
+        shoulder.rest = shoulder.pos = QPointF(20, 50);
+        shoulder.size = 20;
+        hand.rest = hand.pos = QPointF(60, 50);
+        hand.parent = 0;
+        hand.size = 30;
+        bar->morph_vertices = { shoulder, hand };
+        MoveMorphVertex(bar->morph_vertices, 1, QPointF(20, 90), false, false);
+        bar->view->Refresh(0);
+        const QList<MorphVertex> posed = bar->morph_vertices;
+        const QImage layer_before = bar->freehand_layers[0].image;
+        const QRectF area(QPointF(0, 0), QSizeF(400, 400));
+        auto render = [this, &area]{
+            QImage target(area.size().toSize(), QImage::Format_ARGB32_Premultiplied);
+            target.fill(Qt::transparent);
+            QPainter p(&target);
+            scene->render(&p, QRectF(QPointF(0, 0), area.size()), area);
+            return target;
+        };
+        view->my_animation->UpdateSelection(bar);
+        const QImage before = render(); // no morph tool yet: no overlay in the picture
+
+        view->SetVectorTool(MyView::VT_MORPH_MOVE);
+        QCOMPARE(view->MorphStick(), bar);
+        const int steps = view->undo_stack.count();
+        // a pose whose warp would pass MORPH_MAX_SIDE is refused: no undo step, nothing changed
+        bar->morph_vertices[1].pos = QPointF(60, 9000);
+        QVERIFY(!view->ApplyMorphPose());
+        QCOMPARE(view->undo_stack.count(), steps);
+        QVERIFY(bar->freehand_layers[0].image == layer_before);
+        QCOMPARE(bar->morph_vertices[1].rest, QPointF(60, 50));
+        bar->morph_vertices = posed;
+        QVERIFY(view->ApplyMorphPose());
+        QVERIFY(!view->ApplyMorphPose()); // unposed now: nothing to apply, no step
+        QCOMPARE(view->undo_stack.count(), steps + 1);
+        QVERIFY(!MorphPosed(bar->morph_vertices));
+        QVERIFY(bar->freehand_layers[0].image != layer_before);
+        view->ExitVectorMode();
+        view->SetTool(NOTOOL);
+        const QImage after = render();
+        int differ = 0, painted = 0;
+        for (int y = 0; y < before.height(); y++)
+            for (int x = 0; x < before.width(); x++) {
+                const QRgb a = before.pixel(x, y), b = after.pixel(x, y);
+                painted += qAlpha(a) > 0;
+                differ += qAbs(qRed(a) - qRed(b)) > 96 || qAbs(qAlpha(a) - qAlpha(b)) > 96;
+            }
+        QVERIFY(painted > 0);
+        QVERIFY2(differ * 20 < painted, qPrintable(QString("%1 of %2 painted pixels moved").arg(differ).arg(painted)));
+
+        view->Undo(); // rebuilds the frame: find the bar again
+        StickData *restored = nullptr;
+        for (StickData *s : view->my_animation->CurrentFrame()->total_sticks)
+            if (s->stick_type == StickData::FREEHAND && !s->morph_vertices.isEmpty())
+                restored = s;
+        QVERIFY(restored != nullptr);
+        QVERIFY(restored->morph_vertices == posed);
+        QVERIFY(restored->freehand_layers[0].image == layer_before);
     }
 
     // ---- Morph benchmarks: print BENCH lines, assert nothing about absolute times ----

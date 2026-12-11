@@ -430,7 +430,18 @@ POLYGON's shape takes the stick's `brush` and is closed; a LINE's shape ("Line")
 (LINE: `DrawnLine()`; POLYGON: `CurvedPath()` over the scene vertices, now a free function declared
 in `stick.h`, so a rounded corner measured on screen comes out exact: two anchors whose handles are
 the quadratic's control points as cubic), then `MapShape()` maps it into the new frame through the
-inverse of the new `PolygonTransform()`. `Animation::vector_shape_row` is set to 0. Any other type
-(MULTILINE included) converts to an empty VECTOR stick: skeleton shown, vector mode not entered.
+inverse of the new `PolygonTransform()`. `Animation::vector_shape_row` is set to 0.
+TEXT becomes one closed, unstroked shape per glyph ("Letter N"), filled with the pen colour: the outlines
+come from `TextGlyphOutlines()` (`stick.cpp`, the same `LayoutText()`/`TextFrame()` as `paint()`; underline
+and strike-out are not glyphs and are dropped). FREEHAND becomes one such shape per colour ("Colour N",
+largest first = bottom) traced from the composite `stick_img` through `FreehandGridToScene()`:
+`TracedShapes()` picks up to 16 colours (most used 4-bit-per-channel bins, near duplicates skipped,
+alpha < 128 left out), `TraceLabelLoops()` walks the pixel edges, `SimplifyLoop()` is Douglas-Peucker at
+1 grid px, specks under 2 px² are dropped. A shape is ONE contour, so `AddFilledShape()` splices every
+subpath (holes, separate parts, a glyph's counters) into it with `BridgeLoop()`: a zero-width cut walked
+there and back, invisible under the odd-even fill of `VectorPath()` but drawn by a stroke, hence
+`Qt::NoPen`. Known limits: straight segments only, hairline gaps between touching colours, a font with
+overlapping contours shows the overlap as a hole (odd-even). Any other type (IMAGE and MULTILINE
+included) converts to an empty VECTOR stick: skeleton shown, vector mode not entered.
 `ConvertStickKeepsPixelsAndOutlines` pins it. The foreign `.stk`/`.nodes` exporters write a vector stick as a
 plain segment (default branch).
