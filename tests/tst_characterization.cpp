@@ -4167,6 +4167,69 @@ private slots:
         view->SetTool(NOTOOL);
     }
 
+    // MyView::MoveStickFigureZ() on a multi-selection keeps the selected layers' relative order in
+    // all four modes, and a one-step move does not let a selected layer pass one blocked at the edge
+    void MultiSelectionLayerMovesKeepOrder()
+    {
+        AddFrame();
+        DrawStick(QPointF(100, 100), QPointF(100, 200));
+        for (int i = 1; i < 4; i++) {
+            AddStick();
+            DrawStick(QPointF(100 + 50 * i, 100), QPointF(100 + 50 * i, 200));
+        }
+        QList<StickFigure*> figures = CurrentFrame()->stick_figures;
+        auto row = [](StickFigure *f) { return my_stick_figure_widget_list->row(f->linked_item); };
+        std::sort(figures.begin(), figures.end(), [&](StickFigure *x, StickFigure *y) { return row(x) < row(y); });
+        const int count = my_stick_figure_widget_list->count();
+        QVERIFY(count >= 4);
+        StickFigure *a = figures[1], *b = figures[2]; // two middle layers, a above b in row order
+        auto move = [&](int increment, int mode) {
+            view->SetMultiSelectionList(QList<StickFigure*>() << a << b);
+            view->MoveStickFigureZ(increment, mode);
+        };
+        move(0, MODE_TOP);
+        QCOMPARE(row(a), count - 2);
+        QCOMPARE(row(b), count - 1);
+        move(0, MODE_BOTTOM);
+        QCOMPARE(row(a), 0);
+        QCOMPARE(row(b), 1);
+        move(-1, MODE_UP); // both against row 0: nothing moves, b does not pass a
+        QCOMPARE(row(a), 0);
+        QCOMPARE(row(b), 1);
+        move(1, MODE_DOWN);
+        QCOMPARE(row(a), 1);
+        QCOMPARE(row(b), 2);
+        view->ClearMultiSelection();
+        view->SetTool(NOTOOL);
+    }
+
+    // the rectangle rubber band picks a figure when an end of one of its sticks is inside the
+    // rectangle; a horizontal and a vertical stick (zero-height / zero-width extent) are caught too
+    void RectangleBandCatchesStraightSticks()
+    {
+        AddFrame();
+        view->resize(800, 600);
+        view->stickfig_lasso = false;
+        DrawStick(QPointF(100, 300), QPointF(200, 300));
+        StickFigure *horizontal = CurrentStickFigure();
+        AddStick();
+        DrawStick(QPointF(300, 260), QPointF(300, 340));
+        StickFigure *vertical = CurrentStickFigure();
+        view->ClearMultiSelection();
+        view->SetTool(NOTOOL);
+        auto at = [this](QPointF p) { return view->mapFromScene(p); };
+        QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(QPointF(50, 220)));
+        QMouseEvent drag(QEvent::MouseMove, at(QPointF(350, 380)), view->viewport()->mapToGlobal(at(QPointF(350, 380))),
+                         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(view->viewport(), &drag);
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(QPointF(350, 380)));
+        QVERIFY(view->MultiSelectionActive());
+        QVERIFY(view->multi_selection.contains(horizontal));
+        QVERIFY(view->multi_selection.contains(vertical));
+        view->ClearMultiSelection();
+        view->SetTool(NOTOOL);
+    }
+
     // ============================= DRAW_IK (inverse kinematics) =============================
     // helper: a 3-stick straight chain master(100,100->100,200) -> child(->100,300) ->
     // grandchild(->100,400), each DrawStick() call's `from` matching the previous

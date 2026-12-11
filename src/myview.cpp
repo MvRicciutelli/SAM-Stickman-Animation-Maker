@@ -62,9 +62,10 @@ extern int op_count;
 extern int handle_size;
 
 #define MAXUNDO 50 ///< cap on undo_stack depth, enforced via QUndoStack::setUndoLimit()
-#define MAXDRAWUNDO 20 ///< cap on draw mode's own stroke history (PushDrawUndo()); far
-                       ///< shallower than MAXUNDO because one entry is a whole canvas
-                       ///< (~19 MB at 1080p), not a frame's worth of stick records
+#define MAXDRAWUNDO 20 ///< cap on draw mode's own stroke history (PushDrawUndo()); shallower
+                       ///< than MAXUNDO because an entry holds layer pixels: the active layer
+                       ///< cropped to its painted box (CropFreehandLayer()), or the previous
+                       ///< entry's cut reused when the canvas did not change
 
 /**
  * @details Builds the empty document the rest of the app edits: a fresh Animation
@@ -304,8 +305,14 @@ void MyView::MoveStickFigureZ(int increment, int mode)
     ExitVectorMode();
     if(my_stick_figure_widget_list->count() <= 1 )
         return;
-    // multi-selection: apply the move to every selected figure, in an
-    // order that preserves the relative positions (no selected figure jumps over another)
+    // multi-selection: apply the move to every selected figure, in an order that keeps their
+    // relative positions. Rows: UP moves towards row 0, DOWN towards the last row, TOP sends a
+    // figure to the last row, BOTTOM to row 0.
+    // - one step (UP/DOWN): the figure nearest the destination moves first, so it never lands on a
+    //   selected figure that has not moved yet;
+    // - all the way (TOP/BOTTOM): the figure farthest from the destination moves first, because the
+    //   last one sent ends nearest the edge.
+    // So UP and TOP go in ascending rows, DOWN and BOTTOM in descending rows.
     static bool multi_reentry = false; // only one gesture exists at a time, like the other static latches
     if(MultiSelectionActive() && !multi_reentry){
         multi_reentry = true;
@@ -314,13 +321,20 @@ void MyView::MoveStickFigureZ(int increment, int mode)
             return my_stick_figure_widget_list->row(a->linked_item)
                  < my_stick_figure_widget_list->row(b->linked_item);
         });
-        // UP and BOTTOM process from the top; DOWN and TOP from the bottom (see above)
-        if(mode == MODE_DOWN || mode == MODE_TOP)
+        if(mode == MODE_DOWN || mode == MODE_BOTTOM)
             std::reverse(ordered.begin(), ordered.end());
+        // one step: selected figures already packed against the destination edge cannot move,
+        // and the next one must not step past them
+        int edge = mode == MODE_UP ? 0 : my_stick_figure_widget_list->count() - 1;
         for(StickFigure *S : ordered){
             if(!my_animation->current_frame->stick_figures.contains(S) || !S->linked_item)
                 continue;
-            my_stick_figure_widget_list->setCurrentRow(my_stick_figure_widget_list->row(S->linked_item));
+            const int row = my_stick_figure_widget_list->row(S->linked_item);
+            if((mode == MODE_UP || mode == MODE_DOWN) && row == edge){
+                edge += mode == MODE_UP ? 1 : -1;
+                continue;
+            }
+            my_stick_figure_widget_list->setCurrentRow(row);
             my_animation->UpdateSelection(S);
             MoveStickFigureZ(increment, mode);
         }
@@ -899,8 +913,8 @@ void MyView::mousePressEvent(QMouseEvent *event)
                     }
                     break;
                 }
-                // near an existing segment (or with Ctrl): new point at the CENTRE of the
-                // nearest segment, then the drag positions it
+                // near an existing segment: new point at the CENTRE of the nearest segment,
+                // then the drag positions it
                 int insert_idx = -1;
                 StickData *edge_hit = FindPolygonEdge(coord, &insert_idx, StickData::MULTILINE);
                 if(edge_hit != nullptr){
@@ -1012,11 +1026,20 @@ void MyView::mousePressEvent(QMouseEvent *event)
 }
 
 /**
- * @details Two shortcuts. Delete/Cancel removes the selected stick: if it's the figure's
- * master (and other layers exist) the whole figure goes via DeleteStickFigure(),
- * otherwise just that stick via StickFigure::DeleteStick(), pruning the removed sticks
- * from total_sticks and moving selection to the parent. Escape cancels a half-drawn
- * stick (StickFigure::CancelDrawing()). Both are snapshotted with StoreUndo() first.
+ * @details The canvas keyboard shortcuts:
+ * - Draw mode: Ctrl+D drops the pixel selection; Esc/Enter close (Enter) or drop (Esc) an
+ *   open polygon selection, otherwise leave draw mode. Nothing else reaches the canvas.
+ * - Vector/morph mode: VectorKeyPress() takes Esc/Enter/Delete first.
+ * - Delete/Cancel: selected vector nodes, then Ctrl-selected vertices, then the
+ *   multi-selection go first; otherwise the selected stick: if it's the figure's master
+ *   (and other layers exist) the whole figure goes via DeleteStickFigure(), otherwise just
+ *   that stick via StickFigure::DeleteStick(), pruning the removed sticks from total_sticks
+ *   and moving selection to the parent. Every delete path takes StoreUndo() first.
+ * - Escape: dissolves a multi-selection; else cancels a half-drawn stick
+ *   (StickFigure::CancelDrawing(), no snapshot), ends a DRAWPOLY/DRAWMULTI vertex session
+ *   (a new DRAWMULTI line is then deleted, after StoreUndo()), or cancels an IK chain draw.
+ * - Return/Enter: finishes a DRAWPOLY/DRAWMULTI vertex session.
+ * - Space (held): drags the selection with the cursor; one StoreUndo() at the press.
  */
 void MyView::keyPressEvent(QKeyEvent *event)
 {
@@ -1435,17 +1458,21 @@ void MyView::DrawCmd(QPointF* point, int mode)
 
 // ===================== Freehand draw mode ============================================
 // A FREEHAND stick (StickData::FREEHAND, stickdata.h) is an IMAGE-like raster stick. Draw
-// mode replaces its image with a live, viewport-sized canvas painted in place, then on exit
-// crops it to the drawn area and re-anchors the stick. The canvas maps 1 pixel per scene unit
-// over the enter-time visible rect (draw_region) — so mouse->pixel is a plain subtraction at
-// any pan/zoom.
+// mode paints it in place on a D x D canvas (D = the enter-time viewport's diagonal), rotated
+// with the stick (draw_theta) so it covers the visible rect (draw_region) at any angle; on exit
+// every layer is cropped to its drawn area and the stick re-anchored. Each layer keeps its own
+// image; only the active one is the full working canvas (draw_layer_canvas, LoadDrawCanvas()).
+// mouse->pixel goes through draw_disp_inv plus half the canvas (SceneToCanvas()), pixel->scene
+// through draw_disp; draw_disp includes the stick's global and inherited transforms (draw_branch),
+// and draw_px_scale stick units per pixel keep the pixel count fixed under them.
 //
 // Lifecycle:   DrawCmd()'s DRAWFREEHAND branch (the Freehand toolbar tool) creates the
 //              invisible 2-click stick and calls EnterDrawMode(); ExitDrawMode() (Esc/Enter,
 //              any tool switch, or a save/load/render that must finalize the image) crops and
 //              re-anchors it. draw_mode gates every mouse/key event in the input overrides.
 // Painting:    mousePressEvent/mouseMoveEvent stamp the brush along the drag — StampBrush()
-//              (one dab, built from MakeRoundBrush()) via PaintStrokeSegment() (spacing +
+//              (one dab, built by BrushDab() from draw_brush_stamp; MakeRoundBrush() only
+//              builds the default round tip) via PaintStrokeSegment() (spacing +
 //              interpolation). tabletEvent() latches pen pressure into draw_pressure_val
 //              (Phase 3); the eraser composites DestinationOut.
 // Undo:        a draw-local chain (PushDrawUndo()/DrawStrokeUndo()/DrawStrokeRedo()), driven
@@ -1455,9 +1482,10 @@ void MyView::DrawCmd(QPointF* point, int mode)
 //              panel (widget.cpp advanced_draw_tab: brush/eraser/size/opacity/colour/pressure,
 //              plus the pixel-selection tools documented in the next section).
 //
-// ponytail: 1px == 1 scene unit; screen-DPI-independent, and pan/zoom are frozen for the
-// session (the canvas is fixed to the viewport captured on entry). Wider-than-viewport
-// or re-scaled-resolution painting is out of scope for Phase 1.
+// ponytail: 1px == 1 scene unit (draw_px_scale stick units) unless a global transform rotates,
+// shears or scales non-uniformly: then a pixel is only roughly 1 scene unit; screen-DPI-independent,
+// and pan/zoom are frozen for the session (the canvas is fixed to the viewport captured on entry).
+// Wider-than-viewport or re-scaled-resolution painting is out of scope for Phase 1.
 
 /// @details Soft round grayscale-alpha stamp: opaque core, feathered edge. Rebuilt whenever
 /// hardness or roundness change (the panel does it) and re-scaled per dab; the color is applied
@@ -2264,10 +2292,14 @@ void MyView::Redo()
 }
 
 /**
- * @details Bakes the stick's current transformed appearance (offset/scale/rotation) into a
- * fresh square canvas — the spec's "collapse changes into pixels the moment draw mode is
- * entered" — then makes that canvas the stick's live image, displayed in the stick's own
- * rotated frame (img_angle = the line angle) covering the viewport. Because painting then
+ * @details Bakes the stick's current appearance (offset/scale/rotation and its local Stick
+ * Transform) into a fresh D x D canvas grid — the spec's "collapse changes into pixels the
+ * moment draw mode is entered". Each layer is redrawn into its own footprint on that grid
+ * (RedrawFreehandLayer()), and the morph rig is re-gridded with the same bake; only the active
+ * layer becomes the full working canvas (LoadDrawCanvas()), and stick_img is the rebuilt
+ * composite. The global and inherited transforms are not baked: the canvas is painted through
+ * them (draw_branch, part of draw_disp). The grid is displayed in the stick's own rotated frame
+ * (img_angle = the line angle) covering the viewport. Because painting then
  * happens in that frame, the drawing is born at the stick's position/rotation and needs no
  * re-rotation on exit. Handles are hidden, the draw panel is shown with the brush selected,
  * and the draw-local undo is seeded. take_undo pushes one frame-undo snapshot so the whole
@@ -2338,10 +2370,12 @@ void MyView::EnterDrawMode(StickData *stick, bool take_undo)
     draw_px_scale = viewport_diagonal > 0
                   ? hypot(covered.width(), covered.height()) / viewport_diagonal : 1.0;
 
-    // Solve for the img_offset that puts the canvas's CENTRE on the viewport's centre. paint()
-    // computes scene = p1 + R(theta)*(img_offset + k*(pixel - D/2)), k = draw_px_scale; at the canvas centre pixel
-    // (D/2), that reduces to vc = p1 + R(theta)*img_offset, so img_offset = R(-theta)*(vc - p1) —
-    // R(-theta), the inverse rotation, is what QTransform::inverted() below builds and applies.
+    // Solve for the img_offset that puts the canvas's CENTRE on the viewport's centre, in
+    // pre-global coordinates: paint() computes pre = p1 + R(theta)*(img_offset + k*(pixel - D/2)),
+    // k = draw_px_scale, and draw_branch then maps pre to the scene (draw_disp = disp * draw_branch).
+    // At the canvas centre pixel (D/2), that reduces to vc = p1 + R(theta)*img_offset, so
+    // img_offset = R(-theta)*(vc - p1) — R(-theta), the inverse rotation, is what
+    // QTransform::inverted() below builds and applies.
     QTransform rot; rot.rotate(theta);
     QPointF img_offset = rot.inverted().map(vc - p1);
 
@@ -2497,22 +2531,23 @@ void MyView::ExitDrawMode()
 }
 
 // ===== Pixel selection & free-transform (draw mode) ==================================
-// Draw mode's two marquee sub-tools — rectangle (DT_SEL_RECT) and lasso (DT_SEL_LASSO),
-// chosen with SetDrawTool() — select a set of canvas pixels into draw_selection; the transform
-// sub-tool (DT_TRANSFORM) wraps them in a move/scale/rotate gizmo that LOOKS identical to the
-// stickfigure transformation box but is fully separate: it transforms PIXELS (not figures),
-// exists only while draw_mode is active, and is discarded on draw-mode exit, on a switch to
-// brush/eraser, or on Ctrl+D (all routed through DiscardPixelSelection()). Shift adds to /
-// Alt subtracts from the set.
+// Draw mode's selection sub-tools — rectangle (DT_SEL_RECT), lasso (DT_SEL_LASSO), polygon
+// (DT_SEL_POLY) and magic wand (DT_WAND, MagicWandSelect()), chosen with SetDrawTool() — select
+// a set of canvas pixels into draw_selection; the transform sub-tool (DT_TRANSFORM) wraps them
+// in a move/scale/rotate gizmo that LOOKS identical to the stickfigure transformation box but is
+// fully separate: it transforms PIXELS (not figures), exists only while draw_mode is active, and
+// is discarded on draw-mode exit, on a switch to brush/eraser, or on Ctrl+D (all routed through
+// DiscardPixelSelection()). Shift adds to / Alt subtracts from the set.
 //
-// Coordinates: SceneToCanvas()/CanvasToScene() convert between the viewport-rotated canvas
-//              pixels and the scene (draw_disp/draw_disp_inv, the same transform the paint
-//              path uses), so selection math lines up with what the brush painted.
+// Coordinates: SceneToCanvas()/CanvasToScene() convert between the canvas pixels (the canvas
+//              is rotated with the stick, draw_theta) and the scene (draw_disp/draw_disp_inv,
+//              the same transform the paint path uses), so selection math lines up with what
+//              the brush painted.
 // Selection:   DrawSelPress()/DrawSelMove()/DrawSelRelease() build a QRegion and hand it to
 //              SetPixelSelection() (replace/add/subtract). PixelGizmo() is the transform about
 //              the box centre; GizmoHandles()/HitPixelHandle() give the handle geometry/hit-test.
-// Float:       the first move/scale/rotate lifts the pixels into draw_float (LiftPixelFloat(),
-//              punching a transparent hole); CommitPixelFloat() bakes them back and records one
+// Float:       a transform-tool press on a handle or inside the box lifts the pixels into
+//              draw_float (LiftPixelFloat(), punching a transparent hole); CommitPixelFloat() bakes them back and records one
 //              draw-local undo step (see the Freehand section's undo chain).
 // Rendering:   drawForeground() paints the floating pixels, the marching-ants marquee, and the
 //              gizmo — the gizmo via the SHARED DrawTransformHandles() with draw_outline=true.
@@ -2992,10 +3027,11 @@ void MyView::SetDrawTool(int t)
 }
 
 /// @details Pixel-tool mouse press. The selection tools only select: a press starts a new
-/// region gesture (rect rubber-band or lasso), replacing the selection, or adding to it with
-/// Shift / subtracting with Alt. The transform tool only transforms the existing selection: a
-/// click on a handle starts scale/rotate and a click inside the box starts a move (both lift
-/// the pixels on first drag); a click outside the box does nothing. With nothing selected, a
+/// region gesture (rect rubber-band, lasso, or a polygon built one click per vertex), replacing
+/// the selection, or adding to it with Shift / subtracting with Alt. The transform tool only
+/// transforms the existing selection: a click on a handle starts scale/rotate and a click inside
+/// the box starts a move (both lift the pixels right here, at the press); a click outside the
+/// box does nothing. With nothing selected, a
 /// click anywhere selects the whole layer (its painted pixels' bounds) and starts a move.
 void MyView::DrawSelPress(const QPointF &scene, Qt::KeyboardModifiers mods)
 {
@@ -3287,9 +3323,10 @@ void MyView::DeleteFigureVariation(int index)
 /**
  * @details Replicates the single-stick half of the Delete-key handler (keyPressEvent):
  * StickFigure::DeleteStick() plus pruning the removed sticks from total_sticks and
- * refreshing the icons. Used where the code, not the user, decides a stick must go:
- * DRAWMULTI's Esc-cancel and the "one vertex left" deletion rule. The caller has
- * already taken the undo snapshot.
+ * refreshing the icons. Used where a stick goes outside the Delete key: DRAWMULTI's
+ * Esc-cancel, a cancelled or empty DRAWTEXT prompt (DrawCmd()), the "one vertex left" rule
+ * (DeleteVertex()), and deleting a non-master stick's last variation (DeleteStickVariation()).
+ * The caller has already taken the undo snapshot.
  */
 void MyView::DeleteWholeStick(StickData *stick)
 {
@@ -4027,8 +4064,9 @@ StickData *MyView::FindPolygonVertex(const QPointF &scene_pos, int *vertex_idx, 
 }
 
 /**
- * @details Edge-proximity counterpart of FindPolygonVertex(): identifies the polygon
- * a DRAWPOLY click wants to extend, and where the new vertex slots in on that edge.
+ * @details Edge-proximity counterpart of FindPolygonVertex(): identifies the polygon or
+ * multiline (type_filter) a DRAWPOLY/DRAWMULTI click wants to extend, and where the new
+ * vertex slots in on that edge.
  */
 StickData *MyView::FindPolygonEdge(const QPointF &scene_pos, int *insert_idx, qint32 type_filter)
 {
@@ -4072,12 +4110,6 @@ StickData *MyView::IkPendingStart()
     return nullptr;
 }
 
-/**
- * @brief Forces a viewport repaint so the IK chain markers (drawForeground) refresh.
- * @details The markers are painted in drawForeground(), which runs on every viewport paint, so
- * this only matters when nothing but StickData geometry changed (e.g. a FABRIK drag). Also
- * called by the IK-properties toggle in widget.cpp.
- */
 /// @details The same test drawForeground() applies before painting a marker.
 bool MyView::FrameHasIkChain() const
 {
@@ -4090,11 +4122,17 @@ bool MyView::FrameHasIkChain() const
     return false;
 }
 
+/**
+ * @brief Repaints the overlay region so the IK chain markers (drawForeground) refresh.
+ * @details The markers are painted in drawForeground(), which runs on every viewport paint, so
+ * this only matters when nothing but StickData geometry changed (e.g. a FABRIK drag). Also
+ * called by the IK-properties toggle in widget.cpp.
+ */
 void MyView::UpdateIkOverlay()
 {
-    // the markers are drawn in drawForeground() (redrawn on every repaint of the
-    // viewport); here it is enough to force a repaint for the cases where only the
-    // data geometry changed (e.g. a FABRIK drag) without otherwise dirtying the viewport
+    // the markers are drawn in drawForeground(); here it is enough to repaint the overlay
+    // region (UpdateOverlay()) for the cases where only the data geometry changed (e.g. a
+    // FABRIK drag) without otherwise dirtying the viewport
     UpdateOverlay();
 }
 
@@ -4582,7 +4620,8 @@ StickFigure *MyView::FigureAtPoint(const QPointF &scene_pos)
  * @details Single place every selection change funnels through: highlights the
  * selected figures, keeps the layer-list rows in sync (guarded against signal
  * feedback), and creates/moves/destroys the transform handle — the thin light-blue
- * circle at the selection center every transformation pivots on.
+ * circle at the transform pivot (the masters' mean origin, SelectionPivotDefault(), or
+ * where the user moved multi_pivot) every transformation pivots on.
  */
 void MyView::UpdateMultiSelectionUI(bool recenter_pivot)
 {
@@ -4770,7 +4809,8 @@ void MyView::RemoveSelectionDecorations()
 //              /BeginSelectionRotate() snapshot the pre-gesture state (and are ALSO the press
 //              bodies of the ROTATE/SCALE tools), ApplySelectionScale()/ApplySelectionRotate()
 //              apply the drag each mouseMoveEvent(). Both pivot on SelectionPivotCurrent(), the
-//              user-movable pivot (drag its handle, or Ctrl+drag, or hold Space).
+//              user-movable pivot (drag its handle, or Ctrl+drag; holding Space drags the
+//              whole selection, pivot included).
 // Rendering:   drawForeground() draws the box via DrawTransformHandles(draw_outline=false — the
 //              outline is the selection_bbox scene item) and redraws every stick handle on top;
 //              UpdateSelectionDecorations()/RemoveSelectionDecorations() keep the scene items in
@@ -4822,7 +4862,8 @@ int MyView::HitSelectionHandle(const QPointF &scene) const
     // endpoint — handle — of a stick of the selection, do NOT grab a scale handle.
     // Let the click through to the normal stick manipulation (translate from the master,
     // rotate, etc.). It applies to EVERY handle, not just the master. The box's corners coincide
-    // with the outer endpoints, so the handle wins there; sides and knob remain for scaling.
+    // with the outer endpoints, so the handle wins there; the side handles still scale (the
+    // knob, 8, rotates and was already checked above).
     // "near" = the handle's own radius or the snap radius, whichever is larger.
     float handle_r = qMax(radius, float(handle_size) / 2.0f);
     for(StickFigure *S : SelectedFigures())
@@ -5352,7 +5393,7 @@ void MyView::ApplyBandSelection(const QList<StickFigure*> &touched)
         return;
     if(touched.count() >= 2){
         multi_selection = touched;
-        UpdateMultiSelectionUI(true); // box + pivot at the selection's centroid
+        UpdateMultiSelectionUI(true); // box + pivot at the masters' mean origin (SelectionPivotDefault())
         return;
     }
     // 0 or 1 figure: no multi-selection; the single selection (CurrentStickFigure)
@@ -5523,11 +5564,13 @@ void MyView::DeleteMultiSelection()
 
 //Leave the tool being used
 /**
- * @details Runs when a tool is left (from SetTool()). Its real job is on the DRAW*
- * tools: if a stick is half-drawn (draw_count==1) it is removed from the scene and
- * StickFigure::CancelDrawing() throws it away, so switching tools mid-draw never leaves
- * a dangling stick; leaving DRAWIMG also frees image_draw_buffer. Other tools have
- * nothing to undo and fall through.
+ * @details Runs when a tool is left (from SetTool()). Whatever the tool, it deselects all
+ * vertices, finishes an open DRAWPOLY/DRAWMULTI vertex session, clears the vertex-drag state
+ * and leaves vector mode. Per tool: on the DRAW* tools a half-drawn stick (draw_count==1) is
+ * removed from the scene and StickFigure::CancelDrawing() throws it away, so switching tools
+ * mid-draw never leaves a dangling stick; leaving DRAWIMG also frees image_draw_buffer;
+ * leaving DRAWFREEHAND exits draw mode; leaving DRAW_IK cancels a half-made chain. The
+ * other tools have no per-tool cleanup.
  */
 void MyView::ChangeTool()
 {
@@ -5802,8 +5845,9 @@ void MyView::mouseReleaseEvent(QMouseEvent *event)
  * to the model: rotate a stick/subtree (NOTOOL/CLAMP), preview the free end while drawing
  * (DRAW*, StickFigure::PreviewDrawing()), manipulate/elongate/rotate/scale the current
  * stick or figure, or transform the whole frame (MOVESCENE/ROTATESCENE/SCALESCENE). The
- * scene-wide branches use `starting_coord` as the per-step reference and rotate/scale
- * every figure about the canvas centre. Independently of the tool, a held right button
+ * scene-wide branches rotate/scale every figure about the canvas centre; MOVESCENE and
+ * ROTATESCENE use `starting_coord` as the per-step reference (reset every move), while
+ * SCALESCENE keeps it as the fixed press point and applies an absolute factor. Independently of the tool, a held right button
  * pans and a held middle button zooms, using `prev_coord` as the previous position.
  */
 void MyView::mouseMoveEvent(QMouseEvent *event)
@@ -5838,8 +5882,8 @@ void MyView::mouseMoveEvent(QMouseEvent *event)
             if(is_pressed && band_dragging)
             {
                 // selection rubber band: a rectangle or a lasso, per stickfig_lasso. A figure is in
-                // when an end of one of its sticks falls in the rectangle (intersects) or inside the
-                // lasso's polygon.
+                // when an end of one of its sticks falls inside the rectangle or the lasso's polygon
+                // (a point test: a horizontal or vertical stick is caught too).
                 QList<StickFigure*> touched;
                 if(band_is_lasso){
                     band_poly << coord;
@@ -5858,7 +5902,7 @@ void MyView::mouseMoveEvent(QMouseEvent *event)
                     selection_band->setRect(band);
                     for(StickFigure *S : my_animation->current_frame->stick_figures){
                         for(StickData *s : S->stick_list){
-                            if(band.intersects(QRectF(s->my_line.p1(), s->my_line.p2()).normalized())){
+                            if(band.contains(s->my_line.p1()) || band.contains(s->my_line.p2())){
                                 touched.append(S);
                                 break;
                             }
@@ -6247,16 +6291,14 @@ void MyView::mouseMoveEvent(QMouseEvent *event)
                 for(StickFigure * S:my_animation->current_frame->stick_figures){
                     //check it is not an empty layer
                         if( S->stick_list.count()>0 && S->master_stick){
-                        // to translate the stick toward the centre [W/2,H/2] proportionally
-                        // compute the master stick's distance from it,
-                        // multiply dx and dy by the scale factor,
-                        // use them as the translation
+                        // place the master at center - (center - origin0) * scale_amount: its
+                        // press-time offset from the centre [W/2,H/2] (origin_pos_buffer),
+                        // scaled. scale_amount is absolute (current vs press distance), so
+                        // dx/dy go from where the master is now to that target
                         float dx = 0;
                         float dy = 0;
-                        // dx and dy must be such that actual dist doesn't exceed the value of original dist
                         QLineF actual_dist_from_center(S->master_stick->my_line.p1(),center);
                         QLineF original_dist_from_center(S->origin_pos_buffer,center);
-                        // so take the difference between the original distance value (max) and the current distance modified by the scale factor, for dx and dy
                         dx = -original_dist_from_center.dx()*scale_amount+actual_dist_from_center.dx();
                         dy = -original_dist_from_center.dy()*scale_amount+actual_dist_from_center.dy();
                         S->Traslate(dx,dy);
@@ -6302,7 +6344,8 @@ void MyView::mouseMoveEvent(QMouseEvent *event)
     }
     prev_coord = coord;
     // only during a drag, and only when there is a marker to move: UpdateIkOverlay() repaints the
-    // whole viewport, which on every move of every drag also made each layer effect re-render
+    // old + new overlay bounds (UpdateOverlay()), still a repaint per mouse move, so it is skipped
+    // when nothing on the overlay can have moved
     if(is_pressed && FrameHasIkChain())
         UpdateIkOverlay();
     QGraphicsView::mouseMoveEvent(event);
@@ -6958,11 +7001,13 @@ void MyView::StoreUndo(int command){
  * gets a message back), then builds the N snapshots and hands them to
  * InsertFrames(), whose FrameBatchUndoCommand::redo() — run by `undo_stack.push()` — is
  * what actually inserts the frames. Each snapshot starts as a Clone() of the base frame, so
- * everything that cannot be interpolated (stick types, images, IK roles, layer names,
- * z-order) comes from a real frame, and only the pose of each stick is rewritten by
- * InterpolateStickData() at t = i/(N+1), plus each layer's option values by
- * InterpolateLayerOptions() (its on/off switches stay the base's) — t never reaches 0 or 1, so no generated frame
- * duplicates a keyframe.
+ * everything that cannot be interpolated (stick types, images, text, IK roles, layer names,
+ * the draw `order`) comes from a real frame. InterpolateStickData() then blends each stick
+ * at t = i/(N+1): the line, z, pen width, solid pen/brush colours, img_* scales/offset/angle
+ * offset, local/global StickXf (flips switch at t = 0.5), polygon points, vertex widths and
+ * curvatures, compatible vector shapes and morph rigs. Each layer's option values are blended
+ * by InterpolateLayerOptions() (its on/off switches stay the base's). t never reaches 0 or 1,
+ * so no generated frame duplicates a keyframe.
  */
 QString MyView::GenerateInbetweens(int start_index, int count)
 {

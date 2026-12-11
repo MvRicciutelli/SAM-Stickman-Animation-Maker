@@ -545,8 +545,9 @@ public:
     QBrush CanvasPaint(const QPointF &origin = QPointF()) const;
 
     /**
-     * @brief Enters draw mode on a FREEHAND stick: bakes its current transform into a
-     *        fresh viewport-sized canvas and starts the interactive paint session.
+     * @brief Enters draw mode on a FREEHAND stick: bakes its current appearance (local
+     *        transform included, not the global ones) into a fresh square canvas grid (side = the viewport's diagonal) and starts the
+     *        interactive paint session.
      * @param stick the FREEHAND stick to edit.
      * @param take_undo push a frame-undo snapshot first (true from the re-edit button;
      *        false right after creation, where DrawCmd already snapshotted).
@@ -934,8 +935,9 @@ public:
      * same number of sticks in each corresponding figure, and the same StickData::stick_type
      * for each corresponding stick — without that there is no pairwise correspondence to
      * interpolate. The two frames themselves are left untouched; the generated frames are
-     * inserted between them, each a copy of the CURRENT frame whose sticks are then moved
-     * to their interpolated pose (InterpolateStickData(), stickdata.h) at t = i/(N+1).
+     * inserted between them, each a copy of the CURRENT frame whose sticks are then
+     * blended (pose, z, widths, solid colours, transforms, vector shapes, morph rigs:
+     * InterpolateStickData(), stickdata.h) at t = i/(N+1).
      * The whole batch is ONE undo step: undoing removes all N frames, redoing rebuilds
      * them from the same snapshots.
      */
@@ -1158,10 +1160,10 @@ public:
 
     /**
      * @brief The transform pivot: where the handle is drawn and the origin every
-     *        multi-selection transformation (rotate/scale/flip) uses. Recentered on
-     *        the selection's centroid whenever the SELECTION changes; carried along
-     *        by translation drags; freely repositionable by dragging the handle or
-     *        holding Space (released at the mouse position).
+     *        multi-selection transformation (rotate/scale/flip) uses. Reset to the
+     *        masters' mean origin (SelectionPivotDefault()) whenever the SELECTION
+     *        changes; carried along by translation drags (Space included); freely
+     *        repositionable by dragging the handle.
      */
     QPointF multi_pivot;
 
@@ -1209,8 +1211,8 @@ public:
     void SelectInverse();
 
     /**
-     * @brief Center of the multi-selection (mean of every selected stick endpoint) —
-     *        the transform handle's position and the origin of every transformation.
+     * @brief Center of the multi-selection (mean of every selected stick endpoint).
+     *        Not the transform pivot: that starts at SelectionPivotDefault().
      */
     QPointF MultiSelectionCenter() const;
 
@@ -1234,7 +1236,7 @@ public:
     /**
      * @brief Repaints highlight, transform handle and layer-list rows.
      * @param recenter_pivot true when the SELECTION SET changed (the pivot snaps back
-     *        to the selection centroid, per spec); false after operations, which keep
+     *        to the masters' mean origin, per spec); false after operations, which keep
      *        or carry the pivot themselves.
      */
     void UpdateMultiSelectionUI(bool recenter_pivot = false);
@@ -1246,7 +1248,8 @@ public:
     void AddHandles(StickFigure*S);
 
     /**
-     * @brief Forces a viewport repaint so the IK chain markers (drawForeground) refresh.
+     * @brief Repaints the overlay region (UpdateOverlay()) so the IK chain markers
+     *        (drawForeground) refresh.
      *
      * The markers are painted in drawForeground(), which runs on every viewport paint —
      * so most edits refresh them for free. This just nudges a repaint for the cases where
@@ -1810,8 +1813,9 @@ private:
 
     /**
      * @brief Removes one stick (and its subtree) from the model, the scene and the
-     *        frame's z-order list — the Delete-key path for a stick the code (not the
-     *        user) picked: DRAWMULTI's Esc-cancel and the delete-last-vertex rule.
+     *        frame's z-order list — the Delete-key path reused by DRAWMULTI's Esc-cancel,
+     *        a cancelled DRAWTEXT prompt, the delete-last-vertex rule and deleting a
+     *        stick's last variation.
      * @param stick stick of the current figure to remove; must be non-null.
      */
     void DeleteWholeStick(StickData *stick);
