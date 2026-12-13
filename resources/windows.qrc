@@ -1,6 +1,5 @@
 <RCC>
     <qresource prefix="/">
-        <file alias="image2Avi.exe">image2Avi.exe</file>
         <file alias="LICENSES/winpthreads-COPYING.txt">../LICENSES/winpthreads-COPYING.txt</file>
         <file alias="LICENSES/MinGW-w64-runtime-COPYING.txt">../LICENSES/MinGW-w64-runtime-COPYING.txt</file>
         <file alias="LICENSES/GCC-RUNTIME-LIBRARY-EXCEPTION.txt">../LICENSES/GCC-RUNTIME-LIBRARY-EXCEPTION.txt</file>

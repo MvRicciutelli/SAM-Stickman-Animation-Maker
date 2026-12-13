@@ -599,11 +599,13 @@ th { background:var(--panel); }
 
 <h3>Export video</h3>
 <ul>
-<li>Windows: <b>Export video as MP4</b> or <b>AVI</b> works directly.</li>
+<li>Windows and Linux: <b>Export video as AVI file</b> works directly, with no FFmpeg. A dialog asks for the <b>frames per second</b>, the <b>quality</b> (1 to 100, higher is sharper and gives a bigger file), the <b>size</b> in % of the canvas (the resulting size in pixels is shown) and the <b>first</b> and <b>last</b> frame to export (all frames by default). Then choose where to save. Most video players and editors open the file; web browsers do not. A video over 4 GB cannot be saved: lower the quality or the size, or export fewer frames.</li>
+<li>Windows: <b>Export video as MP4</b> works directly.</li>
 <li><b>Export video using FFMPEG</b>: formats are MP4 (H264), AVI (MPEG-4), WMV and GIF. Set the frames per second. Click <b>Select Folder</b> to choose where to save.</li>
-<li>If SAM cannot find FFmpeg, click <b>Locate FFmpeg...</b> and pick it.</li>
-<li>Linux: all video export needs FFmpeg. Install it with your package manager.</li>
+<li>If FFmpeg is missing, click <b>Install FFmpeg...</b>. On Windows it is installed with winget, with no administrator rights. On Linux you are asked for your password. If you already have FFmpeg somewhere else, click <b>Locate FFmpeg...</b> and pick it.</li>
+<li>Linux: FFmpeg is needed for WMV, GIF and FFmpeg's MPEG-4 AVI, not for the AVI file export above. If there is no <b>Install FFmpeg...</b> button, install it with your package manager.</li>
 </ul>
+<figure><img src="images/shots/avi-export-dialog.png" alt="The Export video as AVI file dialog"><figcaption>The AVI export options.</figcaption></figure>
 
 <h2>Keyboard and mouse shortcuts</h2>
 

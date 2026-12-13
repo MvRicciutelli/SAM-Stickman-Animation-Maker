@@ -1,4 +1,5 @@
 #include "imageexport.h"
+#include "avimjpeg.h"
 #ifdef Q_OS_WIN
 #include "mfvideo.h"
 #endif
@@ -21,30 +22,40 @@ extern QGraphicsRectItem* my_rect;
  * never touch V->my_animation. Clone() is cheap here — the images inside are shared
  * copy-on-write, not copied (see CLAUDE.md "Images are shared"). The clones are never
  * attached to anything live, so wrapping them in render views steals no back-pointer.
+ * Only frame_list[first_frame..last_frame] is snapshotted (clamped to the list), and AVI
+ * renders at `scale` times the canvas size.
  */
 ImageExport::ImageExport(QObject *parent, QString path, int option,
-                         QString video_file, int video_fps)
-    // il costruttore base va chiamato esplicitamente, altrimenti il parent passato dal chiamante
-    // viene ignorato e Qt non ha modo di ripulire questo thread quando il parent viene distrutto
-    // (sicuro solo perché MyMainWindow::closeEvent aspetta che il thread finisca prima di chiudere)
+                         QString video_file, int video_fps, int jpeg_quality,
+                         qreal scale, int first_frame, int last_frame)
+    // the base constructor must be called explicitly, or the caller's parent is ignored and Qt
+    // cannot clean this thread up when the parent dies (safe only because
+    // MyMainWindow::closeEvent waits for the thread to finish before closing)
     : QThread(parent)
 {
     export_path = path;
     render_option = option;
     this->video_file = video_file;
     this->video_fps = video_fps;
+    this->jpeg_quality = jpeg_quality;
     canvas_rect = my_rect->rect();
     image_size = QSize(W, H);
     if(option == PREVIEW){
-        // l'anteprima si vede allo zoom della view: da zoomati indietro, renderizzarla alla
-        // risoluzione della tela teneva in memoria pixel che lo schermo non mostra (8 MB a
-        // frame a 1080p). Il devicePixelRatio la tiene nitida sugli schermi HiDPI.
-        // ponytail: risoluzione fissata all'avvio, zoomare DURANTE la riproduzione la sgrana
+        // the preview is seen at the view's zoom: zoomed out, rendering it at canvas resolution
+        // kept pixels in memory the screen never shows (8 MB per frame at 1080p). The
+        // devicePixelRatio keeps it sharp on HiDPI screens.
+        // ponytail: resolution fixed at start, zooming DURING playback makes it blurry
         preview_scale = qMin(1.0, qSqrt(qAbs(V->transform().determinant())) * V->devicePixelRatioF());
         image_size = QSize(qMax(1, qRound(W * preview_scale)), qMax(1, qRound(H * preview_scale)));
     }
-    for(Frame* f : V->my_animation->frame_list){
-        // con il genitore ricollegato: è da lì che la trasformazione globale di un antenato arriva
+    if(option == AVI) // RenderFrame() maps the canvas onto the whole image, whatever its size
+        image_size = QSize(qMax(1, qRound(W * scale)), qMax(1, qRound(H * scale)));
+    const QList<Frame*> &all = V->my_animation->frame_list;
+    const int first = qBound(0, first_frame, all.count());
+    const int last = (last_frame < 0) ? all.count() - 1 : qMin(last_frame, all.count() - 1);
+    for(int i = first; i <= last; i++){
+        Frame *f = all[i];
+        // with the parent links restored: that is where an ancestor's global transform comes from
         frames.append(CloneForRender(f->total_sticks));
         frame_numbers.append(f->frame_number);
         // the clones keep total_sticks' order (it breaks z ties), so a layer is a set of indices
@@ -116,15 +127,25 @@ QImage ImageExport::RenderFrame(const QList<StickData*> &sticks, const QList<Ren
  * for PREVIEW, otherwise to its own numbered file, with the frame number spliced into the
  * file name before the extension. The PNGs of the video modes are scratch files read back
  * once, so they are written at zlib level 1 (quality 80) rather than the default; the
- * user-facing image sequence (NONE) keeps the default. Then announces completion with
- * ImageExportFinished() and schedules its own destruction (deleteLater()).
+ * user-facing image sequence (NONE) keeps the default. AVI writes no image files: each
+ * frame goes straight into the .avi (MjpegAviWriter), and a failed video is deleted. Then
+ * announces completion with ImageExportFinished() and schedules its own destruction
+ * (deleteLater()).
  */
 void ImageExport::run()
 {
-    for(int i = 0; i < frames.count(); i++){
+    MjpegAviWriter avi;
+    if(render_option == AVI && !avi.Open(video_file, image_size, video_fps))
+        video_error = avi.error;
+    for(int i = 0; i < frames.count() && video_error.isEmpty(); i++){
         QImage frame = RenderFrame(frames[i], frame_layers[i]);
         if(render_option == PREVIEW){
             preview_frames.append(frame);
+            continue;
+        }
+        if(render_option == AVI){
+            if(!avi.AddFrame(frame, jpeg_quality))
+                video_error = avi.error;
             continue;
         }
         QString item_path = export_path;
@@ -141,6 +162,12 @@ void ImageExport::run()
         // the mp4 entries are hidden outside Windows (MyMainWindow's constructor)
         video_error = "mp4 export is only available on Windows";
 #endif
+    }
+    if(render_option == AVI && video_error.isEmpty() && !avi.Close())
+        video_error = avi.error;
+    if(render_option == AVI && !video_error.isEmpty()){
+        avi.Close(); // no-op when Open() failed; releases the file so it can be removed
+        QFile::remove(video_file);
     }
     emit ImageExportFinished(render_option);
     quit();

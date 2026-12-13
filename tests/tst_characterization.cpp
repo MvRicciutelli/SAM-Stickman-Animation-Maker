@@ -21,6 +21,7 @@
 #include "abrbrush.h"
 #include "brushpicker.h"
 #include "mfvideo.h"
+#include "avimjpeg.h"
 #include "imageexport.h"
 #include "updatecheck.h"
 #include "kritabundle.h"
@@ -7898,6 +7899,97 @@ private slots:
         QCOMPARE(shown.size(), QSize(qRound(W * k), qRound(H * k)));
         QVERIFY(qGray(shown.pixel(qRound(100 * k), qRound(200 * k))) < 64);
         QVERIFY(qGray(shown.pixel(qRound(600 * k), qRound(200 * k))) > 192);
+    }
+
+    /// @brief Reads the JPEG frames of an MJPEG .avi back through its idx1 index, checking the
+    ///        RIFF sizes on the way; returns no frames if the file is malformed.
+    static QList<QImage> ReadAviFrames(const QString &file, quint32 *total_frames)
+    {
+        QFile in(file);
+        if(!in.open(QIODevice::ReadOnly))
+            return {};
+        const QByteArray avi = in.readAll();
+        auto u32 = [&avi](qsizetype at){ return qFromLittleEndian<quint32>(avi.constData() + at); };
+        if(!avi.startsWith("RIFF") || avi.mid(8, 4) != "AVI " || u32(4) != quint32(avi.size() - 8))
+            return {};
+        const qsizetype avih = avi.indexOf("avih");
+        const qsizetype movi = avi.indexOf("movi");
+        const qsizetype idx1 = avi.lastIndexOf("idx1");
+        if(avih < 0 || movi < 0 || idx1 < 0 || avi.indexOf("MJPG") < 0)
+            return {};
+        *total_frames = u32(avih + 8 + 16);
+        QList<QImage> frames;
+        for(quint32 i = 0; i < u32(idx1 + 4) / 16; i++){
+            const qsizetype entry = idx1 + 8 + i * 16;
+            const qsizetype chunk = movi + u32(entry + 8);
+            if(avi.mid(chunk, 4) != "00dc" || u32(chunk + 4) != u32(entry + 12))
+                return {};
+            frames.append(QImage::fromData(avi.mid(chunk + 8, u32(chunk + 4)), "JPG"));
+        }
+        return frames;
+    }
+
+    // avimjpeg.cpp: SAM writes the AVI itself (it replaced the image2Avi.exe helper). Sizes,
+    // frame count and index must be patched in by Close(), and every chunk must be a JPEG of
+    // the video's size; odd-sized JPEGs exercise the word-alignment padding.
+    void AviWriterProducesPlayableMjpeg()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath("out.avi");
+        MjpegAviWriter writer;
+        QVERIFY2(writer.Open(file, QSize(33, 17), 12), qPrintable(writer.error));
+        for(QColor colour : {QColor(Qt::red), QColor(Qt::green), QColor(Qt::blue)}){
+            QImage frame(33, 17, QImage::Format_ARGB32_Premultiplied);
+            frame.fill(colour);
+            QVERIFY2(writer.AddFrame(frame, 90), qPrintable(writer.error));
+        }
+        QVERIFY(!writer.AddFrame(QImage(10, 10, QImage::Format_RGB32), 90)); // wrong size refused
+        QVERIFY2(writer.Close(), qPrintable(writer.error));
+
+        quint32 total = 0;
+        const QList<QImage> frames = ReadAviFrames(file, &total);
+        QCOMPARE(total, 3u);
+        QCOMPARE(frames.count(), 3);
+        for(const QImage &frame : frames)
+            QCOMPARE(frame.size(), QSize(33, 17));
+        QVERIFY(qRed(frames[0].pixel(16, 8)) > 200 && qBlue(frames[0].pixel(16, 8)) < 60);
+        QVERIFY(qBlue(frames[2].pixel(16, 8)) > 200 && qRed(frames[2].pixel(16, 8)) < 60);
+    }
+
+    // ImageExport in AVI mode renders straight into the video: only the chosen frame range,
+    // at the chosen scale, and no image files next to it.
+    void AviExportRendersTheRangeAtTheChosenScale()
+    {
+        struct Restore {
+            MyView *v; QPen pen;
+            ~Restore(){ v->my_pen = pen; }
+        } restore{view, view->my_pen};
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        AddFrame();
+        view->my_pen = QPen(Qt::black, 20);
+        DrawStick(QPointF(100, 100), QPointF(100, 300));
+        const int last = view->my_animation->frame_list.count() - 1;
+        const QString file = dir.filePath("range.avi");
+
+        ImageExport *exporter = new ImageExport(nullptr, "", AVI, file, 24, 95, 0.5, last, last);
+        QSignalSpy finished(exporter, &ImageExport::ImageExportFinished);
+        exporter->start();
+        QVERIFY(exporter->wait(30000));
+        const QString error = exporter->video_error;
+        delete exporter;
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(QDir(dir.path()).entryList(QDir::Files), QStringList{"range.avi"});
+
+        quint32 total = 0;
+        const QList<QImage> frames = ReadAviFrames(file, &total);
+        QCOMPARE(total, 1u);
+        QCOMPARE(frames.count(), 1);
+        QCOMPARE(frames[0].size(), QSize(qRound(W * 0.5), qRound(H * 0.5)));
+        QVERIFY2(qGray(frames[0].pixel(50, 100)) < 64, "the stick is missing from the scaled frame");
+        QVERIFY(qGray(frames[0].pixel(250, 100)) > 192);
     }
 
     // Un onion skin si renderizza solo sull'ingombro delle figure del suo frame, non su tutta la

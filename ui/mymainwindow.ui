@@ -336,6 +336,21 @@ QMenu::indicator:checked {
     <addaction name="actionAnimation_Options"/>
     <addaction name="actionSettings"/>
    </widget>
+   <widget class="QMenu" name="menuSelection">
+    <property name="title">
+     <string>Selection</string>
+    </property>
+    <addaction name="actionDeselect"/>
+    <addaction name="actionSelectInverse"/>
+    <addaction name="actionDeselectPixels"/>
+    <addaction name="actionSelectInversePixels"/>
+    <addaction name="actionSmoothSelection"/>
+    <addaction name="actionGrowSelection"/>
+    <addaction name="actionShrinkSelection"/>
+    <addaction name="separator"/>
+    <addaction name="actionRectangleSelection"/>
+    <addaction name="actionLassoSelection"/>
+   </widget>
    <widget class="QMenu" name="menuHelp">
     <property name="title">
      <string>Help</string>
@@ -348,6 +363,7 @@ QMenu::indicator:checked {
     <addaction name="actionTerms_and_Conditions"/>
    </widget>
    <addaction name="menufile"/>
+   <addaction name="menuSelection"/>
    <addaction name="menuHelp"/>
   </widget>
   <widget class="QStatusBar" name="statusbar"/>
@@ -439,6 +455,62 @@ QMenu::indicator:checked {
     <string>Third-party notices</string>
    </property>
   </action>
+  <action name="actionDeselect">
+   <property name="text">
+    <string>Deselect</string>
+   </property>
+  </action>
+  <action name="actionSelectInverse">
+   <property name="text">
+    <string>Select inverse</string>
+   </property>
+  </action>
+  <action name="actionDeselectPixels">
+   <property name="text">
+    <string>Deselect pixels</string>
+   </property>
+  </action>
+  <action name="actionSelectInversePixels">
+   <property name="text">
+    <string>Select inverse pixels</string>
+   </property>
+  </action>
+  <action name="actionSmoothSelection">
+   <property name="text">
+    <string>Smooth selection...</string>
+   </property>
+  </action>
+  <action name="actionGrowSelection">
+   <property name="text">
+    <string>Grow selection...</string>
+   </property>
+  </action>
+  <action name="actionShrinkSelection">
+   <property name="text">
+    <string>Shrink selection...</string>
+   </property>
+  </action>
+  <actiongroup name="selectionShapeGroup">
+   <action name="actionRectangleSelection">
+    <property name="checkable">
+     <bool>true</bool>
+    </property>
+    <property name="checked">
+     <bool>true</bool>
+    </property>
+    <property name="text">
+     <string>Rectangle selection</string>
+    </property>
+   </action>
+   <action name="actionLassoSelection">
+    <property name="checkable">
+     <bool>true</bool>
+    </property>
+    <property name="text">
+     <string>Lasso selection</string>
+    </property>
+   </action>
+  </actiongroup>
  </widget>
  <resources/>
  <connections/>

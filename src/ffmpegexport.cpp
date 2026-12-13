@@ -3,14 +3,23 @@
 
 #include "widget.h"
 
+#include <QDesktopServices>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QProcess>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QStandardPaths>
+#include <QUrl>
 #include <QVBoxLayout>
+#ifdef Q_OS_WIN
+#include <QSettings>
+#include <windows.h>
+#include <vector>
+#endif
 extern qint32 W;
 extern qint32 H;
 extern int FPS;
@@ -38,10 +47,14 @@ FfmpegExport::FfmpegExport(QWidget *parent) :
 #endif
     // ffmpeg is not shipped with the program (NOTICE.md): here the user points at their own
     // installation, which is what enables the formats other than mp4
-    locate_ffmpeg_btn = new QPushButton(tr("Locate FFmpeg..."), this);
+    locate_ffmpeg_btn = new QPushButton(this);
     ui->verticalLayout->addWidget(locate_ffmpeg_btn);
     connect(locate_ffmpeg_btn, &QPushButton::clicked, this, [this](){
-        LocateFfmpeg(this);
+        // without an ffmpeg the button offers the install; with one it changes the path
+        if(ResolveFfmpeg().isEmpty())
+            PromptForFfmpeg(this);
+        else
+            LocateFfmpeg(this);
         RefreshFfmpegAvailability(); // re-enable the formats straight away, not at the next opening
     });
     RefreshFfmpegAvailability();
@@ -181,21 +194,121 @@ void FfmpegExport::on_gifRadioBtn_clicked()
     ReplaceOutputExtension("gif");
 }
 
+#ifdef Q_OS_WIN
+/**
+ * @brief The user and system PATH as the registry holds them now.
+ * @return their folders, environment variables expanded.
+ *
+ * @details A winget install (InstallFfmpeg(), or the installer's FFmpeg task) adds ffmpeg to
+ * the PATH in the registry, but a running process keeps the PATH it was started with: SAM, and
+ * the installer that launched it, would not see the new ffmpeg until restarted.
+ */
+static QStringList RegistrySearchPath()
+{
+    QStringList dirs;
+    const QStringList keys = {"HKEY_CURRENT_USER\\Environment",
+        "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"};
+    for(const QString &key : keys){
+        const QString raw = QSettings(key, QSettings::NativeFormat).value("Path").toString();
+        std::vector<wchar_t> expanded(32767); // the documented maximum size of an environment variable
+        if(ExpandEnvironmentStringsW(reinterpret_cast<const wchar_t*>(raw.utf16()), expanded.data(), DWORD(expanded.size())))
+            dirs += QString::fromWCharArray(expanded.data()).split(';', Qt::SkipEmptyParts);
+    }
+    return dirs;
+}
+#endif
+
 /**
  * @details One reader for the remembered path, so the dialog's format enablement, the
  * export button and MyMainWindow::ImageRenderOver()'s process launch cannot disagree about
- * whether an ffmpeg is available. Outside Windows an ffmpeg on PATH counts too: that is
- * where a distribution package puts it, so most users never need "Locate FFmpeg...".
+ * whether an ffmpeg is available. An ffmpeg on PATH counts too: that is where a distribution
+ * package or winget puts it, so most users never need "Locate FFmpeg...". On Windows the PATH
+ * is also read from the registry, for an ffmpeg installed while SAM runs.
  */
 QString ResolveFfmpeg()
 {
     if(QFile::exists(FFMPEGPath))
         return FFMPEGPath;
+    QString found = QStandardPaths::findExecutable("ffmpeg");
 #ifdef Q_OS_WIN
-    return QString();
-#else
-    return QStandardPaths::findExecutable("ffmpeg");
+    if(found.isEmpty())
+        found = QStandardPaths::findExecutable("ffmpeg", RegistrySearchPath());
 #endif
+    return found;
+}
+
+/**
+ * @brief The command that installs ffmpeg with this system's package manager.
+ * @return the program (absolute path) followed by its arguments; empty when the system has
+ *         no supported package manager.
+ *
+ * @details Windows: winget, built into Windows 10 and 11. Gyan.FFmpeg.Essentials is a portable package,
+ * installed for the current user only, so no administrator rights are needed. The agreement
+ * flags matter: the process runs without a console, so a question would never be answered.
+ * Linux: the distribution's own package, through pkexec, which shows the desktop's password
+ * prompt. The first package manager found wins.
+ */
+static QStringList FfmpegInstallCommand()
+{
+#ifdef Q_OS_WIN
+    const QString winget = QStandardPaths::findExecutable("winget");
+    if(winget.isEmpty())
+        return {};
+    return {winget, "install", "--exact", "--id", "Gyan.FFmpeg.Essentials", "--source", "winget",
+            "--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity"};
+#else
+    const QString pkexec = QStandardPaths::findExecutable("pkexec");
+    if(pkexec.isEmpty())
+        return {};
+    const QList<QStringList> managers = {
+        {"apt-get", "install", "-y", "ffmpeg"},           // Debian, Ubuntu, Mint
+        {"dnf", "install", "-y", "ffmpeg-free"},          // Fedora (official repositories)
+        {"pacman", "-S", "--needed", "--noconfirm", "ffmpeg"}}; // Arch, Manjaro
+    // ponytail: no zypper, openSUSE ships ffmpeg only from Packman; that user gets the hint text
+    for(QStringList manager : managers){
+        const QString tool = QStandardPaths::findExecutable(manager.first());
+        if(tool.isEmpty())
+            continue;
+        manager.first() = tool; // pkexec wants an absolute path
+        return QStringList{pkexec} + manager;
+    }
+    return {};
+#endif
+}
+
+/**
+ * @brief Runs an ffmpeg install command and waits for it behind a busy dialog.
+ * @param parent parent of the busy dialog and of the failure message.
+ * @param command FfmpegInstallCommand()'s result.
+ *
+ * @details The event loop keeps SAM repainting while the package manager downloads. A failure
+ * is shown with the end of the command's output; pkexec's 126 (the user dismissed the password
+ * prompt) is not a failure to report.
+ */
+static void InstallFfmpeg(QWidget *parent, const QStringList &command)
+{
+    QProgressDialog busy(QObject::tr("Installing FFmpeg. This can take a few minutes..."),
+                         QString(), 0, 0, parent);
+    busy.setWindowTitle(QObject::tr("FFmpeg"));
+    busy.setWindowModality(Qt::WindowModal);
+    busy.show();
+    QProcess process;
+    process.setProcessChannelMode(QProcess::MergedChannels);
+    QEventLoop loop;
+    QObject::connect(&process, &QProcess::stateChanged, &loop, [&loop](QProcess::ProcessState state){
+        if(state == QProcess::NotRunning)
+            loop.quit();
+    });
+    process.start(command.first(), command.mid(1));
+    if(process.state() != QProcess::NotRunning)
+        loop.exec();
+    busy.close();
+    if(process.error() == QProcess::FailedToStart)
+        QMessageBox::warning(parent, QObject::tr("FFmpeg"),
+            QObject::tr("The installation could not start: %1").arg(process.errorString()));
+    else if(process.exitStatus() != QProcess::NormalExit || (process.exitCode() != 0 && process.exitCode() != 126))
+        QMessageBox::warning(parent, QObject::tr("FFmpeg"), QObject::tr("The installation failed:\n\n%1")
+            .arg(QString::fromLocal8Bit(process.readAll()).right(1500)));
 }
 
 /**
@@ -227,27 +340,48 @@ bool LocateFfmpeg(QWidget *parent)
 /**
  * @details Shared by the first-run check (Widget constructor, outside Windows), the opening
  * of the export dialog outside Windows and the Export button, so the three say the same
- * thing. The install hint names the platform's usual source; "Locate FFmpeg..." covers a
- * build that is not on PATH (a static download, a custom prefix).
+ * thing. "Install FFmpeg" runs the platform's package manager (FfmpegInstallCommand()), the
+ * one-click path; without one the prompt names the usual source instead. "Locate FFmpeg..."
+ * covers a build that is not on PATH (a static download, a custom prefix). The prompt comes
+ * back until an ffmpeg is found or the user closes it, so a failed install can be retried.
  */
 bool PromptForFfmpeg(QWidget *parent)
 {
-    if(!ResolveFfmpeg().isEmpty())
-        return true;
+    while(ResolveFfmpeg().isEmpty()){
+        const QStringList install_command = FfmpegInstallCommand();
 #ifdef Q_OS_WIN
-    const QString text = QObject::tr("wmv, avi and gif export need FFmpeg, which is not included "
-        "with SAM.\n\nDownload it from https://ffmpeg.org, or locate an ffmpeg.exe you already have.");
+        QString text = QObject::tr("wmv, avi and gif export need FFmpeg, which is not included with SAM.\n\n");
+        text += install_command.isEmpty()
+            ? QObject::tr("Download it from the FFmpeg website, then click Locate FFmpeg... and pick ffmpeg.exe.")
+            : QObject::tr("Click Install FFmpeg to download and install it now with winget "
+                          "(the gyan.dev build, for this user only, no administrator rights needed). "
+                          "Already have an ffmpeg.exe? Click Locate FFmpeg...");
 #else
-    const QString text = QObject::tr("Video export needs FFmpeg, which is not included with SAM.\n\n"
-        "Install it with your distribution's package manager (for example: sudo apt install ffmpeg), "
-        "or locate an ffmpeg executable you already have.");
+        QString text = QObject::tr("Video export needs FFmpeg, which is not included with SAM.\n\n");
+        text += install_command.isEmpty()
+            ? QObject::tr("Install it with your distribution's package manager (for example: "
+                          "sudo apt install ffmpeg), or locate an ffmpeg executable you already have.")
+            : QObject::tr("Click Install FFmpeg to install your distribution's package now "
+                          "(you will be asked for your password). "
+                          "Already have an ffmpeg executable? Click Locate FFmpeg...");
 #endif
-    QMessageBox box(QMessageBox::Warning, QObject::tr("FFmpeg not found"), text, QMessageBox::Close, parent);
-    QPushButton *locate = box.addButton(QObject::tr("Locate FFmpeg..."), QMessageBox::ActionRole);
-    box.exec();
-    if(box.clickedButton() == locate)
-        LocateFfmpeg(parent);
-    return !ResolveFfmpeg().isEmpty();
+        QMessageBox box(QMessageBox::Warning, QObject::tr("FFmpeg not found"), text, QMessageBox::Close, parent);
+        QPushButton *install = install_command.isEmpty()
+            ? box.addButton(QObject::tr("Open download page"), QMessageBox::ActionRole)
+            : box.addButton(QObject::tr("Install FFmpeg"), QMessageBox::ActionRole);
+        QPushButton *locate = box.addButton(QObject::tr("Locate FFmpeg..."), QMessageBox::ActionRole);
+        box.setDefaultButton(install);
+        box.exec();
+        if(box.clickedButton() == install && install_command.isEmpty())
+            QDesktopServices::openUrl(QUrl("https://ffmpeg.org/download.html"));
+        else if(box.clickedButton() == install)
+            InstallFfmpeg(parent, install_command);
+        else if(box.clickedButton() == locate)
+            LocateFfmpeg(parent);
+        else
+            return false;
+    }
+    return true;
 }
 
 /**
@@ -264,6 +398,7 @@ void FfmpegExport::RefreshFfmpegAvailability()
     ui->aviRadioButton->setEnabled(have_ffmpeg);
     ui->vmwRadioBtn->setEnabled(have_ffmpeg);
     ui->gifRadioBtn->setEnabled(have_ffmpeg);
+    locate_ffmpeg_btn->setText(have_ffmpeg ? tr("Locate FFmpeg...") : tr("Install FFmpeg..."));
 #ifdef Q_OS_WIN
     if(!have_ffmpeg)
         ui->mp4RadioBtn->setChecked(true);

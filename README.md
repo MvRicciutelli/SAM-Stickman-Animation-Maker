@@ -80,16 +80,20 @@ is out.
 - Imports and exports Pivot Animator `.stk` figures (Pivot 2 and Pivot 5) and Stick Nodes
   `.nodes` figures. Those formats have no gradients or textures, so exported fills become
   flat colours.
-- Exports a PNG image sequence. On Windows it also exports an MP4 or AVI video out of the box.
-- Point the export dialog at your own FFmpeg install to also get WMV and animated GIF
-  (on Linux, FFmpeg is how you export video at all: WMV, AVI and GIF, not MP4 for now).
+- Exports a PNG image sequence, and an AVI video (Motion-JPEG) out of the box on Windows and
+  Linux. On Windows it also exports an MP4 video.
+- With FFmpeg you also get WMV and animated GIF (on Linux also MPEG-4 AVI; there is no MP4
+  export on Linux for now). SAM offers to install FFmpeg in one click, or you can point the
+  export dialog at your own install.
 
 ## Requirements
 
 - Windows 10 or 11, 64-bit; or 64-bit x86 Linux with a glibc as recent as Ubuntu 22.04's.
 - FFmpeg is optional and is never bundled. On Windows it is only needed for WMV and GIF
-  export. On Linux it is needed for all video export: install it from your package
-  manager (for example `sudo apt install ffmpeg`) and SAM finds it on the `PATH`.
+  export. On Linux it is needed for the FFmpeg export formats only. SAM can install it for you
+  in one click (`winget` on Windows, your package manager on Linux), and the Windows installer
+  offers it as an option. You can also install it yourself, for example `sudo apt install ffmpeg`:
+  SAM finds it on the `PATH`.
 
 ## Installing
 

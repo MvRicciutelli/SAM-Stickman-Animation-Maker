@@ -56,7 +56,6 @@ QDir render_folder;
 QString animation_path = "";
 AnimationOptions* my_options = nullptr;
 ImageExport *exporter = nullptr;
-QString avi_export_folder;
 QStringList ffmpeg_options;
 /**
  * @details Builds the menu/window from the .ui file. `view` and `central_w` are wired up
@@ -71,10 +70,8 @@ MyMainWindow::MyMainWindow(QWidget *parent, bool headless) :
     ui->setupUi(this);
     setWindowTitle(windowTitle() + " V" APP_VERSION);
 #ifndef Q_OS_WIN
-    // both are Windows-only: AVI runs the image2Avi.exe helper (not even in this build's
-    // resources) and mp4 is encoded by Media Foundation (mfvideo.h). Video export goes
-    // through the user's ffmpeg instead (FfmpegExport).
-    ui->actionexport_as_AVI_file->setVisible(false);
+    // Windows-only: mp4 is encoded by Media Foundation (mfvideo.h). The AVI entry stays: SAM
+    // writes that file itself (avimjpeg.h). Other formats go through the user's ffmpeg.
     ui->actionExport_as_mp4->setVisible(false);
 #endif
     if(!headless) // SAM --headless (samctl): nobody to answer a prompt
@@ -485,88 +482,87 @@ void MyMainWindow::on_actionload_animation_triggered()
 }
 
 /**
- * @details AVI export, step 1: asks for the output file, (re)creates the scratch render
- * folder, empties it, then renders the image sequence into it (ExportImageSequence with
- * option AVI). When the render thread finishes, ImageRenderOver() calls ExportAvi() to
- * encode those images.
+ * @details AVI export: a modal options dialog (fps, JPEG quality, rescale, frame range;
+ * a QDialog with named widgets so samctl's `dialog`/`answer` reach it), then the output
+ * file, then ExportImageSequence() with option AVI. ImageExport::run() writes the
+ * Motion-JPEG .avi itself (avimjpeg.h) on the render thread: no helper program, no
+ * scratch images, the same on every platform.
  */
 void MyMainWindow::on_actionexport_as_AVI_file_triggered()
 {
-    // generate folder for renderings
-    avi_export_folder = QFileDialog::getSaveFileName(this,tr("Export animation as an avi file"),
+    const int frame_count = qMax(1, int(view->my_animation->frame_list.count()));
+    QDialog dialog(this);
+    dialog.setObjectName("aviExportDialog");
+    dialog.setWindowTitle(tr("Export video as AVI file"));
+    QSpinBox *fps = new QSpinBox(&dialog);
+    fps->setObjectName("aviFpsSpinBox");
+    fps->setRange(1, 120);
+    fps->setValue(qBound(1, FPS, 120));
+    QSpinBox *quality = new QSpinBox(&dialog);
+    quality->setObjectName("aviQualitySpinBox");
+    quality->setRange(1, 100);
+    quality->setValue(90);
+    quality->setToolTip(tr("JPEG quality of every frame: lower makes a smaller file"));
+    QSpinBox *scale = new QSpinBox(&dialog);
+    scale->setObjectName("aviScaleSpinBox");
+    scale->setRange(10, 400);
+    scale->setSingleStep(5);
+    scale->setSuffix(" %");
+    scale->setValue(100);
+    QLabel *size_label = new QLabel(&dialog);
+    auto show_size = [size_label](int percent){
+        size_label->setText(QString("%1 x %2 px").arg(qMax(1, qRound(W * percent / 100.0)))
+                                                 .arg(qMax(1, qRound(H * percent / 100.0))));
+    };
+    show_size(scale->value());
+    connect(scale, &QSpinBox::valueChanged, &dialog, show_size);
+    QSpinBox *first = new QSpinBox(&dialog);
+    first->setObjectName("aviFirstFrameSpinBox");
+    first->setRange(1, frame_count);
+    first->setValue(1);
+    QSpinBox *last = new QSpinBox(&dialog);
+    last->setObjectName("aviLastFrameSpinBox");
+    last->setRange(1, frame_count);
+    last->setValue(frame_count);
+    // keep first <= last whichever one the user moves
+    connect(first, &QSpinBox::valueChanged, &dialog, [last](int v){ if(last->value() < v) last->setValue(v); });
+    connect(last, &QSpinBox::valueChanged, &dialog, [first](int v){ if(first->value() > v) first->setValue(v); });
+    QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QFormLayout *form = new QFormLayout(&dialog);
+    form->addRow(tr("Frames per second"), fps);
+    form->addRow(tr("Quality"), quality);
+    form->addRow(tr("Size"), scale);
+    form->addRow(QString(), size_label);
+    form->addRow(tr("From frame"), first);
+    form->addRow(tr("To frame"), last);
+    form->addRow(buttons);
+    if(dialog.exec() != QDialog::Accepted)
+        return;
+    const QString file_name = QFileDialog::getSaveFileName(this,tr("Export animation as an avi file"),
                        my_video_export_folder.path(), "avi video file (*.avi)");
-    QString path = program_folder.path()+"/render";
-    render_folder = QDir(path);
-    if(avi_export_folder.length() == 0)
+    if(file_name.isEmpty())
         return;
-    if(render_folder.exists()){
-        qDebug("folder located");
-    }
-    else{
-        qDebug("folder created");
-        render_folder.mkpath(path);
-    }
-    render_folder.setPath(path);
-    // per ogni frame crea una scena temporanea, popolala con cloni degli sticks del progetto,
-    // renderizza la scena su una QImage tramite un painter e salva l'immagine nella cartella
-    EmptyDirectory( path);
-    QString full_path  = path+"/render.png";
-    ExportImageSequence(full_path, AVI);
-
-}
-/**
- * @details Launches the bundled image2Avi.exe helper, feeding it the render folder,
- * output path, fps and geometry over stdin, then lets it run: the process frees itself
- * when it exits, like the ffmpeg one in ImageRenderOver(). It used to waitForFinished(),
- * whose 30 s default timeout was followed by a delete that KILLED the helper mid-file on
- * any animation that took longer to encode, freezing the UI until then.
- */
-void MyMainWindow::ExportAvi(){
-    // generate folder for renderings
-    QString file_name = avi_export_folder;
-    // apri il programma avi2Image, passagli i parametri per iniziale la conversione da immagini a file video
-    // 1 in folder, 2 outfolder, 3 fps, 4 larghezza, 5 altezza, n immagini
-    QProcess *p = new QProcess(this);
-    QStringList param_list;
-    param_list<<render_folder.path()
-                    <<file_name
-                    <<"24"
-                    <<QString::number(W)
-                    <<QString::number(H)
-                    <<QString::number(view->my_animation->frame_list.count());
-    // la path in cui si trova l'eseguibile di SAM
-    QString exe_path = QCoreApplication::applicationDirPath();
-    // estrai il file exporter di avi
-    QFile::copy(":/image2Avi.exe",exe_path+"/image2Avi.exe");
-    // eseguilo
-    QObject::connect(p, &QProcess::finished, p, &QObject::deleteLater);
-    p->start(exe_path+"/image2Avi.exe");
-    if (!p->waitForStarted()){
-        QMessageBox::warning(this,"Video export failed","image2Avi could not be run: "+p->errorString());
-        delete p;
-        return;
-    }
-    for(const QString &s: param_list){
-        // la lunghezza la dà QByteArray: s.length() conta i caratteri UTF-16, non i byte, e
-        // troncava ogni percorso con lettere accentate
-        p->write(s.toUtf8());
-        p->write("\n");
-    }
+    ExportImageSequence("", AVI, file_name, fps->value(), quality->value(),
+                        scale->value() / 100.0, first->value() - 1, last->value() - 1);
 }
 /**
  * @details Spawns a background ImageExport thread that renders every frame to a numbered
- * PNG. Guards against a second concurrent export: the previous thread owns the global
- * `exporter` pointer, and overwriting it would orphan the running thread.
+ * PNG (or, for AVI, straight into the video). Guards against a second concurrent export:
+ * the previous thread owns the global `exporter` pointer, and overwriting it would orphan
+ * the running thread.
  */
-void MyMainWindow::ExportImageSequence(QString path, int option, QString video_file, int video_fps){
-    view->ExitDrawMode(); // finalizza il disegno prima di renderizzare i frame (canvas ritagliato, non quello di sessione)
-    // evita di avviare un secondo export mentre uno precedente è ancora in corso: altrimenti
-    // il puntatore globale exporter verrebbe sovrascritto e il thread precedente resterebbe orfano
+void MyMainWindow::ExportImageSequence(QString path, int option, QString video_file, int video_fps,
+                                       int jpeg_quality, qreal scale, int first_frame, int last_frame){
+    view->ExitDrawMode(); // finish the drawing before rendering the frames (cropped canvas, not the session one)
+    // refuse a second export while one is still running: the global exporter pointer would be
+    // overwritten and the previous thread orphaned
     if(exporter && exporter->isRunning()){
         QMessageBox::information(this,"Export in progress","An export is already running, please wait for it to finish.");
         return;
     }
-    exporter = new ImageExport(this,path,option,video_file,video_fps);
+    exporter = new ImageExport(this,path,option,video_file,video_fps,jpeg_quality,scale,first_frame,last_frame);
     QObject::connect(exporter,&ImageExport::ImageExportFinished,this,&MyMainWindow::ImageRenderOver);
     exporter->start();
 
@@ -752,11 +748,10 @@ void MyMainWindow::StartMediaFoundationRender(QString file, int fps){
 }
 
 /**
- * @details The direct mp4 menu entry, shaped after on_actionexport_as_AVI_file_triggered():
- * asks for the output file, (re)creates and empties the scratch render folder, then renders
- * the image sequence into it with option MFVIDEO. The encoding happens in ImageExport::run()
- * as soon as the frames exist (mfvideo.h), so unlike the AVI and ffmpeg entries nothing
- * further is dispatched from ImageRenderOver(). It uses the animation's own FPS - there is
+ * @details The direct mp4 menu entry: asks for the output file, (re)creates and empties the
+ * scratch render folder, then renders the image sequence into it with option MFVIDEO. The
+ * encoding happens in ImageExport::run() as soon as the frames exist (mfvideo.h), so unlike
+ * the ffmpeg entry nothing further is dispatched from ImageRenderOver(). It uses the animation's own FPS - there is
  * no dialog here in which to dial a different one.
  */
 void MyMainWindow::on_actionExport_as_mp4_triggered()
@@ -788,41 +783,37 @@ void MyMainWindow::AutoSave()
     on_actionsave_animation_current_triggered();
 }
 
-// se questa funzione è stata chiamata per l'auto render avi, chiama una funzione che apra il processo
-// stessa cosa se originariamente l'esportazione delle immagini dovrà invece essere usata da ffmpeg
 /**
  * @details Called when the ImageExport thread finishes. Frees the exporter and nulls
  * the global pointer BEFORE dispatching, since ExportImageSequence()'s in-progress
- * guard reads it. Then hands the rendered sequence to the AVI helper or to ffmpeg - the
- * mp4 path has already encoded itself on the render thread, so all that is left there is
+ * guard reads it. Then hands the rendered sequence to ffmpeg - the AVI and mp4 paths
+ * have already encoded themselves on the render thread, so all that is left there is
  * reporting a failure.
  */
 void MyMainWindow::ImageRenderOver(int option){
-    // il segnale è queued: può essere consegnato prima che run() sia davvero tornata, e
-    // distruggere un QThread ancora in esecuzione è UB — wait() chiude quella finestra
+    // the signal is queued: it can arrive before run() has really returned, and destroying a
+    // QThread that is still running is UB; wait() closes that window
     exporter->wait();
-    const QString video_error = exporter->video_error; // l'exporter sta per essere distrutto
+    const QString video_error = exporter->video_error; // the exporter is about to be destroyed
     delete exporter;
-    // azzeralo subito: la guardia in ExportImageSequence legge questo puntatore, e dopo la delete sarebbe pendente
+    // null it at once: ExportImageSequence's guard reads this pointer, which would dangle after the delete
     exporter = nullptr;
     switch(option){
     case NONE:
 
         break;
     case AVI:
-        ExportAvi();
-        break;
     case MFVIDEO:
-        // l'encoding e' gia' avvenuto sul thread di render (ImageExport::run())
+        // the encoding already happened on the render thread (ImageExport::run())
         if(!video_error.isEmpty())
             QMessageBox::warning(this,"Video export failed",video_error);
         break;
     case FFMPEG:{
         QProcess *p = new QProcess(this);
-        // cancella il processo solo quando ha finito, non subito dopo start(): altrimenti il
-        // deleteLater() precedente distruggeva p mentre ffmpeg stava ancora incodificando il video.
-        // Riporta anche l'errore: senza questo un codec assente o un file non scrivibile
-        // facevano fallire l'export senza un messaggio
+        // delete the process only once it has finished, not right after start(): the old
+        // deleteLater() destroyed p while ffmpeg was still encoding the video.
+        // Report the error too: without this a missing codec or an unwritable file made the
+        // export fail without a message
         QObject::connect(p, &QProcess::finished, this, [this,p](int code, QProcess::ExitStatus){
             if(code != 0)
                 QMessageBox::warning(this,"Video export failed",
@@ -858,68 +849,72 @@ void MyMainWindow::on_actionExport_as_image_sequence_triggered()
  */
 void MyMainWindow::DoConnections(){
         QObject::connect(view, &MyView::AutoSaveTrigger,this, &MyMainWindow::AutoSave);
-        // "Selection" menu, built in code (like the vertex/IK panels) instead of in the .ui:
-        // Deselect / Select inverse, their pixel twins (shown only in a freehand's draw mode),
-        // then the figure rubber band's shape as an exclusive Rectangle/Lasso pair writing
-        // MyView::stickfig_lasso.
-        QMenu *selection_menu = menuBar()->addMenu(tr("Selection"));
-        selection_menu->setObjectName("menuSelection");
-        selection_menu->addAction(tr("Deselect"), this, [this]{ view->ApplyBandSelection({}); })
-            ->setObjectName("actionDeselect");
-        selection_menu->addAction(tr("Select inverse"), this, [this]{ view->SelectInverse(); })
-            ->setObjectName("actionSelectInverse");
-        QAction *deselect_pixels = selection_menu->addAction(tr("Deselect pixels"), this,
-                                                             [this]{ view->DiscardPixelSelection(); });
-        QAction *invert_pixels = selection_menu->addAction(tr("Select inverse pixels"), this,
-                                                           [this]{ view->InvertPixelSelection(); });
-        // QInputDialog::getInt() is modal with OK/Cancel: nothing else can be clicked while it is open
-        QAction *smooth_pixels = selection_menu->addAction(tr("Smooth selection..."), this, [this]{
-            bool ok = false;
-            const int width = QInputDialog::getInt(this, tr("Smooth selection"),
-                                                   tr("Smoothing width (pixels):"), 2, 1, 200, 1, &ok);
-            if(ok)
-                view->SmoothPixelSelection(width);
-        });
-        QAction *grow_pixels = selection_menu->addAction(tr("Grow selection..."), this, [this]{
-            bool ok = false;
-            const int px = QInputDialog::getInt(this, tr("Grow selection"),
-                                                tr("Grow by (pixels):"), 1, 1, 200, 1, &ok);
-            if(ok)
-                view->GrowPixelSelection(px);
-        });
-        QAction *shrink_pixels = selection_menu->addAction(tr("Shrink selection..."), this, [this]{
-            bool ok = false;
-            const int px = QInputDialog::getInt(this, tr("Shrink selection"),
-                                                tr("Shrink by (pixels):"), 1, 1, 200, 1, &ok);
-            if(ok)
-                view->GrowPixelSelection(-px);
-        });
-        deselect_pixels->setObjectName("actionDeselectPixels");
-        invert_pixels->setObjectName("actionSelectInversePixels");
-        smooth_pixels->setObjectName("actionSmoothSelection");
-        grow_pixels->setObjectName("actionGrowSelection");
-        shrink_pixels->setObjectName("actionShrinkSelection");
-        QObject::connect(selection_menu, &QMenu::aboutToShow, this,
-                         [this, deselect_pixels, invert_pixels, smooth_pixels, grow_pixels, shrink_pixels]{
-            deselect_pixels->setVisible(view->draw_mode);
-            invert_pixels->setVisible(view->draw_mode);
-            for(QAction *a : { smooth_pixels, grow_pixels, shrink_pixels }){
-                a->setVisible(view->draw_mode);
-                a->setEnabled(!view->draw_selection.isEmpty());
-            }
-        });
-        selection_menu->addSeparator();
-        QActionGroup *band_group = new QActionGroup(selection_menu);
-        QAction *rect_action = selection_menu->addAction(tr("Rectangle selection"));
-        QAction *lasso_action = selection_menu->addAction(tr("Lasso selection"));
-        rect_action->setObjectName("actionRectangleSelection");
-        lasso_action->setObjectName("actionLassoSelection");
-        for(QAction *a : { rect_action, lasso_action }){
-            a->setCheckable(true);
-            band_group->addAction(a);
-        }
-        (view->stickfig_lasso ? lasso_action : rect_action)->setChecked(true);
-        QObject::connect(lasso_action, &QAction::toggled, this, [this](bool on){ view->stickfig_lasso = on; });
+        // the Selection menu lives in the .ui; only the band shape's starting state needs `view`
+        (view->stickfig_lasso ? ui->actionLassoSelection : ui->actionRectangleSelection)->setChecked(true);
+}
+/**
+ * @details Selection > Deselect: empties the figure/stick selection.
+ */
+void MyMainWindow::on_actionDeselect_triggered(){ view->ApplyBandSelection({}); }
+/**
+ * @details Selection > Select inverse: selects everything that was not selected.
+ */
+void MyMainWindow::on_actionSelectInverse_triggered(){ view->SelectInverse(); }
+/**
+ * @details Selection > Deselect pixels: drops the draw-mode pixel selection.
+ */
+void MyMainWindow::on_actionDeselectPixels_triggered(){ view->DiscardPixelSelection(); }
+/**
+ * @details Selection > Select inverse pixels: inverts the draw-mode pixel selection.
+ */
+void MyMainWindow::on_actionSelectInversePixels_triggered(){ view->InvertPixelSelection(); }
+/**
+ * @details Selection > Smooth selection: asks a width, then smooths the pixel selection.
+ * QInputDialog::getInt() is modal with OK/Cancel: nothing else can be clicked while it is open.
+ */
+void MyMainWindow::on_actionSmoothSelection_triggered(){
+    bool ok = false;
+    const int width = QInputDialog::getInt(this, tr("Smooth selection"),
+                                           tr("Smoothing width (pixels):"), 2, 1, 200, 1, &ok);
+    if(ok)
+        view->SmoothPixelSelection(width);
+}
+/**
+ * @details Selection > Grow selection: asks a distance, then grows the pixel selection.
+ */
+void MyMainWindow::on_actionGrowSelection_triggered(){
+    bool ok = false;
+    const int px = QInputDialog::getInt(this, tr("Grow selection"),
+                                        tr("Grow by (pixels):"), 1, 1, 200, 1, &ok);
+    if(ok)
+        view->GrowPixelSelection(px);
+}
+/**
+ * @details Selection > Shrink selection: asks a distance, then shrinks the pixel selection.
+ */
+void MyMainWindow::on_actionShrinkSelection_triggered(){
+    bool ok = false;
+    const int px = QInputDialog::getInt(this, tr("Shrink selection"),
+                                        tr("Shrink by (pixels):"), 1, 1, 200, 1, &ok);
+    if(ok)
+        view->GrowPixelSelection(-px);
+}
+/**
+ * @details The exclusive Rectangle/Lasso pair (an actiongroup in the .ui) writes
+ * MyView::stickfig_lasso through the Lasso action alone.
+ */
+void MyMainWindow::on_actionLassoSelection_toggled(bool on){ view->stickfig_lasso = on; }
+/**
+ * @details Shows the pixel entries only in a freehand's draw mode; Smooth/Grow/Shrink
+ * also need a non-empty pixel selection.
+ */
+void MyMainWindow::on_menuSelection_aboutToShow(){
+    ui->actionDeselectPixels->setVisible(view->draw_mode);
+    ui->actionSelectInversePixels->setVisible(view->draw_mode);
+    for(QAction *a : { ui->actionSmoothSelection, ui->actionGrowSelection, ui->actionShrinkSelection }){
+        a->setVisible(view->draw_mode);
+        a->setEnabled(!view->draw_selection.isEmpty());
+    }
 }
 /**
  * @details On close: first waits for any running export thread to finish (it is a child

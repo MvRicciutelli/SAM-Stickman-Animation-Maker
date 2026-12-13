@@ -9,7 +9,7 @@
 // --- What ImageExport should do, both as the render mode and as the value carried by
 // --- ImageExportFinished so MyMainWindow::ImageRenderOver() knows the next step.
 #define FFMPEG 1   ///< render an image sequence, then feed it to ffmpeg
-#define AVI 2      ///< render an image sequence, then feed it to the image2Avi.exe helper
+#define AVI 2      ///< render frames straight into a Motion-JPEG .avi (avimjpeg.h), no files in between
 #define PREVIEW 3  ///< don't write files: pre-render frames into MyView::preview_list for playback
 #define NONE 0     ///< render an image sequence and stop (plain export)
 #define MFVIDEO 4  ///< render an image sequence, then encode it to .mp4 with Windows' own encoder
@@ -22,7 +22,8 @@ extern MyView *V; ///< the single canvas instance; the source of the frames to r
  *
  * Created and started by MyMainWindow::ExportImageSequence(); on completion it emits
  * ImageExportFinished(option), which MyMainWindow::ImageRenderOver() turns into the
- * matching next step (encode to AVI/ffmpeg, or nothing). PREVIEW is the odd one out:
+ * matching next step (run ffmpeg, report a video error, or nothing). AVI and MFVIDEO encode
+ * on this thread; AVI writes no image files at all. PREVIEW is the odd one out:
  * it renders into memory (preview_frames, which MySleeper turns into pixmaps) instead
  * of to disk. The thread self-destructs (deleteLater()) once run() returns.
  *
@@ -40,20 +41,26 @@ public:
      * @param path output path template; the frame number is spliced in before the
      *        extension for each frame.
      * @param option one of NONE / FFMPEG / AVI / PREVIEW / MFVIDEO.
-     * @param video_file MFVIDEO only: destination .mp4.
-     * @param video_fps MFVIDEO only: frame rate of the encoded video.
+     * @param video_file MFVIDEO and AVI: destination video file.
+     * @param video_fps MFVIDEO and AVI: frame rate of the encoded video.
+     * @param jpeg_quality AVI only: JPEG quality of each frame, 1 to 100.
+     * @param scale AVI only: output size relative to the canvas (W x H).
+     * @param first_frame index in frame_list of the first frame to render.
+     * @param last_frame index in frame_list of the last frame to render; -1 = the last one.
      */
     explicit ImageExport(QObject *parent = nullptr, QString path = "", int option = NONE,
-                         QString video_file = "", int video_fps = 24);
+                         QString video_file = "", int video_fps = 24, int jpeg_quality = 90,
+                         qreal scale = 1, int first_frame = 0, int last_frame = -1);
 
     /**
      * @brief Frees the snapshot taken by the constructor.
      */
     ~ImageExport();
 
-    QString video_file;         ///< MFVIDEO only: destination .mp4
-    int video_fps;              ///< MFVIDEO only: frame rate of the encoded video
-    QString video_error;        ///< MFVIDEO only: empty on success, else why encoding failed
+    QString video_file;         ///< MFVIDEO and AVI: destination video file
+    int video_fps;              ///< MFVIDEO and AVI: frame rate of the encoded video
+    int jpeg_quality = 90;      ///< AVI only: JPEG quality of each frame, 1 to 100
+    QString video_error;        ///< MFVIDEO and AVI: empty on success, else why encoding failed
     QStringList rendered_files; ///< the frame images run() wrote, in playback order
     QList<QImage> preview_frames; ///< PREVIEW only: one image per frame, rendered at preview_scale
     qreal preview_scale = 1;    ///< PREVIEW only: preview_frames' size relative to the canvas

@@ -7,8 +7,8 @@ of this folder, not inside it (qmake shadow build).
 
 Layout: C++ sources and headers in `src/` (on the include path, so `<myview.h>` works),
 Designer forms in `ui/`, design documents (`REFACTOR_PLAN.md`, `STK_IMPORT_EXPORT_PLAN.md`,
-`FOREIGN_FORMATS_MANIFEST.md`) in `docs/`, and icons plus `image2Avi.exe` in `resources/`
-(that one through a qrc alias, so it is still `:/image2Avi.exe`), the `samctl` command-line client in `tools/samctl/`,
+`FOREIGN_FORMATS_MANIFEST.md`) in `docs/`, and icons in `resources/`,
+the `samctl` command-line client in `tools/samctl/`,
 the end-user manual in `manual/` (plain HTML + `images/`, opened in the browser by Help > User manual; both
 installer scripts ship it: `<app>/manual` on Windows, `share/sam/manual` on Linux). `SAM.pro`, `myres.qrc` and
 the license files stay at the root, so the root listing stays short and the README sits
@@ -224,7 +224,7 @@ void Widget::on_someBtn_clicked(){
 only through the generated `version.h` (`APP_VERSION`), never a `-D` define or a literal in a `.ui`.
 The installer is per-user on purpose. Attach the installer to the GitHub release as `SAM-Setup.exe`.
 Linux: `installer/build-appimage.sh` makes the AppImage, attached as `SAM-x86_64.AppImage`. Windows-only code
-(`mfvideo`, `image2Avi.exe` via `resources/windows.qrc`, the AVI/MP4 menu entries) stays behind `Q_OS_WIN`/`win32:`.
+(`mfvideo`, the MP4 menu entry) stays behind `Q_OS_WIN`/`win32:`. AVI export is `MjpegAviWriter` (`src/avimjpeg.*`), written on the `ImageExport` thread, on every platform.
 A non-Windows start copies `share/sam/content` into `Documents/SAM` with `SeedBundledContent()`. The script refuses to
 build when a file in `AppDir/usr/lib` or `usr/plugins` matches no line of `installer/linux/bundled-libs-covered`: explicit paths,
 never a wildcard (some Qt add-ons are GPL-only); a `source` line is an LGPL-2.1 library whose source goes into

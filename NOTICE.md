@@ -223,16 +223,25 @@ as its license requires.
 
 FFmpeg is **not bundled**, and no FFmpeg code or binary is distributed with this
 project. It is the optional, advanced half of video export: the user points the app
-at their own installation through the export dialog's "Locate FFmpeg" button (on
-Linux SAM also uses an `ffmpeg` found on the `PATH`, such as the distribution's own
-package), and SAM then runs that executable as a **subprocess** — it links no FFmpeg
+at their own installation through the export dialog's "Locate FFmpeg" button (SAM also
+uses an `ffmpeg` found on the `PATH`, such as the distribution's own package), and SAM
+then runs that executable as a **subprocess** — it links no FFmpeg
 code and shares no address space with it, so FFmpeg's licence attaches to the user's
 own executable alone and never to this project.
 
+At the user's request, SAM and its Windows installer can start the system's package
+manager (`winget` on Windows, `pkexec` with `apt-get`, `dnf` or `pacman` on Linux) to
+download FFmpeg. That copy goes from the package source to the user's machine and is not
+distributed with SAM (the winget package, `Gyan.FFmpeg.Essentials`, is the gyan.dev
+build, GPL-3.0). SAM still only runs it as a subprocess.
+
 On Windows, MP4 export does not involve FFmpeg at all (see "Windows Media Foundation"
 below), so a SAM install with no FFmpeg anywhere on the system still exports video.
-The wmv, avi and gif formats are FFmpeg's, and are disabled until one is located. On
-Linux there is no MP4 export, so all video export goes through the user's FFmpeg.
+The formats in the FFmpeg export dialog (wmv, MPEG-4 avi and gif) are FFmpeg's, and are
+disabled until one is located. The separate "Export video as AVI file" entry is SAM's own
+Motion-JPEG writer, which encodes frames with Qt's JPEG image plugin (covered by the Qt
+section above) and involves no FFmpeg on any platform. On Linux there is no MP4 export,
+so FFmpeg is needed for those other formats only.
 
 Should a build ever be shipped alongside the application, it would have to be an
 LGPL one (an `ffmpeg-*-lgpl` package: no `libx264`, `libx265` or other GPL-only

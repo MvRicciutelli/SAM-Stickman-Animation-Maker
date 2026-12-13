@@ -12,7 +12,7 @@ QT += core-private
 
 CONFIG += c++11
 
-VERSION = 0.12.0
+VERSION = 0.13.0
 # The one source of truth for the version. qmake writes it into version.h (APP_VERSION) in the
 # build directory; the window title, the About box and the update check include that header.
 # A header and not a -D define, because make does not track compiler flags: after a bump, a
@@ -61,6 +61,7 @@ SOURCES += \
     src/framedata.cpp \
     src/framepresenter.cpp \
     src/gradientdialog.cpp \
+    src/avimjpeg.cpp \
     src/imageexport.cpp \
     src/kritabundle.cpp \
     src/layeroptions.cpp \
@@ -97,6 +98,7 @@ HEADERS += \
     src/framedata.h \
     src/framepresenter.h \
     src/gradientdialog.h \
+    src/avimjpeg.h \
     src/imageexport.h \
     src/kritabundle.h \
     src/layeroptions.h \
@@ -152,8 +154,7 @@ unix:!macx:!android {
 
 RESOURCES += \
     myres.qrc
-# image2Avi.exe is a Windows helper (MyMainWindow::ExportAvi()): other builds do not carry it.
-# Each build also compiles in the license texts of the runtime libraries IT ships (MinGW on
+# Each build compiles in the license texts of the runtime libraries IT ships (MinGW on
 # Windows, the AppImage's system libraries elsewhere), shown by MyMainWindow::ShowNotices().
 win32: RESOURCES += resources/windows.qrc
 !win32: RESOURCES += resources/linux.qrc

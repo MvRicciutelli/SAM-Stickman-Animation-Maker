@@ -91,8 +91,8 @@ void EmptyDirectory(QString path);
 
 /**
  * @brief Path of the ffmpeg executable the user pointed the app at.
- * @return that path when it still exists; outside Windows, else an ffmpeg found on PATH;
- *         otherwise an empty string.
+ * @return that path when it still exists; else an ffmpeg found on PATH (on Windows also the
+ *         PATH currently in the registry); otherwise an empty string.
  *
  * ffmpeg is not shipped with SAM (see NOTICE.md) - it is the optional, advanced
  * half of video export, located by the user through FfmpegExport's "Locate FFmpeg" button.
@@ -114,8 +114,10 @@ bool LocateFfmpeg(QWidget *parent);
  * @param parent parent of the prompt and of the locate dialog.
  * @return true when ResolveFfmpeg() finds an ffmpeg afterwards (already there, or just located).
  *
- * Does nothing and returns true when an ffmpeg is already available. Otherwise shows how to
- * install it plus a "Locate FFmpeg..." button that runs LocateFfmpeg().
+ * Does nothing and returns true when an ffmpeg is already available. Otherwise offers
+ * "Install FFmpeg" (winget on Windows, pkexec + the distribution's package manager on Linux;
+ * a download page or an install hint when there is none) and "Locate FFmpeg...", which runs
+ * LocateFfmpeg(). Asks again until an ffmpeg is found or the user closes the prompt.
  */
 bool PromptForFfmpeg(QWidget *parent);
 #endif // FFMPEGEXPORT_H

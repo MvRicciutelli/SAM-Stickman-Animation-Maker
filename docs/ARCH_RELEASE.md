@@ -19,8 +19,9 @@ check removed (`version.exe` shipped MySQL credentials). While the repo is priva
 404 and the check never prompts. So a release is: bump `VERSION`, build the installer, publish a
 GitHub release tagged `v<VERSION>` with the installer attached **as `SAM-Setup.exe`** (the
 fixed-name copy `build-installer.ps1` writes next to the versioned one): README's Download button
-links to `releases/latest/download/SAM-Setup.exe`, so any other asset name breaks it. The install is **per-user on purpose** (`PrivilegesRequired=lowest`): the
-app extracts `image2Avi.exe` next to its own exe at run time, which fails under Program Files.
+links to `releases/latest/download/SAM-Setup.exe`, so any other asset name breaks it. The install is **per-user on purpose** (`PrivilegesRequired=lowest`): `{userdocs}`
+is the installing user's own Documents folder (where the bundled content is seeded), and no admin rights are needed.
+`SAM.iss` has an `[InstallDelete]` entry that removes a leftover `{app}\image2Avi.exe` (the old AVI helper) on upgrade.
 Bundled content is whatever sits in `installer/content/`, seeded into
 `Documents\SAM\` with `onlyifdoesntexist` — a user's existing `defaultLib.samlib`
 is never replaced, so new stock figures for existing users belong in a separately named
@@ -133,21 +134,53 @@ files, which are always refreshed; skips `.gitkeep`; makes copies owner-writable
 app version (marker `Documents/SAM/.content-version`), so a deleted pack stays deleted until the
 next upgrade, like a reinstall on Windows. Pinned by `BundledContentSeedsLikeTheWindowsInstaller`.
 
-**Windows-only code.** Behind `#ifdef Q_OS_WIN` and `win32:` in `SAM.pro`: the "Export video as AVI
-file" menu entry (runs the bundled `image2Avi.exe`, now in `resources/windows.qrc`, compiled only
-on win32) and the "Export video as MP4 file" entry plus the export dialog's MP4 option
-(Media Foundation, `src/mfvideo.cpp`). Linux has no mp4 export for now.
+**Windows-only code.** Behind `#ifdef Q_OS_WIN` and `win32:` in `SAM.pro`: the "Export video as MP4
+file" entry plus the export dialog's MP4 option (Media Foundation, `src/mfvideo.cpp`). Linux has no
+mp4 export for now. The AVI entry is not Windows-only (see "AVI export").
 
-**Video export on Linux.** File > "Export video using FFMPEG" offers wmv, avi (the default there)
-and gif through the user's own ffmpeg. `ResolveFfmpeg()` uses the remembered path, else an `ffmpeg`
-found on `PATH` (Linux only), so a distro ffmpeg (`sudo apt install ffmpeg`) is picked up
-automatically. "Locate FFmpeg..." accepts a file named `ffmpeg` (Windows: `ffmpeg.exe`). Without
-ffmpeg the dialog's formats and file picker are disabled. FFmpeg is still never bundled.
+**AVI export.** File > "Export video as AVI file" (Windows and Linux) is SAM's own Motion-JPEG
+writer, `MjpegAviWriter` (`src/avimjpeg.h/.cpp`: `Open`/`AddFrame`/`Close`). Each frame is a JPEG
+keyframe chunk encoded by Qt's JPEG image plugin; `Close` writes the `idx1` index and patches the
+sizes. `ImageExport` in `AVI` mode renders each frame and writes it straight into the `.avi` on the
+render thread: no PNG scratch files, no render folder. A failed video is deleted and the error is
+shown. A modal dialog (`aviExportDialog`) comes before the save-file dialog: frames per second
+(1-120, default the animation's FPS), JPEG quality (1-100, default 90), size in % (10-400, default
+100, with the resulting pixel size shown) and a first/last frame range (default all). It needs
+nothing beyond Qt's JPEG plugin (`imageformats/qjpeg.dll`, `libqjpeg.so`, both already shipped
+and covered by NOTICE.md's Qt section). AVI 1.0 caps a file at 4 GB: past that the export fails with
+a message (upgrade path: OpenDML). Files are larger than H.264, and browsers do not play AVI.
+No FFmpeg is involved, so Linux has video export out of the box.
+
+**FFmpeg (wmv, gif, MPEG-4 avi).** The AVI entry above needs no FFmpeg. File > "Export video using
+FFMPEG" offers wmv, avi (MPEG-4, the default on Linux) and gif through the user's own ffmpeg, so
+FFmpeg is needed for those formats only. `ResolveFfmpeg()` uses the remembered path, else an
+`ffmpeg` found on `PATH` on both platforms, so a distro ffmpeg (`sudo apt install ffmpeg`) is
+picked up automatically. On Windows it also reads the user and system `PATH` fresh from the
+registry, so an FFmpeg installed while SAM runs is found without a restart. "Locate FFmpeg..."
+accepts a file named `ffmpeg` (Windows: `ffmpeg.exe`). Without ffmpeg the dialog's formats and
+file picker are disabled, and the dialog's button reads "Install FFmpeg..." (it opens the prompt
+below); once one is found it reads "Locate FFmpeg...". FFmpeg is still never bundled.
 At startup outside Windows, a remembered path that no longer exists is replaced by the `PATH`
 ffmpeg and saved to `config.json`. If there is none on the first run (no `config.json` yet),
 `PromptForFfmpeg()` asks the user to install one or locate it. Later runs stay quiet. The same
-prompt runs before the export dialog opens on Linux, and on Export when ffmpeg has gone
-missing; the dialog opens only once an ffmpeg exists.
+prompt runs before the export dialog opens on Linux, on Export when ffmpeg has gone missing, and
+from the dialog's button on Windows; the dialog opens only once an ffmpeg exists.
+
+The prompt has an "Install FFmpeg" button when `FfmpegInstallCommand()` returns a command, and
+`InstallFfmpeg()` runs it behind a busy dialog. Windows: `winget install --exact --id
+Gyan.FFmpeg.Essentials --source winget --accept-source-agreements --accept-package-agreements
+--disable-interactivity`, hidden (a portable package for the current user, no admin rights).
+Linux: `pkexec` plus the first package manager found: `apt-get install -y ffmpeg`,
+`dnf install -y ffmpeg-free` or `pacman -S --needed --noconfirm ffmpeg`; the desktop asks for
+the password. openSUSE (FFmpeg only in Packman) and systems without `pkexec` get no command, and
+the prompt shows the install hint instead of the button. Windows without winget gets "Open
+download page" instead. A failed install shows the end of the command's output. The prompt then
+comes back until ffmpeg is found or the user closes it. The package manager downloads the user's
+own copy (the winget package is the gyan.dev build, GPL-3.0); SAM only runs it as a subprocess.
+The Windows installer has the same option: task `OfferFfmpegInstall` in `installer/SAM.iss`,
+checked by default, shown only when winget exists, no `ffmpeg.exe` is on `PATH` and
+`{userdocs}\SAM\config.json` does not mention an `ffmpeg.exe`. A `[Run]` entry runs the same winget
+command hidden. The installer does not report a failure: SAM offers the install again.
 
 **CI.** `.github/workflows/linux.yml` (push, PR, manual) runs on `ubuntu-22.04`, the oldest glibc
 baseline on purpose. It installs Qt 6.6.1 with `jurplel/install-qt-action`, runs the

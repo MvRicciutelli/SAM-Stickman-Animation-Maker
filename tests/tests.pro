@@ -31,6 +31,7 @@ SOURCES += \
     ../src/frame.cpp \
     ../src/framedata.cpp \
     ../src/gradientdialog.cpp \
+    ../src/avimjpeg.cpp \
     ../src/imageexport.cpp \
     ../src/kritabundle.cpp \
     ../src/layeroptions.cpp \
@@ -63,6 +64,7 @@ HEADERS += \
     ../src/stickdata.h \
     ../src/stickfiguredata.h \
     ../src/mfvideo.h \
+    ../src/avimjpeg.h \
     ../src/imageexport.h \
     ../src/kritabundle.h \
     ../src/layeroptions.h \

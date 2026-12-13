@@ -19,8 +19,8 @@ class MyMainWindow;
  * save/load a single figure (*.stck) or a whole animation (*.sam), the New/Options
  * commands, and the three video/image export paths — plus the autosave and
  * close-with-unsaved-changes handling. The heavy lifting is delegated: model edits to
- * `view`/`view->my_animation`, rendering to the ImageExport thread, encoding to the
- * bundled image2Avi.exe or to ffmpeg.
+ * `view`/`view->my_animation`, rendering and the AVI/mp4 encoding to the ImageExport
+ * thread, other formats to the user's ffmpeg.
  */
 class MyMainWindow : public QMainWindow
 {
@@ -48,25 +48,25 @@ public:
      * @brief Renders every frame to a numbered image via a background ImageExport thread.
      * @param path output path template for the image sequence.
      * @param option NONE / AVI / FFMPEG / MFVIDEO — what ImageRenderOver() does when done.
-     * @param video_file MFVIDEO only: destination .mp4.
-     * @param video_fps MFVIDEO only: frame rate of the encoded video.
+     * @param video_file MFVIDEO and AVI: destination video file.
+     * @param video_fps MFVIDEO and AVI: frame rate of the encoded video.
+     * @param jpeg_quality AVI only: JPEG quality of each frame, 1 to 100.
+     * @param scale AVI only: output size relative to the canvas.
+     * @param first_frame index in frame_list of the first frame to render.
+     * @param last_frame index in frame_list of the last frame to render; -1 = the last one.
      *
      * Refuses to start a second export while one is running. On completion
-     * ImageRenderOver() either stops (NONE) or forwards the frames to the AVI/ffmpeg path.
+     * ImageRenderOver() stops (NONE), runs ffmpeg (FFMPEG) or reports a video error.
      */
-    void ExportImageSequence(QString path, int option, QString video_file = "", int video_fps = 24);
+    void ExportImageSequence(QString path, int option, QString video_file = "", int video_fps = 24,
+                             int jpeg_quality = 90, qreal scale = 1, int first_frame = 0,
+                             int last_frame = -1);
 
     /**
      * @brief Opens the ffmpeg export options dialog (single instance) and, on accept,
      *        runs the image sequence + ffmpeg pipeline via StartFFMPEGRender().
      */
     void ExportUsingFFMPEG();
-
-    /**
-     * @brief Feeds the already-rendered image sequence to the bundled image2Avi.exe
-     *        helper to produce an .avi. Called from ImageRenderOver() for the AVI path.
-     */
-    void ExportAvi();
 public slots:
     /**
      * @brief Applies the values from the Animation Options dialog (fps, W/H, handle size,
@@ -96,8 +96,8 @@ public slots:
     void AutoSave();
 
     /**
-     * @brief Called when the ImageExport thread finishes: frees it and dispatches to the
-     *        AVI/ffmpeg encoder or stops, per the option passed to ExportImageSequence().
+     * @brief Called when the ImageExport thread finishes: frees it, then runs ffmpeg,
+     *        reports an AVI/mp4 error or stops, per the option passed to ExportImageSequence().
      * @param option NONE / AVI / FFMPEG / MFVIDEO.
      */
     void ImageRenderOver(int option);
@@ -154,6 +154,28 @@ private slots:
      * @brief Shows SAM's own license, read-only: it is accepted in the installer.
      */
     void on_actionTerms_and_Conditions_triggered();
+
+    /** @brief Selection > Deselect: clears the figure/stick selection. */
+    void on_actionDeselect_triggered();
+    /** @brief Selection > Select inverse: inverts the figure/stick selection. */
+    void on_actionSelectInverse_triggered();
+    /** @brief Selection > Deselect pixels (draw mode only). */
+    void on_actionDeselectPixels_triggered();
+    /** @brief Selection > Select inverse pixels (draw mode only). */
+    void on_actionSelectInversePixels_triggered();
+    /** @brief Selection > Smooth selection...: asks a width and smooths the pixel selection. */
+    void on_actionSmoothSelection_triggered();
+    /** @brief Selection > Grow selection...: asks a distance and grows the pixel selection. */
+    void on_actionGrowSelection_triggered();
+    /** @brief Selection > Shrink selection...: asks a distance and shrinks the pixel selection. */
+    void on_actionShrinkSelection_triggered();
+    /**
+     * @brief Selection > Lasso selection: switches the figure rubber band's shape.
+     * @param on true for lasso, false for rectangle
+     */
+    void on_actionLassoSelection_toggled(bool on);
+    /** @brief Shows/enables the pixel entries for the current draw state. */
+    void on_menuSelection_aboutToShow();
 
 private:
     Ui::MyMainWindow *ui;
