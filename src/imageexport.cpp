@@ -11,6 +11,23 @@
 extern qint32 W;
 extern qint32 H;
 extern QGraphicsRectItem* my_rect;
+
+/// @details Playback (PREVIEW) holds every preview frame in memory until it ends. This is the
+/// most bytes those frames may take together (1 GiB). The constructor lowers preview_scale
+/// through PreviewBudgetScale() so the set fits. Tests lower it (PreviewStaysUnderItsBudget)
+/// to force the scaled path.
+// ponytail: fixed 1 GiB budget; derive it from the physical RAM if big machines report blurry playback
+qint64 ImageExport::preview_budget = qint64(1) << 30;
+
+/// @details Every preview frame is held in memory until playback ends, 4 bytes a pixel: the
+/// whole set at full size is frames x w x h x 4 bytes (1.9 GiB for 240 frames of a 1080p canvas).
+/// Scaling both sides by s scales that by s^2, hence the square root.
+qreal ImageExport::PreviewBudgetScale(int frames, int w, int h, qint64 budget)
+{
+    const double full = double(frames) * w * h * 4;
+    return full <= budget ? 1.0 : qSqrt(budget / full);
+}
+
 /**
  * @details Passing the base-class parent through is deliberate: without it the caller's
  * parent is dropped and Qt can't reap this thread when the parent dies. That is only
@@ -46,13 +63,18 @@ ImageExport::ImageExport(QObject *parent, QString path, int option,
         // devicePixelRatio keeps it sharp on HiDPI screens.
         // ponytail: resolution fixed at start, zooming DURING playback makes it blurry
         preview_scale = qMin(1.0, qSqrt(qAbs(V->transform().determinant())) * V->devicePixelRatioF());
-        image_size = QSize(qMax(1, qRound(W * preview_scale)), qMax(1, qRound(H * preview_scale)));
     }
     if(option == AVI) // RenderFrame() maps the canvas onto the whole image, whatever its size
         image_size = QSize(qMax(1, qRound(W * scale)), qMax(1, qRound(H * scale)));
     const QList<Frame*> &all = V->my_animation->frame_list;
     const int first = qBound(0, first_frame, all.count());
     const int last = (last_frame < 0) ? all.count() - 1 : qMin(last_frame, all.count() - 1);
+    if(option == PREVIEW){
+        // every frame stays in memory until playback ends: a long animation at full zoom took
+        // gigabytes. Over the budget the preview gets blurrier instead, never the export
+        preview_scale = qMin(preview_scale, PreviewBudgetScale(qMax(0, last - first + 1), W, H, preview_budget));
+        image_size = QSize(qMax(1, qRound(W * preview_scale)), qMax(1, qRound(H * preview_scale)));
+    }
     for(int i = first; i <= last; i++){
         Frame *f = all[i];
         // with the parent links restored: that is where an ancestor's global transform comes from

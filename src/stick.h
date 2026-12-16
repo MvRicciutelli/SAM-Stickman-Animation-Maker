@@ -403,16 +403,13 @@ public:
 
     //-------- variables----------//
     /**
-     * @brief True while MyView::UpdateOnionSkins() is rendering ghost frames: paint()
-     *        switches to a gray pen and grayscale images. One render at a time exists
-     *        app-wide, hence static — formerly the free global `onion_render`
-     *        (stick.cpp), now scoped to the class whose paint() reads it.
-     *        ponytail: shared with the ImageExport worker thread, so an export rendering while
-     *        the UI thread draws onion skins can paint a frame grey. `static thread_local`
-     *        crashed the MinGW 11.2 test build (segfault in a brush-border render); the fix is
-     *        a per-view flag set on the onion render views instead of a static.
+     * @brief True on the throwaway views MyView::RenderOnionSkin() draws ghost frames with:
+     *        paint() switches to a gray pen and grayscale images. Per view, not static: a
+     *        static was shared with the ImageExport worker thread, so an export running while
+     *        the UI thread drew onion skins painted frames grey (`static thread_local` crashed
+     *        the MinGW 11.2 test build). Set it before the view joins a scene.
      */
-    static bool onion_render;
+    bool onion_render = false;
     /**
      * @brief The "Frozen handles" check box: when false (the default) a frozen stick's endpoint
      *        handles are hidden. App-wide UI state, not saved; read only by SyncHandleVisibility().

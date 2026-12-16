@@ -7200,10 +7200,12 @@ private slots:
         rect.pen = QPen(Qt::blue, 8);
         rect.stroke_brush.stamp = MyView::MakeRoundBrush(32, 100, 100); // punta piena, bordo netto
 
-        auto painted_pixels = [](StickData *data){
+        auto painted_pixels = [](StickData *data, bool onion = false){
             QGraphicsScene render_scene;
             render_scene.setSceneRect(0, 0, 200, 220);
-            render_scene.addItem(new StickGraphicsItem(data)); // la scena possiede la view
+            StickGraphicsItem *render_view = new StickGraphicsItem(data); // owned by the scene
+            render_view->onion_render = onion; // as MyView::RenderOnionSkin() sets it
+            render_scene.addItem(render_view);
             QImage img(200, 220, QImage::Format_ARGB32);
             img.fill(Qt::white);
             QPainter painter(&img);
@@ -7282,12 +7284,10 @@ private slots:
                                 .arg(t.name).arg(stamped).arg(traced)));
         }
 
-        // l'ONION SKIN passa di qui come tutto il resto, in grigio piatto. Lasciarlo alla penna
-        // (che è ciò che faceva l'esclusione di onion_render) metteva un contorno pieno su ogni
-        // fotogramma fantasma di uno stick che sulla tela è timbrato: un bordo solido visibile
-        // DIETRO il pennello. Il flag è static: va rimesso da un distruttore, perché una QVERIFY
-        // fallita esce subito e lo lascerebbe acceso per ogni slot successivo.
-        struct OnionGuard { ~OnionGuard(){ StickGraphicsItem::onion_render = false; } } guard;
+        // the ONION SKIN goes through here like everything else, in flat grey. Leaving it to the
+        // pen (which is what excluding onion_render did) put a solid outline on every ghost frame
+        // of a stick that is stamped on the canvas: a solid border visible BEHIND the brush.
+        // The flag is per view (the render view's), so nothing has to be reset afterwards.
         StickData ghost;
         ghost.stick_type = StickData::RECT;
         ghost.my_line = QLineF(100, 50, 100, 150);
@@ -7295,12 +7295,10 @@ private slots:
         ghost.img_w_scale = 60;
         ghost.brush = QBrush(Qt::NoBrush);
         ghost.pen = QPen(Qt::blue, 8);
-        StickGraphicsItem::onion_render = true;
-        const int ghost_traced = painted_pixels(&ghost);
+        const int ghost_traced = painted_pixels(&ghost, true);
         ghost.stroke_brush.stamp = MyView::MakeRoundBrush(32, 100, 100);
         ghost.stroke_brush.spacing = 600;
-        const int ghost_stamped = painted_pixels(&ghost);
-        StickGraphicsItem::onion_render = false;
+        const int ghost_stamped = painted_pixels(&ghost, true);
         QVERIFY2(ghost_stamped > 0, "the onion skin of a brush border painted nothing");
         QVERIFY2(ghost_stamped * 2 < ghost_traced,
                  qPrintable(QStringLiteral("the onion skin traced a solid outline under the "
@@ -13218,8 +13216,7 @@ private slots:
         QCOMPARE(view->undo_stack, other->undo);
         QCOMPARE(my_frame_widget_list->count(), 1);          // only the new animation's rows
         QCOMPARE(home->frame_rows.count(), home_frames);     // the others are parked, alive
-        QVERIFY(home_stick->view->scene() == nullptr);       // off the canvas, not deleted
-        QVERIFY(home_stick->view->stick_handle[0]->scene() == nullptr);
+        QVERIFY(home_stick->view == nullptr);                // freed with the park; the data lives on
         // this animation gets a canvas of its own size (as MyMainWindow::GetAnimationParams() does)
         W = 400; H = 300;
         my_rect->setRect(0, 0, W, H);
@@ -13243,8 +13240,9 @@ private slots:
         QCOMPARE(other->frame_rows.count(), 2);
         QCOMPARE(my_frame_widget_list->currentItem(), home_frame->linked_item);
         QCOMPARE(my_stick_figure_widget_list->count(), home_frame->stick_figures.count());
+        QVERIFY(home_stick->view != nullptr); // rebuilt for the shown frame
         QCOMPARE(home_stick->view->scene(), scene);
-        QVERIFY(other_stick->view == nullptr || other_stick->view->scene() == nullptr);
+        QVERIFY(other_stick->view == nullptr); // freed with the other tab's park
         // every stick view on the canvas is one of the shown frame's
         for (QGraphicsItem *item : scene->items())
             if (StickGraphicsItem *stick_view = dynamic_cast<StickGraphicsItem *>(item))
@@ -13388,9 +13386,11 @@ private slots:
         view->SetTool(NOTOOL);
     }
 
-    // Freeing a parked animation frees its frames, views, layer groups and history and touches
-    // nothing of the shown one; opening and freeing animations repeatedly does not grow the
-    // process (Windows: private bytes; elsewhere the Linux ASan build's leak report covers it).
+    // Freeing a parked animation frees its frames and history and touches nothing of the shown
+    // one; opening and freeing animations repeatedly does not grow the process (Windows: private
+    // bytes; elsewhere the Linux ASan build's leak report covers it). A parked animation has no
+    // views or layer groups left (ActivateDocument() freed them): only ~MyView destroys a document
+    // that still has views (the active one), covered by ViewDestructorHandlesImageStickWithoutCrash.
     void DestroyingDocumentsFreesThem()
     {
         AnimationDocument *home = view->active_document;
@@ -13406,7 +13406,7 @@ private slots:
             view->StoreUndo();
             CurrentStickFigure()->layer_options.glow.enabled = true;
             CurrentFrame()->SyncLayerEffects();
-            AddFrame(); // the first frame is left with live views: a visited frame
+            AddFrame(); // the first frame keeps its views off the canvas, until the park frees them
             DrawStick(QPointF(10, 10), QPointF(10, 60));
             return doc;
         };
@@ -13414,6 +13414,7 @@ private slots:
         QVERIFY(doc->animation->frame_list[0]->stick_figures[0]->layer_group != nullptr
                 || doc->animation->frame_list[0]->stick_figures[0]->layer_options.IsActive());
         view->ActivateDocument(home);
+        QCOMPARE(LiveViews(doc), 0); // so DestroyDocument() below frees data only
         const int items = scene->items().count();
         const int frame_rows = my_frame_widget_list->count();
         const int layer_rows = my_stick_figure_widget_list->count();
@@ -13434,9 +13435,329 @@ private slots:
             view->DestroyDocument(view->documents.last());
         }
         const qint64 grown = BenchPrivateBytes() - base;
-        // a leaked animation would keep at least its 4 MiB picture: 20 of them are 80 MiB
-        QVERIFY2(grown < 16 * 1024 * 1024, qPrintable(QString("process grew by %1 KiB").arg(grown / 1024)));
+        QWARN(qPrintable(QString("BENCH document open/close: 20 cycles: proc=%1 KB").arg(grown / 1024)));
+        // a leaked animation would keep at least its 4 MiB picture: 20 of them are 80 MiB. Measured
+        // growth is ~0, so the limit also catches a leak of ~200 KiB per animation
+        QVERIFY2(grown < 4 * 1024 * 1024, qPrintable(QString("process grew by %1 KiB").arg(grown / 1024)));
         QCOMPARE(view->documents.count(), 1);
+    }
+
+    // ---- Memory with several animations open (docs/ARCH_LIFETIME_UNDO.md) ----
+
+    // A tab of @p frames frames x @p sticks LINE sticks built as a file load builds it: frame 0
+    // drawn, the rest pasted as one block (InsertFrames() -> PopulateLiveFrame(attach=false)), so
+    // only the frame on screen has views. Active on return.
+    AnimationDocument *OpenBigDocument(int frames, int sticks)
+    {
+        AnimationDocument *doc = OpenDocument();
+        for (int i = 0; i < sticks; i++)
+            DrawStick(QPointF(20 + i * 10, 100), QPointF(20 + i * 10, 200));
+        FrameData *frame = ExtractFrameData(*CurrentFrame());
+        QList<FrameData *> snapshots;
+        for (int i = 1; i < frames; i++)
+            snapshots.append(frame->Clone());
+        delete frame;
+        view->InsertFrames(1, snapshots);
+        return doc;
+    }
+
+    static int LiveViews(const AnimationDocument *doc)
+    {
+        int views = 0;
+        for (Frame *f : doc->animation->frame_list)
+            for (StickFigure *S : f->stick_figures)
+                for (StickData *s : S->stick_list)
+                    views += s->view != nullptr;
+        return views;
+    }
+
+    // Phase 0 of the memory plan: what the views of visited frames cost, and how long parking and
+    // re-entering a big tab takes. Informational (BENCH line); it checks only the setup.
+    void BenchTabMemory()
+    {
+        AnimationDocument *home = view->active_document;
+        DocumentRestore restore{view, home};
+        AnimationDocument *doc = OpenBigDocument(200, 30);
+        QCOMPARE(view->my_animation->frame_list.count(), 200);
+        const int views_before = LiveViews(doc);
+        const qint64 before_visit = BenchPrivateBytes();
+        for (Frame *f : doc->animation->frame_list)
+            view->MoveToFrame(f);
+        const qint64 visit_bytes = BenchPrivateBytes() - before_visit;
+        const int views_visited = LiveViews(doc);
+        QCOMPARE(views_visited, 200 * 30);
+        QElapsedTimer timer;
+        timer.start();
+        view->ActivateDocument(home);
+        const double park_ms = timer.nsecsElapsed() / 1e6;
+        const int views_parked = LiveViews(doc);
+        timer.restart();
+        view->ActivateDocument(doc);
+        const double return_ms = timer.nsecsElapsed() / 1e6;
+        QWARN(qPrintable(QString("BENCH tab memory: 200 frames x 30 sticks, visiting all made %1 views: proc=+%2 KB "
+                                 "(%3 B per view); park %4 ms (views left in the parked tab: %5), return %6 ms")
+                         .arg(views_visited - views_before).arg(visit_bytes / 1024)
+                         .arg(visit_bytes / qMax(1, views_visited - views_before))
+                         .arg(park_ms, 0, 'f', 2).arg(views_parked).arg(return_ms, 0, 'f', 2)));
+    }
+
+    // A parked tab holds no stick views, the state a file load leaves (only the frame on screen has
+    // views). On return the shown frame gets them back whole: canvas, handles (a frozen stick's stay
+    // hidden), vector depth layers, layer-effect group, selection; any other frame gets them when
+    // visited, and edits and multi-frame operations over view-less frames work as after a load.
+    void ParkedDocumentReleasesItsViews()
+    {
+        AnimationDocument *home = view->active_document;
+        DocumentRestore restore{view, home};
+        AnimationDocument *doc = OpenDocument();
+        DrawStick(QPointF(50, 50), QPointF(50, 120));  // frame 0: visited, then left
+        AddFrame();
+        DrawStick(QPointF(60, 50), QPointF(60, 120));  // frame 1: visited, then left
+        AddFrame();                                    // frame 2: the one shown
+        Frame *shown = CurrentFrame();
+        StickData *line = DrawStick(QPointF(100, 100), QPointF(100, 200));
+        StickData *frozen = DrawStick(QPointF(100, 200), QPointF(150, 250));
+        frozen->frozen = true;
+        frozen->view->SyncHandleVisibility();
+        StickFigure *glowing = AddStick();
+        StickData *vector_stick = AddVectorStick(QPointF(300, 100), QPointF(300, 200),
+                                                 { SquareShape(QPointF(-0.5, 0), 1.0, QBrush(Qt::gray)) });
+        vector_stick->vector_shapes[0].depth_offset = 5;
+        vector_stick->vector_depth_enabled = true;
+        vector_stick->view->SyncShapeLayers();
+        QCOMPARE(vector_stick->view->shape_layers.count(), 1);
+        glowing->layer_options.glow.enabled = true;
+        shown->SyncLayerEffects();
+        QVERIFY(glowing->layer_group != nullptr);
+        view->my_animation->UpdateSelection(line);
+        QList<StickData *> sticks;
+        for (Frame *f : doc->animation->frame_list)
+            for (StickFigure *S : f->stick_figures)
+                sticks += S->stick_list;
+        QCOMPARE(LiveViews(doc), sticks.count()); // frames 0 and 1 keep theirs off the canvas
+
+        OpenDocument(); // parks doc
+        QCOMPARE(LiveViews(doc), 0);
+        QVERIFY(glowing->layer_group == nullptr);
+        for (QGraphicsItem *item : scene->items()) {
+            if (StickGraphicsItem *stick_view = dynamic_cast<StickGraphicsItem *>(item))
+                QVERIFY(!sticks.contains(stick_view->data));
+            QVERIFY(dynamic_cast<VectorShapeLayerItem *>(item) == nullptr); // the new tab has no vector stick
+            QVERIFY(dynamic_cast<LayerGroupItem *>(item) == nullptr);       // nor layer options
+        }
+
+        view->ActivateDocument(doc);
+        QCoreApplication::processEvents(); // MyView::QueueLayerSync() rebuilds the group
+        QCOMPARE(CurrentFrame(), shown);
+        for (StickData *s : shown->total_sticks) {
+            QVERIFY(s->view != nullptr);
+            QCOMPARE(s->view->scene(), scene);
+        }
+        QVERIFY(line->view != nullptr && frozen->view != nullptr && vector_stick->view != nullptr);
+        QCOMPARE(line->view->stick_handle[0]->scene(), scene);
+        QVERIFY(line->view->stick_handle[0]->isVisible());
+        QVERIFY(line->view->selected);
+        QCOMPARE(frozen->view->stick_handle[0]->scene(), scene);
+        QVERIFY(!frozen->view->stick_handle[0]->isVisible());
+        QCOMPARE(vector_stick->view->shape_layers.count(), 1);
+        QCOMPARE(vector_stick->view->shape_layers[0]->scene(), scene);
+        QVERIFY(glowing->layer_group != nullptr);
+        QCOMPARE(glowing->layer_group->scene(), scene);
+        QCOMPARE(my_stick_figure_widget_list->count(), shown->stick_figures.count());
+        QCOMPARE(LiveViews(doc), shown->total_sticks.count()); // only the shown frame
+
+        // a block of frames generated between two view-less frames, and undone
+        QCOMPARE(view->GenerateInbetweens(0, 2), QString());
+        QCOMPARE(doc->animation->frame_list.count(), 5);
+        view->Undo();
+        QCOMPARE(doc->animation->frame_list.count(), 3);
+        // a frame left in the parked tab gets its views back when visited
+        Frame *first = doc->animation->frame_list[0];
+        view->MoveToFrame(first);
+        for (StickData *s : first->total_sticks) {
+            QVERIFY(s->view != nullptr);
+            QCOMPARE(s->view->scene(), scene);
+        }
+        // and an edit of it is one undo step, undone and redone
+        view->StoreUndo();
+        first->stick_figures[0]->stick_list[0]->my_line.translate(10, 0);
+        view->Undo();
+        QCOMPARE(CurrentFrame()->stick_figures[0]->stick_list[0]->my_line, QLineF(50, 50, 50, 120));
+        view->Redo();
+        QCOMPARE(CurrentFrame()->stick_figures[0]->stick_list[0]->my_line, QLineF(60, 50, 60, 120));
+        view->SetTool(NOTOOL);
+    }
+
+    // Parking frees the views and re-entering builds them again: switching back and forth between
+    // two big tabs, every frame visited each time, must not grow the process (a view or a handle
+    // leaked per cycle would show at ~2 KB x 2000 views x 30 cycles).
+    void TabSwitchMemoryStaysFlat()
+    {
+        AnimationDocument *home = view->active_document;
+        DocumentRestore restore{view, home};
+        AnimationDocument *a = OpenBigDocument(100, 20);
+        AnimationDocument *b = OpenBigDocument(100, 20);
+        auto visit_all = [this]() {
+            for (Frame *f : view->my_animation->frame_list)
+                view->MoveToFrame(f);
+        };
+        for (AnimationDocument *doc : { a, b }) { // warm-up: lazily allocated caches settle first
+            view->ActivateDocument(doc);
+            visit_all();
+        }
+        const qint64 base = BenchPrivateBytes();
+        for (int i = 0; i < 30; i++) {
+            view->ActivateDocument(i % 2 == 0 ? a : b);
+            visit_all();
+        }
+        const qint64 grown = BenchPrivateBytes() - base;
+        QWARN(qPrintable(QString("BENCH tab switch: 30 switches between two 100x20 tabs, all frames visited: proc=%1 KB")
+                         .arg(grown / 1024)));
+        QVERIFY2(grown < 8 * 1024 * 1024, qPrintable(QString("process grew by %1 KiB").arg(grown / 1024)));
+    }
+
+    // A parked tab drops its onion ghosts (a cache: up to a canvas-sized pixmap per ghost) and
+    // renders the same ones again on return.
+    void ParkedDocumentDropsOnionGhosts()
+    {
+        AnimationDocument *home = view->active_document;
+        DocumentRestore restore{view, home};
+        struct Onion { ~Onion() { onion_skin_sb->setValue(0); } } onion; // runs before restore
+        AnimationDocument *doc = OpenDocument();
+        DrawStick(QPointF(100, 100), QPointF(100, 300));
+        for (int i = 1; i < 4; i++) {
+            AddFrame();
+            DrawStick(QPointF(100 + 40 * i, 100), QPointF(100 + 40 * i, 300));
+        }
+        onion_skin_sb->setValue(2);
+        view->UpdateOnionSkins(); // frame 3 shown: ghosts of frames 1 and 2
+        const QList<Frame *> frames = doc->animation->frame_list;
+        QVERIFY(!frames[1]->onion_pixmap.isNull());
+        QVERIFY(!frames[2]->onion_pixmap.isNull());
+        const QImage ghost = frames[2]->onion_pixmap.toImage();
+
+        // parks doc into a tab without frames, as File > Open does before the load: no frame is
+        // entered there, so the park itself must take the ghost items off the canvas
+        view->ActivateDocument(view->NewDocument());
+        QVERIFY(view->onion_skins.isEmpty()); // deleted, so off the canvas too
+        for (Frame *f : frames) {
+            QVERIFY(f->onion_pixmap.isNull());
+            QVERIFY(f->onion_dirty);
+        }
+
+        view->ActivateDocument(doc);
+        QVERIFY(!frames[1]->onion_pixmap.isNull());
+        QCOMPARE(frames[2]->onion_pixmap.toImage(), ghost);
+        QVERIFY(frames[0]->onion_pixmap.isNull()); // out of range
+        QCOMPARE(view->onion_skins.count(), 2);
+        for (QGraphicsPixmapItem *item : view->onion_skins)
+            QCOMPARE(item->scene(), scene);
+    }
+
+    // ImageExport::PreviewBudgetScale(): the playback previews of a long or large animation are
+    // scaled down until they all fit the budget; a set that fits keeps the full size.
+    void PreviewBudgetScaleFitsBudget()
+    {
+        const qint64 budget = qint64(1) << 30;
+        QCOMPARE(ImageExport::PreviewBudgetScale(10, 1920, 1080, budget), 1.0);
+        QCOMPARE(ImageExport::PreviewBudgetScale(0, 1920, 1080, budget), 1.0);
+        const qreal s240 = ImageExport::PreviewBudgetScale(240, 1920, 1080, budget);
+        QVERIFY(s240 < 1.0);
+        QVERIFY(240.0 * qRound(1920 * s240) * qRound(1080 * s240) * 4 <= budget * 1.01); // pixel rounding
+        QVERIFY(ImageExport::PreviewBudgetScale(600, 1920, 1080, budget) < s240);
+    }
+
+    // A playback preview over its memory budget is rendered smaller (blurrier), stays under the
+    // budget while it is held, and MySleeper::StartPlaying()'s scale-back still covers the canvas.
+    void PreviewStaysUnderItsBudget()
+    {
+        AnimationDocument *home = view->active_document;
+        DocumentRestore restore{view, home};
+        struct Restore {
+            qint64 budget = ImageExport::preview_budget;
+            QPen pen = V->my_pen;
+            ~Restore() { ImageExport::preview_budget = budget; V->my_pen = pen; }
+        } saved;
+        // bounded: a render stuck past the QVERIFY below is leaked, never waited on forever
+        // (the suite would hang) nor deleted while running (~QThread aborts)
+        struct Reap { ImageExport *e; ~Reap() { if (e->wait(5000)) delete e; } };
+        OpenDocument();
+        W = 1920; H = 1080; // this tab's canvas (DocumentRestore gives home its own back)
+        my_rect->setRect(0, 0, W, H);
+        view->setTransform(QTransform()); // 100%: without the budget, every preview is full size
+        view->my_pen = QPen(Qt::black, 20);
+        DrawStick(QPointF(960, 200), QPointF(960, 900));
+        FrameData *frame = ExtractFrameData(*CurrentFrame());
+        QList<FrameData *> snapshots;
+        for (int i = 1; i < 40; i++)
+            snapshots.append(frame->Clone());
+        delete frame;
+        view->InsertFrames(1, snapshots);
+        const qint64 budget = 64 * 1024 * 1024; // 40 full-size frames would take 316 MiB
+        ImageExport::preview_budget = budget;
+
+        const qint64 base = BenchPrivateBytes();
+        Reap preview{ new ImageExport(nullptr, "", PREVIEW) };
+        preview.e->start();
+        QVERIFY(preview.e->wait(60000));
+        const qint64 grown = BenchPrivateBytes() - base;
+        const qreal k = preview.e->preview_scale;
+        QCOMPARE(k, ImageExport::PreviewBudgetScale(40, 1920, 1080, budget));
+        QCOMPARE(preview.e->preview_frames.count(), 40);
+        qint64 held = 0;
+        for (const QImage &shown : preview.e->preview_frames)
+            held += shown.sizeInBytes();
+        QWARN(qPrintable(QString("BENCH preview: 40 frames of 1920x1080 at 100%: scale %1, held %2 KB, proc=+%3 KB")
+                         .arg(k, 0, 'f', 3).arg(held / 1024).arg(grown / 1024)));
+        QVERIFY(held <= budget * 1.01);
+        QVERIFY2(grown < budget + 16 * 1024 * 1024, qPrintable(QString("process grew by %1 KiB").arg(grown / 1024)));
+
+        const QImage last = preview.e->preview_frames.last();
+        QVERIFY(qGray(last.pixel(qRound(960 * k), qRound(550 * k))) < 64);  // the stick
+        QVERIFY(qGray(last.pixel(qRound(400 * k), qRound(550 * k))) > 192); // the background
+        QGraphicsPixmapItem shown(QPixmap::fromImage(last));
+        shown.setScale(1.0 / k);
+        QVERIFY(qAbs(shown.sceneBoundingRect().width() - W) <= 1 / k + 1);
+        QVERIFY(qAbs(shown.sceneBoundingRect().height() - H) <= 1 / k + 1);
+    }
+
+    // A frame copied right after a stick was drawn (no StoreUndo() in between, as the frame copy
+    // button or a save do) keeps every stick: the live `order` and num_of_items lag the last drawn
+    // stick until UpdateFrameOrder(), so ExtractFrameData() numbers the copies itself (the paste,
+    // undo and file reader rebuild the z-order list from them), and MyView::EnterFrame() attaches
+    // all of total_sticks.
+    void FrameCopiedRightAfterDrawingKeepsEveryStick()
+    {
+        AddFrame();
+        DrawStick(QPointF(100, 100), QPointF(100, 200));
+        DrawStick(QPointF(200, 100), QPointF(200, 200));
+        DrawStick(QPointF(300, 100), QPointF(300, 200));
+        QVERIFY(CurrentFrame()->num_of_items < CurrentFrame()->total_sticks.count()); // the lag
+        // a stick not in total_sticks yet (a TEXT stick while its text dialog runs, MyView::
+        // mousePressEvent()) is copied once, on top: it never shares slot 0 with another
+        StickData *unlisted = CurrentFrame()->total_sticks.takeLast();
+        QScopedPointer<FrameData> pending(ExtractFrameData(*CurrentFrame()));
+        CurrentFrame()->total_sticks.append(unlisted); // back before any check can return
+        QCOMPARE(pending->total_sticks.count(), 3);
+        for (int i = 0; i < pending->total_sticks.count(); i++)
+            QCOMPARE(pending->total_sticks[i]->order, i);
+        QCOMPARE(pending->total_sticks.last(), pending->stick_figures[0]->stick_list.last());
+        FrameData *copied = ExtractFrameData(*CurrentFrame());
+        QCOMPARE(copied->num_of_items, 3);
+        for (int i = 0; i < copied->total_sticks.count(); i++)
+            QCOMPARE(copied->total_sticks[i]->order, i); // what the file writer streams
+        const int paste_at = CurrentFrame()->frame_number + 1;
+        view->InsertFrames(paste_at, { copied }); // owned by the undo step
+        Frame *pasted = view->my_animation->frame_list[paste_at];
+        view->MoveToFrame(pasted);
+        const QList<StickData *> sticks = pasted->stick_figures[0]->stick_list;
+        QCOMPARE(sticks.count(), 3);
+        QCOMPARE(pasted->total_sticks.count(), 3);
+        for (StickData *s : sticks) {
+            QVERIFY(pasted->total_sticks.contains(s)); // none lost, so none doubled
+            QVERIFY(s->view != nullptr);
+            QCOMPARE(s->view->scene(), scene);
+        }
     }
 };
 

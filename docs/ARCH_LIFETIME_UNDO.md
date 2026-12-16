@@ -53,7 +53,9 @@ class existed or as a habit. Two outcomes per global:
     members of `StickFigure` (one rotate/scale gesture at a time exists
     app-wide, hence `static` rather than per-instance).
   - `onion_render` → `static` member of `StickGraphicsItem` (same
-    one-at-a-time reasoning; read by `paint()`).
+    one-at-a-time reasoning; read by `paint()`). Later made a per-view member, set only on the
+    throwaway views `MyView::RenderOnionSkin()` creates: as a static it raced with the `ImageExport`
+    worker, and an export during an onion render painted frames grey.
   - the `sliderFlags` struct → private member of `Widget`; the analogous
     per-tab drag latches (`rect_w_slider_flag`, `taper_w_slider_flag`/
     `taper_h_slider_flag`) → members of `AdvancedTab`/
@@ -363,15 +365,41 @@ Three phases, in this order:
 1. **LEAVE, while the outgoing document is still active**, so the undo pushes and the autosave that
    ending a session may cause reach it: `ExitDrawMode()`, `ExitVectorMode()`,
    `DeselectAllVertices()`, `FinishPolygonSession()`, `CancelIkDrawing()`, cancel a half-drawn
-   stick, then `UpdateFrameOrder()` and `LeaveFrame()`.
+   stick, then `LeaveFrame()`.
    - **Not `ChangeTool()`**: it frees `image_draw_buffer` while `tool` stays `DRAWIMG`, and the next
      click dereferences null.
-   - **`UpdateFrameOrder()` is needed** because `EnterFrame()` re-attaches only `num_of_items` views,
-     and `num_of_items` lags a just-drawn stick until the next `StoreUndo()` (the frame-list click
-     runs one before leaving). Without it, a stick drawn just before a tab switch was missing from
-     the canvas on return. Caught by `DocumentSwitchKeepsEachAnimation`.
+   - **There is no `UpdateFrameOrder()` here, and there must not be one.** A live stick's `order` and
+     `Frame::num_of_items` lag a just-drawn or pasted stick until the next `StoreUndo()` (which runs
+     `UpdateFrameOrder()`). A first fix called it in this phase; the root cause was fixed instead:
+     - `EnterFrame()` attaches EVERY stick of `total_sticks`. It is never gated on `num_of_items`,
+       which is now legacy (serialized only).
+     - `ExtractFrameData()` (the gateway for undo snapshots, frame copy/paste and the file writer
+       through `Frame::operator<<`) numbers each copy's `order` from its position in `total_sticks`
+       and sets the copy's `num_of_items` to the list length. On top of that list it appends any figure
+       stick not yet in the live `total_sticks` (a TEXT stick while its dialog runs, a half-drawn stick)
+       and lists a repeated entry once; such a stick kept order 0 before. Every rebuild of `total_sticks`
+       (`PopulateLiveFrame()` for paste/undo, the file reader in `framedata.cpp`) trusts `order`. Before
+       this, a frame copied or saved right after drawing doubled one stick in `total_sticks` and lost
+       another: the lost one vanished from the canvas and from exports, and after a save it stayed
+       lost on reload. This also fixed the old known issue "Paste sticks ... rebuilds `total_sticks`
+       with one stick twice and one missing".
+     - Found by the tab memory bench (pasted frames showed 5801 of 6000 views) and by
+       `DocumentSwitchKeepsEachAnimation`.
 2. **PARK** what lives in app-wide state: take the frame rows, store `W`/`H` into
-   `Animation::width`/`height`, store the view transform, centre and zoom.
+   `Animation::width`/`height`, store the view transform, centre and zoom. Then free what a hidden
+   animation does not need, back to the state a file load leaves:
+   - every stick view of every frame (`FramePresenter::DetachView()`; `~StickGraphicsItem` clears
+     `data->view`, leaves `cached_views`, and frees its shape-layer items and handles);
+   - every onion ghost (`onion_pixmap` nulled, `onion_dirty` set), and the ghost items
+     (`MyView::onion_skins`) are deleted. A tab without frames (File > Open, before the load) enters no
+     frame, so `UpdateOnionSkins()` would never clear the old tab's ghosts from the canvas.
+
+   `EnterFrame()` rebuilds both for the shown frame on return (the `AttachView` branch it already
+   had for just-loaded frames); other frames get their views when visited. The per-view state lost is
+   only `selected` (restored by `Frame::SelectStick()`), `highlight` (never read) and
+   `morph_selected` (vector/morph mode already exits on a switch). No queued callback holds a view
+   pointer (`QueueLayerSync()` and `QueueFrameIcons()` re-read the frame). **Rule: never keep a
+   `StickGraphicsItem*` or view-only state across a tab switch.**
 3. **ENTER**: swap the pointers, read `W`/`H` back from the animation, `ApplyCanvasSize()` (`my_rect`,
    `limit_rect`, scene rect), re-add the frame rows, restore the view (or `ResetView()` for a
    document never shown), `UpdateTab(TabType())` (`tab_type` is per `Animation` but the panels are
@@ -423,16 +451,74 @@ document.
 - Playback blocks switching and closing tabs.
 - The Animation options dialog is closed on a switch: it was seeded with the old `W`/`H`.
 
+### Memory
+
+Every document's data stays resident, so what a hidden tab holds matters. Numbers are from a Windows
+release build (`BENCH` lines of `tst_characterization`).
+
+**Stick views.** A `StickGraphicsItem` costs 2815 B measured (the 928 B object, its
+`QGraphicsItemPrivate` and two `QGraphicsEllipseItem` handles), against 784 B for the `StickData`.
+Every visited frame kept its views: a 200-frame x 30-stick tab with all frames visited held about
+16 MB of views. The park step frees them (phase 2 above). Parking such a tab takes 4.4 ms,
+re-entering it 0.6 ms.
+
+**Onion ghosts.** Up to `onion_skin_sb + 1` per parked tab, each up to a canvas-sized ARGB pixmap
+(8 MB at 1080p). Freed on park, re-rendered on return.
+
+**Playback previews.** Not tab-specific, but they matter more with tabs. `MySleeper` holds every
+preview frame until playback ends: frames x (W*s) x (H*s) x 4 bytes, so 1.9 GiB for 240 frames of
+1080p at 100% zoom. `ImageExport::PreviewBudgetScale(frames, w, h, budget)` lowers the preview scale
+so the set fits `ImageExport::preview_budget` (static, 1 GiB; a test lowers it). Over the budget
+playback gets blurrier; exports are unaffected. `MySleeper::StartPlaying()` does
+`setScale(1/preview_scale)`, so the preview still covers the canvas. Measured: 40 frames of
+1920x1080 at 100% with a 64 MiB budget gives scale 0.45 and 64 MB held instead of 316 MB.
+
+**Already lean before this work (unchanged):** onion ghosts limited to the onion range, per-view
+caches freed when a view leaves the canvas, layer groups dropped on frame leave, a single-layer
+FREEHAND composite shares the layer's pixels, thumbnails 50x50, previews scaled to the view zoom.
+
+**Rejected (gain vs risk):**
+- An undo memory budget or trimming: it changes the undo depth, and `QUndoStack` cannot drop its
+  oldest command after a push.
+- Views only for the shown frame in the ACTIVE tab too: a hot path (every frame switch and undo
+  restore).
+- JPEG-compressed previews: decode jitter on the playback tick.
+- Dropping the FREEHAND composites of parked tabs: the multi-layer readers would need rebuild
+  triggers.
+- Freeing thumbnails: about 10 KB each, and it costs frame-switch time.
+- Shrinking the bounded app-wide caches (onion grey 64 MiB, brush dabs 16 MiB, text layout 16 MiB,
+  `QPixmapCache`).
+
+**Leak check status:** the Windows private-bytes tests (below) plus the Debug build under gdb for
+use-after-free. The planned Linux ASan/LSan run was not done: WSL Ubuntu has no Qt installed (it
+needs Qt 6.6.1 gcc_64).
+
 ### Not done
 
 Movable tabs, Ctrl+Tab, Save All, recent files. FPS stays global. The image-offset and elongate slider
-ranges follow `W`/`H` only at startup.
+ranges follow `W`/`H` only at startup. Linux ASan/LSan leak run (no Qt in WSL).
 
 ### Tests
 
 In `tests/tst_characterization.cpp`: `DocumentSwitchKeepsEachAnimation`, `UndoFollowsActiveDocument`,
 `PasteAcrossDocuments`, and `DestroyingDocumentsFreesThem` (memory growth over 20 build/destroy
-cycles stays under 16 MiB, measured with `BenchPrivateBytes`). The `DocumentRestore` guard puts the
-original document back from a destructor, so a failing `QVERIFY` does not leave the later slots on a
-foreign document.
+cycles, measured with `BenchPrivateBytes`; it prints the growth, measured about 0-124 KB, and its
+limit went from 16 MiB to 4 MiB). The `DocumentRestore` guard puts the original document back from a
+destructor, so a failing `QVERIFY` does not leave the later slots on a foreign document.
+
+Memory and order slots:
+- `BenchTabMemory`: the Phase 0 bench. Informational, and it checks that all 6000 views appear when
+  every frame is visited.
+- `ParkedDocumentReleasesItsViews`: a parked document has no stick views, and they are back on return.
+- `TabSwitchMemoryStaysFlat`: 30 switches between two 100x20 tabs, growth under 8 MiB. It guards the
+  release/rebuild cycle against leaks; it passes without the release too.
+- `ParkedDocumentDropsOnionGhosts`: parks into a tab without frames; the old tab's onion pixmaps are
+  null and dirty and `onion_skins` is empty.
+- `PreviewBudgetScaleFitsBudget`: the pure scale computation.
+- `PreviewStaysUnderItsBudget`: a real preview render with a lowered `preview_budget`.
+- `FrameCopiedRightAfterDrawingKeepsEveryStick`: a frame copied right after drawing keeps every stick
+  (the `ExtractFrameData()` numbering); a stick missing from `total_sticks` is copied once, on top.
+
+Each new test was seen failing without its fix (counterproof), except `TabSwitchMemoryStaysFlat` and
+the pure `PreviewBudgetScaleFitsBudget`.
 

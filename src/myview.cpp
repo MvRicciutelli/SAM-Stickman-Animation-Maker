@@ -177,11 +177,12 @@ void MyView::ApplyCanvasSize()
  * 1. LEAVE, while the outgoing document is still active: ending a draw, vector, polygon or IK
  *    session, or cancelling a half-drawn stick, may push an undo step or trigger an autosave, and
  *    both must reach that document. Not ChangeTool(): it also frees image_draw_buffer while `tool`
- *    stays DRAWIMG, whose next click reads it. UpdateFrameOrder() then counts every stick for the
- *    return trip (as the frame-list click's StoreUndo() does) and LeaveFrame() takes the frame off
- *    the canvas.
+ *    stays DRAWIMG, whose next click reads it. LeaveFrame() then takes the frame off the canvas.
  * 2. PARK what lives in app-wide state: the frame rows (taken, not deleted: the frames keep their
- *    linked_item), the canvas size (globals W/H) and the view navigation.
+ *    linked_item), the canvas size (globals W/H) and the view navigation. Then free what a
+ *    hidden animation does not need, back to the state a file load leaves: every stick view
+ *    (~2 KB a stick, kept by every visited frame) and the onion ghosts (a cache, up to a
+ *    canvas-sized pixmap each).
  * 3. ENTER the incoming document: swap the pointers, give back its globals, rows and view, put
  *    the panels back on its type (UpdateTab(): tab_type is per Animation, the panels are shared),
  *    then EnterFrame() on its current frame. A document without frames (just created, the caller
@@ -203,15 +204,24 @@ void MyView::ActivateDocument(AnimationDocument *doc)
     if(my_animation->current_frame != nullptr && my_animation->CurrentFrame()->CurrentStickFigure() != nullptr
             && my_animation->CurrentFrame()->CurrentStickFigure()->draw_count == 1)
         my_animation->CurrentFrame()->CurrentStickFigure()->CancelDrawing();
-    // num_of_items lags a just-drawn stick until the next StoreUndo() (the frame-list click runs
-    // one before leaving); EnterFrame() re-attaches only that many views on return
-    if(my_animation->current_frame != nullptr && !my_animation->frame_list.isEmpty())
-        UpdateFrameOrder(my_animation->current_frame);
     LeaveFrame();
     // ---- 2. park ----
     AnimationDocument *old_doc = active_document;
     while(my_frame_widget_list->count() > 0)
         old_doc->frame_rows.append(my_frame_widget_list->takeItem(0));
+    // the parked animation goes back to the state a file load leaves: no views and no onion
+    // ghosts (EnterFrame() builds both again for the frame shown on return)
+    for(Frame *f : old_doc->animation->frame_list){
+        for(StickFigure *S : f->stick_figures)
+            for(StickData *s : S->stick_list)
+                FramePresenter::DetachView(s, scene());
+        f->onion_pixmap = QPixmap();
+        f->onion_dirty = true;
+    }
+    // the ghost items share those pixmaps: an incoming tab without frames enters no frame, so
+    // UpdateOnionSkins() would not clear them from the canvas
+    qDeleteAll(onion_skins);
+    onion_skins.clear();
     old_doc->animation->width = W;
     old_doc->animation->height = H;
     old_doc->view_xf = transform();
@@ -4894,16 +4904,12 @@ void MyView::UpdateSelectionDecorations(bool recenter_pivot)
  */
 void MyView::RemoveSelectionDecorations()
 {
-    if(multi_handle != nullptr){
-        scene()->removeItem(multi_handle);
-        delete multi_handle;
-        multi_handle = nullptr;
-    }
-    if(selection_bbox != nullptr){
-        scene()->removeItem(selection_bbox);
-        delete selection_bbox;
-        selection_bbox = nullptr;
-    }
+    // delete alone takes an item off its scene; SceneRemover() (undo restore, load) may already
+    // have, and a removeItem() then only warned
+    delete multi_handle;
+    multi_handle = nullptr;
+    delete selection_bbox;
+    selection_bbox = nullptr;
     // redraw the foreground: erases the handles/master overlay of the selection just
     // removed (see UpdateSelectionDecorations for the reason for the explicit repaint).
     if(viewport()) viewport()->update();
@@ -6621,12 +6627,11 @@ void MyView::EnterFrame(Frame *frame){
     // make sure every stick of the new frame has a view BEFORE AddHandles() below:
     // a frame just loaded from file (attach_to_scene=false) doesn't have one yet, a frame
     // visited before does, it only needs re-attaching to the scene
-    // num_of_items is serialized as an independent field: on an inconsistent file it may
-    // exceed the real list, and total_sticks[j] would read out of bounds
-    int attachable = qMin(frame->num_of_items, (int)frame->total_sticks.count());
-    for(int j = 0;j<attachable;j++)
+    // every stick, not num_of_items of them: that count lags a just-drawn stick until the next
+    // StoreUndo() (UpdateFrameOrder()), and a frame copied or saved in between carried the stale
+    // count, so its last stick never came back on the canvas
+    for(StickData *s : frame->total_sticks)
     {
-        StickData *s = frame->total_sticks[j];
         if(s->view)
             current_scene->addItem(s->view);
         else
@@ -6782,11 +6787,9 @@ void MyView::paintEvent(QPaintEvent *event)
  * their cache.
  */
 void MyView::UpdateOnionSkins(){
-    // empty the old image buffers (present in the scene) stored in the previous for loop
-    for(QGraphicsPixmapItem* P:onion_skins){
-        scene()->removeItem(P);
-        delete P;
-    }
+    // empty the old image buffers stored in the previous for loop: delete takes each off the
+    // scene, if SceneRemover() has not already
+    qDeleteAll(onion_skins);
     onion_skins.clear();
     if(onion_skin_sb->value()==0 || my_animation->current_frame->frame_number == 0)
         return;
@@ -6837,12 +6840,14 @@ void MyView::UpdateOnionSkins(){
  * reads data->view).
  */
 void MyView::RenderOnionSkin(Frame *frame){
-    StickGraphicsItem::onion_render = true; // grey pen, grayscale images
     QGraphicsScene render_scene; // dummy scene to render the onion skin on
     render_scene.setSceneRect(scene()->sceneRect());
     QList<StickData*> render_clones = CloneForRender(frame->total_sticks);
-    for(StickData *clone : render_clones)
-        render_scene.addItem(new StickGraphicsItem(clone));
+    for(StickData *clone : render_clones){
+        StickGraphicsItem *ghost_view = new StickGraphicsItem(clone);
+        ghost_view->onion_render = true; // grey pen, grayscale images; set before it joins a scene
+        render_scene.addItem(ghost_view);
+    }
     frame->onion_pixmap = QPixmap();
     QRect bounds = render_scene.itemsBoundingRect().intersected(render_scene.sceneRect()).toAlignedRect();
     if(!bounds.isEmpty()){
@@ -6860,7 +6865,6 @@ void MyView::RenderOnionSkin(Frame *frame){
     frame->onion_dirty = false;
     render_scene.clear(); // destroy the rendering views BEFORE freeing the cloned data
     qDeleteAll(render_clones);
-    StickGraphicsItem::onion_render = false;
 }
 /**
  * @brief Single QUndoCommand shape covering every undoable edit (REFACTOR_PLAN.md
@@ -7253,8 +7257,11 @@ void MyView::RemoveHandles(StickFigure *S)
     for(StickData*s:S->stick_list)
     {
         if(!s->view) continue;
-        scene()->removeItem(s->view->stick_handle[0]);
-        scene()->removeItem(s->view->stick_handle[1]);
+        // a handle may be off the scene already (SceneRemover() on an undo restore, or a view
+        // PopulateLiveFrame() attached without handles): removeItem() would only warn
+        for(QGraphicsEllipseItem *handle : s->view->stick_handle)
+            if(handle->scene() == scene())
+                scene()->removeItem(handle);
     }
 }
 // clears the undo/redo history, to be called when a new file is loaded

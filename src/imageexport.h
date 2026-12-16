@@ -64,6 +64,18 @@ public:
     QStringList rendered_files; ///< the frame images run() wrote, in playback order
     QList<QImage> preview_frames; ///< PREVIEW only: one image per frame, rendered at preview_scale
     qreal preview_scale = 1;    ///< PREVIEW only: preview_frames' size relative to the canvas
+    /// PREVIEW only: the most bytes all preview_frames may take together (1 GiB); a test lowers it
+    static qint64 preview_budget;
+
+    /**
+     * @brief The largest scale at which @p frames previews of @p w x @p h ARGB pixels fit @p budget.
+     * @param frames number of frames to render.
+     * @param w canvas width in pixels.
+     * @param h canvas height in pixels.
+     * @param budget bytes the previews may take together.
+     * @return 1 when they fit at full size, else the scale (0..1) that makes them fit.
+     */
+    static qreal PreviewBudgetScale(int frames, int w, int h, qint64 budget);
 signals:
     /**
      * @brief Emitted from run() when rendering ends; carries the mode so the receiver

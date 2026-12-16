@@ -94,9 +94,10 @@ void Widget::on_someBtn_clicked(){
   size in `Animation::width/height` and its frame rows in `frame_rows`. Save only the active document (`operator<<`
   writes `W`/`H`).
 - Leaving a document ends every session first (draw, vector, polygon, IK, half-drawn stick) while it is still
-  active, never through `ChangeTool()` (frees `image_draw_buffer` while `tool` stays DRAWIMG), and runs
-  `UpdateFrameOrder()` (as the frame-list click's `StoreUndo()` does): `EnterFrame()` re-attaches only
-  `num_of_items` views, which lags a just-drawn stick.
+  active, never through `ChangeTool()` (frees `image_draw_buffer` while `tool` stays DRAWIMG).
+- A parked document is in the state a file load leaves: no stick views and no onion ghosts (`ActivateDocument()`
+  frees them, and deletes the ghost items `onion_skins` too; `EnterFrame()` rebuilds the shown frame's). Never keep a `StickGraphicsItem*` or a view-only state
+  across a tab switch.
 - Free an inactive document only through `DestroyDocument()`, never `DeleteFrame()`/`ClearAnimation()` (they clear
   the shared scene and lists). It disconnects the stack before deleting it (`~QUndoStack` emits `indexChanged`).
 - Widgets follow `MyView::UndoIndexChanged`, never a stack directly (the stack changes under them).
@@ -230,7 +231,9 @@ void Widget::on_someBtn_clicked(){
 - `CachedMaskedShape()` (`masked_cache`) compares the whole `vector_shapes` list BY VALUE through `VectorShape`/`VectorNode`/`BrushStroke::operator==`: a field added to any of them must be added to its `operator==`, or a masked shape keeps a stale image.
 - `SyncCacheMode()` sets `DeviceCoordinateCache` on TEXT/MULTILINE/VECTOR/brush-bordered sticks that are top-level on the canvas and not being edited or in a rotated view. `CheckCachedViews()` (top of `MyView::paintEvent()`) purges a cache whose `PaintState` changed without `update()`: a new input of `paint()` that a call site changes without `update()`/`Refresh()` must be added to `PaintState`.
 - The mask caches (`masked_layer_cache`, vector `masked_cache`) drop entries whose index is past the list end or whose shape/layer is no longer masked (`DropCacheEntriesFrom()`).
-- Per-view caches (masked images, text layout, multiline paths) are freed in `itemChange()` when the view leaves its scene: views of visited frames stay alive off-scene.
+- Per-view caches (masked images, text layout, multiline paths) are freed in `itemChange()` when the view leaves its scene: views of visited frames stay alive off-scene (in the active tab only: parking a tab frees them).
+- A live stick's `order` and `Frame::num_of_items` lag a just-drawn or pasted stick until the next `StoreUndo()` (`UpdateFrameOrder()`). So `EnterFrame()` attaches EVERY stick of `total_sticks` (never gate on `num_of_items`), and `ExtractFrameData()` (snapshots, copy, the file writer) numbers each copy's `order` from its position (a figure stick not yet in `total_sticks`, e.g. TEXT during its dialog, is appended on top): every rebuild of `total_sticks` (`PopulateLiveFrame()`, the reader) trusts `order`.
+- Playback previews are all held until playback ends: `ImageExport::PreviewBudgetScale()` shrinks them to fit `ImageExport::preview_budget` (1 GiB). Never add a per-frame buffer to playback without counting it there.
 - Per-mouse-move repaints of the foreground go through `UpdateOverlay()`, never `viewport()->update()` (a full repaint re-renders every `LayerEffect`). A new `drawForeground()` overlay must add its geometry to `OverlayBounds()`.
 - `MoveToFrame()` does not call `Frame::Refresh(0)`; thumbnails come from the queued `QueueFrameIcons()`. `PaintStrokeSegment()` repaints only the dabs' dirty rect and never calls `Refresh()`. `taper_key` must list every input of the TAPER outline.
 
@@ -347,10 +350,8 @@ release/tst_characterization.exe
 - `.stk`/`.nodes` export a vector stick as a plain segment.
 - Layer/frame thumbnails and onion skins ignore layer options; a drag inside a layer with effects, and zoom, recompose the layer per change (idle repaints and scroll are cached), bounded by the viewport size; "Fast move" avoids it during drags. Zoomed in, a stick wholly outside the viewport is culled, so its shadow/glow does not reach into the viewport edge; scrolling over a layer larger than the viewport shows the new strip without effects for one repaint. A group's BSP rect stays stale while it is on screen, so a partial repaint can miss it where the layer moved to.
 
-- `StickGraphicsItem::onion_render` is a static shared with the `ImageExport` worker thread: an export running while onion skins render can paint a frame grey. `static thread_local` segfaulted the MinGW 11.2 test build; fix = a per-view flag on the onion render views.
 - Measured perf follow-ups not done: `UpdateBr()` mode 1 unions old+new rect so a bounding rect grows during a drag (and vector pen hover); parallel PREVIEW render in `ImageExport`. `QGraphicsScene::NoIndex` on the throwaway render scenes was measured at 6.6% and not applied.
 - A jittered brush border on a cached stick (`SyncCacheMode()`) re-randomizes only when re-rendered, not on every repaint.
-- "Paste sticks" (`MyView::PasteStickBranch()` / `GraftStickBranch()`) gives the pasted clones the source sticks' `order` and does not call `UpdateFrameOrder()`; a snapshot of that frame taken before the next `StoreUndo()` (frame copy via `ExtractFrameData()`) rebuilds `total_sticks` with one stick twice and one missing (found by `MorphRigMemorySafety`; the test walks `stick_list` instead). Not fixed: outside the morph change.
 
 ## Tooling
 

@@ -14,7 +14,6 @@
 #include <QtMath>
 #include <StickFigure.h>
 #include <myview.h> // MyView::QueueLayerSync()
-bool StickGraphicsItem::onion_render = false;
 bool StickGraphicsItem::show_frozen_handles = false;
 // `offscreen_render` era write-only da quando il marcatore IK si dipinge in
 // MyView::drawForeground() (mai nelle render scene): rimosso
@@ -1623,8 +1622,8 @@ size_t qHash(const OnionGreyKey &key, size_t seed = 0)
 /// Cached because RenderOnionSkin() draws throwaway clones (no view outlives one render) and
 /// MoveToFrame() re-renders every frame it leaves, edited or not, so an unchanged canvas was
 /// scaled and greyed again on every frame step. The key never matches an edited image, so a
-/// stale entry is only memory until QCache evicts it. The mutex is for the ImageExport worker,
-/// which can paint with onion_render set (see the static onion_render).
+/// stale entry is only memory until QCache evicts it. The mutex is defensive: only the onion
+/// render views (GUI thread, per-view onion_render) reach it, never the ImageExport worker's.
 /// ponytail: 64 MiB LRU, app-wide; size it from the onion skin count if ghosts thrash.
 QImage StickGraphicsItem::OnionGreyImg()
 {

@@ -143,14 +143,15 @@ void Frame::SyncLayerEffects()
 /**
  * @details Snapshot copy of a live frame into pure data: every figure is extracted,
  * then the frame-wide z-order list and the current-figure pointer are remapped onto
- * the data copies. Replaces the serialize-to-QBuffer idiom for undo snapshots and
- * frame copy/paste — no stream, no flags.
+ * the data copies (a figure stick missing from that list goes on top), each copy's `order`
+ * and the copy's num_of_items taken from that list.
+ * Replaces the serialize-to-QBuffer idiom for undo snapshots and frame copy/paste — no
+ * stream, no flags. The file writer goes through here too (operator<<).
  */
 FrameData *ExtractFrameData(const Frame &source_frame)
 {
     FrameData *data = new FrameData();
     data->frame_number = source_frame.frame_number;
-    data->num_of_items = source_frame.num_of_items;
     data->name = source_frame.name;
     QHash<const StickData*, StickData*> live_to_data;
     for (StickFigure *figure : source_frame.stick_figures) {
@@ -162,10 +163,26 @@ FrameData *ExtractFrameData(const Frame &source_frame)
             data->current_stick_figure = figure_data;
     }
     for (StickData *ordered_stick : source_frame.total_sticks) {
-        StickData *mapped = live_to_data.value(ordered_stick, nullptr);
-        if (mapped) // una voce stantia in total_sticks non deve propagarsi allo snapshot
+        // take(): a stale entry (not in any figure) is skipped, a repeated one is listed once
+        StickData *mapped = live_to_data.take(ordered_stick);
+        if (mapped)
             data->total_sticks.append(mapped);
     }
+    // a figure stick not listed yet (a TEXT stick while its text dialog runs, a half-drawn stick)
+    // goes on top, where the live list appends it next; left out, it kept order 0 and the rebuild
+    // doubled the stick at slot 0
+    if (!live_to_data.isEmpty())
+        for (StickFigureData *figure_data : data->stick_figures)
+            for (StickData *s : figure_data->stick_list)
+                if (!data->total_sticks.contains(s))
+                    data->total_sticks.append(s);
+    // the copies take their position in the list, not the live `order`: only UpdateFrameOrder()
+    // (StoreUndo()) refreshes that, so a stick drawn or pasted since kept a stale one, and every
+    // rebuild from it (PopulateLiveFrame() for paste/undo, the file reader) doubled one stick and
+    // lost another
+    for (int i = 0; i < data->total_sticks.count(); i++)
+        data->total_sticks[i]->order = i;
+    data->num_of_items = data->total_sticks.count();
     return data;
 }
 
@@ -185,11 +202,11 @@ void PopulateLiveFrame(Frame *target_frame, const FrameData &source_data,
     target_frame->name = source_data.name;
     target_frame->total_sticks.clear();
     for (StickFigureData *figure_data : source_data.stick_figures) {
-        // linked_item resta nullptr: l'unica QListWidgetItem che una figura può possedere è
-        // quella INSERITA nella lista layer, e la crea MoveToFrame() per il solo frame
-        // mostrato (riassegnando linked_item). Crearne una qui la lasciava senza proprietario
-        // — mai inserita, mai cancellata, e il puntatore sovrascritto da MoveToFrame(): una
-        // QListWidgetItem persa per figura a ogni restore di undo/redo, paste e load
+        // linked_item stays nullptr: the only QListWidgetItem a figure may own is the one
+        // INSERTED in the layer list, and MoveToFrame() creates it for the displayed frame
+        // only (reassigning linked_item). Creating one here left it without an owner: never
+        // inserted, never deleted, and its pointer overwritten by MoveToFrame(): one leaked
+        // QListWidgetItem per figure on every undo/redo restore, paste and load
         StickFigure *figure = new StickFigure(nullptr);
         target_frame->stick_figures.append(figure);
         figure->base_z = target_frame->stick_figures.count();
@@ -201,15 +218,15 @@ void PopulateLiveFrame(Frame *target_frame, const FrameData &source_data,
     }
     for (StickFigure *figure : target_frame->stick_figures) {
         for (StickData *s : figure->stick_list) {
-            // s->order presuppone di formare una permutazione perfetta 0..count-1: se per qualche
-            // motivo non lo è (es. mai passato da UpdateFrameOrder()), senza questo controllo si
-            // scrive fuori dai limiti di total_sticks (corruzione dell'heap, crash non immediato)
+            // s->order is assumed to form a perfect permutation 0..count-1: if for some reason it
+            // does not (e.g. never went through UpdateFrameOrder()), without this check we write
+            // out of total_sticks' bounds (heap corruption, a crash that does not show at once)
             if (s->order >= 0 && s->order < target_frame->total_sticks.count())
                 target_frame->total_sticks[s->order] = s;
         }
     }
-    // ripristina la selezione corrente mappando i puntatori del record dati sugli indici
-    // delle figure vive appena create (il target parte senza figure, quindi 1:1)
+    // restore the current selection by mapping the data record's pointers onto the indices
+    // of the live figures just created (the target starts with no figures, so it is 1:1)
     target_frame->current_stick_figure = nullptr;
     int figure_index = source_data.stick_figures.indexOf(source_data.current_stick_figure);
     if (source_data.current_stick_figure && figure_index >= 0 && figure_index < target_frame->stick_figures.length()) {
