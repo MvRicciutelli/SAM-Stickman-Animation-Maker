@@ -80,6 +80,9 @@ extern std::function<void(StickData *)> refresh_vector_panel;
 extern std::function<void(StickData *)> refresh_freehand_panel;
 extern QWidget * advanced_ik_tab;       ///< "IK properties" panel, shown only when the selected stick has an IK role (built in Widget's ctor)
 extern QCheckBox * ik_active_check;     ///< the "Chain active" toggle inside advanced_ik_tab (IK_TARGET_ON <-> IK_TARGET_OFF)
+extern QCheckBox * ik_independent_check; ///< the "Independent end" toggle inside advanced_ik_tab (IK_TARGET_ON <-> IK_TARGET_INDEPENDENT); enabled only while the chain is active
+extern QCheckBox * ik_stop_check;        ///< the "Stop when out of reach" toggle inside advanced_ik_tab (IK_TARGET_INDEPENDENT <-> IK_TARGET_INDEPENDENT_STOP); enabled only while the end is independent
+extern QCheckBox * ik_reverse_bend_check; ///< the "Reverse bend" toggle inside advanced_ik_tab (IK_START <-> IK_START_REVERSED): the side the solver bends the chain to
 extern QWidget * library_tab;           ///< the "Libraries" tab page in my_tab_widget; UpdateTab() must never strip it while rebuilding the per-stick-type advanced tabs
 extern QWidget * variations_tab;        ///< the "Variations" tab page in my_tab_widget; kept by UpdateTab() like library_tab
 extern QWidget * vertex_width_row;      ///< the MULTILINE-only rows inside it — "Vertex width" and "Vertex cap" (hidden for POLYGON)

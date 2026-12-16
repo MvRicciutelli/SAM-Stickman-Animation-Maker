@@ -113,8 +113,8 @@ void Widget::on_someBtn_clicked(){
   `operator<<`/`>>` and `Clone()`. Live `StickFigure`/`Frame` delegate through bridge functions
   `Extract*Data()`/`PopulateLive*()`.
 - New serialized fields: use `qint32` and explicit `double`, never `int`/`qreal`.
-- Raising a format means raising its `CURRENT_VERSION` (`Animation` 3, `StickFigureData` 3,
-  `StickData` 15). `operator<<` gates newer fields on the record's version; `operator>>` raises an
+- Raising a format means raising its `CURRENT_VERSION` (`Animation` 3, `StickFigureData` 4,
+  `StickData` 16). `operator<<` gates newer fields on the record's version; `operator>>` raises an
   older record to current at its end.
 - Newer-than-supported files are refused (`RejectNewerVersion()` + `file_load_error`, shown through
   `MyView::ReportRejectedFile()`). A refused load must change nothing: parse into pure data first, and

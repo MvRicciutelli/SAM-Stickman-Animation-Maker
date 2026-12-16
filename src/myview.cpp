@@ -4242,7 +4242,7 @@ bool MyView::FrameHasIkChain() const
         return false;
     for(StickFigure *S : my_animation->current_frame->stick_figures)
         for(StickData *s : S->stick_list)
-            if(s->ik_role == StickData::IK_START && s->ik_target != nullptr)
+            if(s->IsIkStart() && s->ik_target != nullptr)
                 return true;
     return false;
 }
@@ -4270,7 +4270,7 @@ QRectF MyView::OverlayBounds() const
         return QRectF();
     for(StickFigure *S : my_animation->current_frame->stick_figures)
         for(StickData *s : S->stick_list)
-            if(s->ik_role == StickData::IK_START && s->ik_target != nullptr)
+            if(s->IsIkStart() && s->ik_target != nullptr)
                 points << s->my_line.p1() << s->ik_target->my_line.p2();
     points << vec_lasso;
     if(band_dragging && band_is_lasso)
@@ -4329,16 +4329,19 @@ void MyView::drawForeground(QPainter *painter, const QRectF &rect)
     for(StickFigure *S : my_animation->current_frame->stick_figures){
         if(S == nullptr) continue;
         for(StickData *s : S->stick_list){
-            if(s->ik_role != StickData::IK_START || s->ik_target == nullptr)
+            if(!s->IsIkStart() || s->ik_target == nullptr)
                 continue;
             QPointF target_pos = s->ik_target->my_line.p2();
             QPen line_pen(Qt::black, 1, Qt::DotLine);
             line_pen.setCosmetic(true); // constant width at any zoom, like the handles
             painter->setPen(line_pen);
             painter->drawLine(s->my_line.p1(), target_pos);
-            bool on = s->ik_target->ik_role == StickData::IK_TARGET_ON;
+            // red = active, blue = active and independent of the master, grey = off
+            const QColor cross_colour = s->ik_target->ik_role == StickData::IK_TARGET_OFF ? QColor(130, 130, 130)
+                    : s->ik_target->IsIkIndependent() ? QColor(30, 90, 220)
+                    : QColor(220, 30, 30);
             float sz = handle_size * 1.1f; // extent in scene units (scales like the handles)
-            QPen cross_pen(on ? QColor(220, 30, 30) : QColor(130, 130, 130), 2.5);
+            QPen cross_pen(cross_colour, 2.5);
             cross_pen.setCosmetic(true);
             painter->setPen(cross_pen);
             painter->drawLine(target_pos + QPointF(-sz, -sz), target_pos + QPointF(sz, sz));
@@ -4628,7 +4631,7 @@ StickData *MyView::FindIkTargetHandle(StickFigure *figure, const QPointF &scene_
     StickData *best = nullptr;
     float best_dist = 0;
     for(StickData *s : figure->stick_list){
-        if(s->ik_role != StickData::IK_TARGET_ON && s->ik_role != StickData::IK_TARGET_OFF)
+        if(!s->IsIkTarget())
             continue;
         float dist = QLineF(scene_pos, s->my_line.p2()).length();
         if(dist <= radius && (best == nullptr || dist < best_dist)){
@@ -6137,7 +6140,7 @@ void MyView::mouseMoveEvent(QMouseEvent *event)
                         // to an IK chain (spec): blocking the normal rotation applies only to the
                         // chain's other members, not to the master
                         if(!picked_is_master && ik_chain_start != nullptr && ik_chain_start->ik_target != nullptr
-                                && ik_chain_start->ik_target->ik_role == StickData::IK_TARGET_ON){
+                                && ik_chain_start->ik_target->ik_role != StickData::IK_TARGET_OFF){
                             // the picked stick belongs to an ACTIVE IK chain: the normal
                             // rotation is blocked for all its members (spec: "it cannot be
                             // rotated normally unless the whole stickfigure rotates"); only the
@@ -6145,12 +6148,24 @@ void MyView::mouseMoveEvent(QMouseEvent *event)
                             // the standard rotation (spec: "like the MANIPULATE tool, but the
                             // chain follows the movement")
                             if(picked == ik_chain_start->ik_target){
+                                // a chain continuing past this end treats it as its master:
+                                // that chain's independent end stays put (CaptureIkPins()), and a
+                                // stopping one it can no longer reach undoes the step
+                                const QList<IkPin> ik_pins = CaptureIkPins(picked);
+                                const QList<IkPin> ik_pose = ik_pins.isEmpty() ? QList<IkPin>() : CaptureIkPose(ik_chain_start);
                                 SolveIkChain(ik_chain_start, coord);
+                                if(RestoreIkPins(ik_pins))
+                                    RestoreIkPose(ik_pose);
                                 UpdateIkOverlay(); // the marker (cross + line) follows the dragged target
                             }
                             break;
                         }
 
+                        // an independent IK end's free end does not follow any of its ancestors:
+                        // put it back after the move and let its chain re-solve to reach it; a
+                        // stopping end it can no longer reach undoes the step instead
+                        const QList<IkPin> ik_pins = CaptureIkPins(picked);
+                        const QList<IkPin> ik_pose = ik_pins.isEmpty() ? QList<IkPin>() : CaptureIkPose(picked);
                         if(tool == CLAMP){
                             if(my_animation->CurrentFrame()->CurrentStick()->view)
                                 my_animation->CurrentFrame()->CurrentStick()->view->Rotate(&coord);
@@ -6174,6 +6189,8 @@ void MyView::mouseMoveEvent(QMouseEvent *event)
                                 to_rotate.append(my_animation->CurrentFrame()->CurrentStick()->view);
                             my_animation->CurrentFrame()->CurrentStickFigure()->RotateStickFigure(&coord,to_rotate,false);
                         }
+                        if(RestoreIkPins(ik_pins))
+                            RestoreIkPose(ik_pose);
                             //
                     }
                 }
@@ -6224,8 +6241,14 @@ void MyView::mouseMoveEvent(QMouseEvent *event)
                         manipulate_len0 = stick->my_line.length();
                     }
                     manipulate_keep_shape = keep_shape;
+                    // an independent IK end below keeps its free end, as in the rotate drag
+                    // (before KeepDrawnShape(), which must see the line a blocked step put back)
+                    const QList<IkPin> ik_pins = CaptureIkPins(stick);
+                    const QList<IkPin> ik_pose = ik_pins.isEmpty() ? QList<IkPin>() : CaptureIkPose(stick);
                     if(stick->view)
                         stick->view->Manipulate(&coord, rigid_children);
+                    if(RestoreIkPins(ik_pins))
+                        RestoreIkPose(ik_pose);
                     if(keep_shape){
                         stick->KeepDrawnShape(manipulate_frame0, manipulate_len0);
                         if(stick->view)

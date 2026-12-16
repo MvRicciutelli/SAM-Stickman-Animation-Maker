@@ -143,6 +143,9 @@ QWidget * advanced_draw_tab; ///< freehand draw-mode panel (tools, layers, brush
 std::function<void(StickData *)> refresh_freehand_panel; ///< see uiItems.h
 QWidget * advanced_ik_tab;
 QCheckBox * ik_active_check;
+QCheckBox * ik_independent_check;
+QCheckBox * ik_stop_check;
+QCheckBox * ik_reverse_bend_check;
 QWidget * library_tab;
 QWidget * variations_tab;
 QWidget * vertex_width_row;
@@ -790,31 +793,92 @@ Widget::Widget(QWidget *parent)
     view->setScene(scene);
     view->my_animation->scene = scene;
 
-    // ---- pannello "IK properties": una sola casella acceso/spento della catena. Come
-    // per il pannello vertici è costruito in codice; Animation::UpdateSliders() lo
-    // aggiunge/rimuove da my_tab_widget a seconda del ruolo IK dello stick selezionato. ----
+    // ---- "IK properties" panel: the chain's on/off toggles. Like the vertex panel
+    // it is built in code; Animation::UpdateSliders() adds/removes it from
+    // my_tab_widget depending on the IK role of the selected stick. ----
     advanced_ik_tab = new QWidget();
     {
         QVBoxLayout *ik_rows = new QVBoxLayout(advanced_ik_tab);
         ik_active_check = new QCheckBox(tr("Chain active"), advanced_ik_tab);
         ik_active_check->setObjectName("ikActiveCheck");
         ik_rows->addWidget(ik_active_check);
+        ik_independent_check = new QCheckBox(tr("Independent end"), advanced_ik_tab);
+        ik_independent_check->setObjectName("ikIndependentCheck");
+        ik_independent_check->setToolTip(tr("The chain's end and its children stay in place when the master moves"));
+        ik_rows->addWidget(ik_independent_check);
+        ik_stop_check = new QCheckBox(tr("Stop when out of reach"), advanced_ik_tab);
+        ik_stop_check->setObjectName("ikStopAtReachCheck");
+        ik_stop_check->setToolTip(tr("Moving the master stops where the chain can no longer reach the independent end, instead of detaching from it"));
+        ik_rows->addWidget(ik_stop_check);
+        ik_reverse_bend_check = new QCheckBox(tr("Reverse bend"), advanced_ik_tab);
+        ik_reverse_bend_check->setObjectName("ikReverseBendCheck");
+        ik_reverse_bend_check->setToolTip(tr("Bend the chain to the other side"));
+        ik_rows->addWidget(ik_reverse_bend_check);
         ik_rows->addStretch(1);
-        // toggle utente: accende/spegne la catena dello stick corrente (IK_TARGET_ON<->OFF).
-        // L'aggiornamento programmatico della casella (UpdateSliders) blocca il segnale, ma
-        // la guardia currently_on==checked lo rende comunque idempotente.
+        // user toggle: turns the current stick's chain on/off (IK_TARGET_ON<->OFF).
+        // The programmatic checkbox update (UpdateSliders) blocks the signal, but
+        // the currently_on==checked guard makes it idempotent anyway.
         connect(ik_active_check, &QCheckBox::toggled, this, [this](bool checked){
             StickData *cs = view->my_animation->CurrentFrame()->CurrentStick();
             if(cs == nullptr) return;
             StickData *start = IkChainStart(cs);
             if(start == nullptr || start->ik_target == nullptr) return;
             StickData *target = start->ik_target;
-            bool currently_on = target->ik_role == StickData::IK_TARGET_ON;
+            bool currently_on = target->ik_role != StickData::IK_TARGET_OFF;
             if(currently_on == checked) return;
             view->StoreUndo();
-            ToggleIkChain(target);
+            ToggleIkChain(target); // an independent end snaps back and loses its independence
             view->UpdateIkOverlay();
             if(target->view) target->view->Refresh(0);
+            ik_independent_check->blockSignals(true);
+            ik_independent_check->setChecked(false);
+            ik_independent_check->setEnabled(checked);
+            ik_independent_check->blockSignals(false);
+            ik_stop_check->blockSignals(true);
+            ik_stop_check->setChecked(false);
+            ik_stop_check->setEnabled(false);
+            ik_stop_check->blockSignals(false);
+        });
+        // user toggle: the current stick's chain end stops (or starts again) following the
+        // master; turning it off snaps the end back onto the chain (SetIkTargetIndependent())
+        connect(ik_independent_check, &QCheckBox::toggled, this, [this](bool checked){
+            StickData *cs = view->my_animation->CurrentFrame()->CurrentStick();
+            if(cs == nullptr) return;
+            StickData *start = IkChainStart(cs);
+            if(start == nullptr || start->ik_target == nullptr) return;
+            StickData *target = start->ik_target;
+            if(target->IsIkIndependent() == checked) return;
+            view->StoreUndo();
+            SetIkTargetIndependent(target, checked); // turning it off drops the stop mode too
+            view->UpdateIkOverlay();
+            ik_stop_check->blockSignals(true);
+            ik_stop_check->setChecked(false);
+            ik_stop_check->setEnabled(checked);
+            ik_stop_check->blockSignals(false);
+        });
+        // user toggle: whether a master move that takes the independent end out of the
+        // chain's reach detaches it or stops there (SetIkTargetStopsMoves())
+        connect(ik_stop_check, &QCheckBox::toggled, this, [this](bool checked){
+            StickData *cs = view->my_animation->CurrentFrame()->CurrentStick();
+            if(cs == nullptr) return;
+            StickData *start = IkChainStart(cs);
+            if(start == nullptr || start->ik_target == nullptr || !start->ik_target->IsIkIndependent()) return;
+            if((start->ik_target->ik_role == StickData::IK_TARGET_INDEPENDENT_STOP) == checked) return;
+            view->StoreUndo();
+            SetIkTargetStopsMoves(start->ik_target, checked);
+            view->UpdateIkOverlay();
+        });
+        // user toggle: the side the solver bends the current stick's chain to; an active
+        // chain turns over at once (SetIkBendReversed())
+        connect(ik_reverse_bend_check, &QCheckBox::toggled, this, [this](bool checked){
+            StickData *cs = view->my_animation->CurrentFrame()->CurrentStick();
+            if(cs == nullptr) return;
+            StickData *start = IkChainStart(cs);
+            if(start == nullptr || start->ik_target == nullptr) return;
+            if((start->ik_role == StickData::IK_START_REVERSED) == checked) return;
+            view->StoreUndo();
+            SetIkBendReversed(start, checked);
+            view->UpdateIkOverlay();
         });
     }
 
@@ -1860,6 +1924,10 @@ void Widget::DetectLibraries(){
  */
 Widget::~Widget()
 {
+    // the tab teardown below can switch toolsTabWidget's current tab (removing the open IK
+    // or advanced tab lands on Variations), and RefreshVariationPanel() would then read the
+    // deleted view: stop the tab widget from calling back into this half-destroyed Widget
+    disconnect(ui->toolsTabWidget, nullptr, this, nullptr);
     delete view;
     // setParent(nullptr) prima della delete: se il tab è attualmente inserito in my_tab_widget,
     // lo scollega evitando che venga cancellato due volte (una qui, una dalla cascata di Qt);

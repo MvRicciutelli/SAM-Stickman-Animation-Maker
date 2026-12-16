@@ -4463,7 +4463,7 @@ private slots:
         QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, view->mapFromScene(QPointF(100,100)));
         QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, view->mapFromScene(QPointF(165,175)));
         QCOMPARE(L2b->ik_role, (qint32)StickData::IK_TARGET_ON); // the clicked limb's tip is the target
-        QCOMPARE(L2a->ik_role, (qint32)StickData::IK_START);     // start re-derived onto limb 2's root
+        QVERIFY(L2a->IsIkStart());                                // start re-derived onto limb 2's root (drawn bent: reversed side)
         QCOMPARE(L1a->ik_role, (qint32)StickData::IK_NONE);      // provisional start on limb 1 was released
         view->SetTool(NOTOOL);
     }
@@ -5177,6 +5177,267 @@ private slots:
         // la catena resta continua (nessun giunto si è staccato)
         QCOMPARE(master->my_line.p2(), child->my_line.p1());
         QCOMPARE(child->my_line.p2(), grandchild->my_line.p1());
+    }
+
+    // an independent chain end stays put while the master's origin is dragged (NOTOOL,
+    // myview.cpp's CaptureIkPins()/RestoreIkPins() around RotateStickFigure()): the chain
+    // re-solves to reach it, stretches toward it when out of reach, and turning the
+    // independence off snaps the end back onto the chain
+    void IndependentIkEndStaysWhenMasterMoves()
+    {
+        AddFrame();
+        StickData *master = DrawStick(QPointF(100, 100), QPointF(100, 200));
+        StickData *a = DrawStick(QPointF(100, 200), QPointF(100, 300));
+        StickData *b = DrawStick(QPointF(100, 300), QPointF(100, 400));
+        StickData *c = DrawStick(QPointF(100, 400), QPointF(100, 500));
+        a->ik_role = StickData::IK_START;
+        CommitIkChain(a, c);                 // a(start) -> b(node) -> c(target), under the master
+        QCOMPARE(c->ik_role, (qint32)StickData::IK_TARGET_ON); // off by default
+        SetIkTargetIndependent(c, true);
+        QCOMPARE(c->ik_role, (qint32)StickData::IK_TARGET_INDEPENDENT);
+        const QLineF c_before = c->my_line;
+
+        view->resize(800, 600);
+        view->SetTool(NOTOOL);
+        // grab the master near its origin: the drag translates the whole figure, origin to mouse
+        QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, view->mapFromScene(QPointF(100, 105)));
+        QTest::mouseMove(view->viewport(), view->mapFromScene(QPointF(100, 105)));
+        QTest::mouseMove(view->viewport(), view->mapFromScene(QPointF(140, 145)));
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, view->mapFromScene(QPointF(140, 145)));
+        QVERIFY2(QLineF(master->my_line.p1(), QPointF(140, 145)).length() < 1.0, "the drag did not move the master");
+        QVERIFY(QLineF(c->my_line.p2(), c_before.p2()).length() < 1e-6); // the end point did not follow
+        QVERIFY(c->my_line != c_before);     // the end stick turned with the chain
+        QVERIFY(QLineF(b->my_line.p2(), c->my_line.p1()).length() <= 2.0); // reachable: chain re-solved onto it
+
+        // out of reach: the chain stretches toward the end point, which stays where it is, detached
+        QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, view->mapFromScene(QPointF(140, 150)));
+        QTest::mouseMove(view->viewport(), view->mapFromScene(QPointF(140, 150)));
+        QTest::mouseMove(view->viewport(), view->mapFromScene(QPointF(300, 150)));
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, view->mapFromScene(QPointF(300, 150)));
+        QVERIFY(QLineF(c->my_line.p2(), c_before.p2()).length() < 1e-6);
+        QVERIFY(QLineF(b->my_line.p2(), c->my_line.p1()).length() > 10.0);
+
+        SetIkTargetIndependent(c, false);
+        QCOMPARE(c->ik_role, (qint32)StickData::IK_TARGET_ON);
+        QVERIFY(QLineF(b->my_line.p2(), c->my_line.p1()).length() < 1e-6); // snapped onto the chain
+        QVERIFY(qAbs(c->my_line.length() - c_before.length()) < 1e-6);     // moved, not reshaped
+        view->SetTool(NOTOOL);
+    }
+
+    // "Stop when out of reach": a master drag that would take an independent end out of its
+    // chain's reach stops instead of detaching it (myview.cpp's RestoreIkPins() -> RestoreIkPose()
+    // around RotateStickFigure()); the detaching mode lets the same drag through, and turning the
+    // stop on re-attaches a detached end
+    void StopModeIndependentEndBlocksMasterMove()
+    {
+        AddFrame();
+        StickData *master = DrawStick(QPointF(100, 100), QPointF(100, 200));
+        StickData *a = DrawStick(QPointF(100, 200), QPointF(100, 300));
+        StickData *b = DrawStick(QPointF(100, 300), QPointF(100, 400));
+        StickData *c = DrawStick(QPointF(100, 400), QPointF(100, 500));
+        a->ik_role = StickData::IK_START;
+        CommitIkChain(a, c);                 // the chain reaches 300 from a's origin
+        SetIkTargetIndependent(c, true);
+        SetIkTargetStopsMoves(c, true);
+        QCOMPARE(c->ik_role, (qint32)StickData::IK_TARGET_INDEPENDENT_STOP);
+        QVERIFY(StickIsInActiveIkChain(a));
+        const QPointF end = c->my_line.p2(); // the fixed end point
+        auto end_kept = [c, end]() { return QLineF(c->my_line.p2(), end).length() < 1e-6; };
+        auto drag = [this](QPointF from, QPointF to) {
+            QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, view->mapFromScene(from));
+            QTest::mouseMove(view->viewport(), view->mapFromScene(from));
+            QTest::mouseMove(view->viewport(), view->mapFromScene(to));
+            QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, view->mapFromScene(to));
+        };
+
+        view->resize(800, 600);
+        view->SetTool(NOTOOL);
+        drag(QPointF(100, 105), QPointF(120, 145)); // within reach: moves, the end stays put
+        QVERIFY2(QLineF(master->my_line.p1(), QPointF(120, 145)).length() < 1.0, "the drag did not move the master");
+        QVERIFY(end_kept());
+        QVERIFY(QLineF(b->my_line.p2(), c->my_line.p1()).length() <= 2.0);
+
+        drag(QPointF(120, 150), QPointF(300, 150)); // out of reach: the master stops short
+        QVERIFY(master->my_line.p1().x() < 130);
+        QVERIFY(end_kept());
+        QVERIFY(QLineF(b->my_line.p2(), c->my_line.p1()).length() <= 2.0); // still attached
+
+        SetIkTargetStopsMoves(c, false);     // detaching mode: the same drag goes through
+        QCOMPARE(c->ik_role, (qint32)StickData::IK_TARGET_INDEPENDENT);
+        drag(QPointF(120, 150), QPointF(300, 150));
+        QVERIFY(QLineF(master->my_line.p1(), QPointF(300, 150)).length() < 1.0);
+        QVERIFY(end_kept());
+        QVERIFY(QLineF(b->my_line.p2(), c->my_line.p1()).length() > 10.0);
+
+        // a stopping end that is detached never freezes the figure: moving back toward it works
+        c->ik_role = StickData::IK_TARGET_INDEPENDENT_STOP;
+        drag(QPointF(300, 155), QPointF(250, 155));
+        QVERIFY(QLineF(master->my_line.p1(), QPointF(250, 155)).length() < 1.0);
+
+        SetIkTargetStopsMoves(c, false);
+        c->my_line.translate(0, 200);        // far out of reach
+        SetIkTargetStopsMoves(c, true);      // turning the stop on re-attaches the end (snapped)
+        QVERIFY(QLineF(b->my_line.p2(), c->my_line.p1()).length() <= 2.5);
+        view->SetTool(NOTOOL);
+    }
+
+    // rotating, or Plastic-Moving with Ctrl (the whole subtree shifts), any ancestor of an
+    // independent end acts like a master move on its chain: the end point stays put and the
+    // chain re-solves (myview.cpp's CaptureIkPins()/RestoreIkPins() around RotateStickFigure()
+    // and Manipulate())
+    void MovingIkChainAncestorKeepsIndependentEnd()
+    {
+        struct Restore { MyView *v; ~Restore() { v->SetTool(NOTOOL); } } restore{view};
+        AddFrame();
+        DrawStick(QPointF(100, 100), QPointF(100, 200));                // master
+        StickData *y = DrawStick(QPointF(100, 200), QPointF(100, 300)); // two sticks above the chain
+        StickData *x = DrawStick(QPointF(100, 300), QPointF(100, 400));
+        StickData *c = DrawStick(QPointF(100, 400), QPointF(160, 480)); // bent, so it has slack
+        StickData *d = DrawStick(QPointF(160, 480), QPointF(100, 560));
+        StickData *e = DrawStick(QPointF(100, 560), QPointF(100, 660));
+        c->ik_role = StickData::IK_START;
+        CommitIkChain(c, e);
+        SetIkTargetIndependent(e, true);
+        const QPointF end = e->my_line.p2();
+        auto end_kept = [&]() {
+            return QLineF(e->my_line.p2(), end).length() < 1e-6                 // the end point did not move
+                    && QLineF(c->my_line.p1(), x->my_line.p2()).length() < 1e-3  // the chain's start did
+                    && QLineF(d->my_line.p2(), e->my_line.p1()).length() <= 2.0; // reachable: re-solved onto it
+        };
+        view->resize(800, 600);
+
+        view->SetTool(NOTOOL);               // rotate the grandparent of the chain's start
+        QLineF y_before = y->my_line;
+        QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, view->mapFromScene(QPointF(100, 280)));
+        QTest::mouseMove(view->viewport(), view->mapFromScene(QPointF(100, 280)));
+        QTest::mouseMove(view->viewport(), view->mapFromScene(QPointF(120, 275)));
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, view->mapFromScene(QPointF(120, 275)));
+        QVERIFY2(QLineF(y->my_line.p2(), y_before.p2()).length() > 10.0, "the drag did not rotate the ancestor");
+        QVERIFY(end_kept());
+
+        view->SetTool(MANIPULATE);           // Ctrl Plastic Move: the subtree follows rigidly
+        y_before = y->my_line;
+        const QPoint press = view->mapFromScene(y->my_line.pointAt(0.5));
+        const QPoint to = view->mapFromScene(QPointF(115, 290));
+        QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::ControlModifier, press);
+        QMouseEvent move(QEvent::MouseMove, QPointF(to), QPointF(view->viewport()->mapToGlobal(to)),
+                         Qt::NoButton, Qt::LeftButton, Qt::ControlModifier);
+        QApplication::sendEvent(view->viewport(), &move);
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::ControlModifier, to);
+        QVERIFY2(QLineF(y->my_line.p2(), y_before.p2()).length() > 5.0, "the Plastic Move did not move the ancestor");
+        QVERIFY(end_kept());
+    }
+
+    // the independence is a target role, so split (Chop) and merge (Weld) hand it to the
+    // new chain end; turning the chain off ends it and snaps the end back
+    void IndependentIkEndPassesThroughChopWeldAndToggle()
+    {
+        StickData *master, *child, *grandchild;
+        BuildIkChainFixture(&master, &child, &grandchild);
+        StickFigure *figure = CurrentStickFigure();
+        CommitIkChainFixture(master, grandchild);
+        SetIkTargetIndependent(grandchild, true);
+        QVERIFY(StickIsInActiveIkChain(child));
+
+        StickData *added = figure->Chop(grandchild); // the free-end half becomes the end
+        QCOMPARE(added->ik_role, (qint32)StickData::IK_TARGET_INDEPENDENT);
+        QCOMPARE(grandchild->ik_role, (qint32)StickData::IK_NODE);
+        QCOMPARE(master->ik_target, added);
+
+        for (StickData *s : figure->Weld(grandchild)) // merge it back; freed sticks leave the frame
+            CurrentFrame()->total_sticks.removeAll(s);
+        QCOMPARE(grandchild->ik_role, (qint32)StickData::IK_TARGET_INDEPENDENT);
+        QCOMPARE(master->ik_target, grandchild);
+
+        grandchild->my_line.translate(30, 0); // detached, as after an out-of-reach master move
+        ToggleIkChain(grandchild);
+        QCOMPARE(grandchild->ik_role, (qint32)StickData::IK_TARGET_OFF);
+        QVERIFY(QLineF(grandchild->my_line.p1(), child->my_line.p2()).length() < 1e-6);
+    }
+
+    // consecutive chains: dragging the first chain's end acts on the next chain like a master
+    // move: its independent end stays put and that chain re-solves to reach it. Replicates the
+    // NOTOOL IK-target drag in MyView::mouseMoveEvent() (CaptureIkPins/SolveIkChain/RestoreIkPins)
+    void ConsecutiveIkChainKeepsIndependentEndWhenInnerEndMoves()
+    {
+        AddFrame();
+        DrawStick(QPointF(100, 100), QPointF(100, 200));                // master
+        StickData *a = DrawStick(QPointF(100, 200), QPointF(100, 300));
+        StickData *b = DrawStick(QPointF(100, 300), QPointF(100, 400));
+        StickData *c = DrawStick(QPointF(100, 400), QPointF(160, 480)); // bent, so it has slack
+        StickData *d = DrawStick(QPointF(160, 480), QPointF(100, 560));
+        StickData *e = DrawStick(QPointF(100, 560), QPointF(100, 660));
+        a->ik_role = StickData::IK_START;
+        CommitIkChain(a, b);                 // inner chain: a -> b
+        c->ik_role = StickData::IK_START;
+        CommitIkChain(c, e);                 // outer chain: c -> d -> e, past b
+        SetIkTargetIndependent(e, true);
+        const QLineF e_before = e->my_line;
+
+        const QList<IkPin> pins = CaptureIkPins(b);
+        SolveIkChain(a, QPointF(110, 380));  // drag the inner chain's end
+        RestoreIkPins(pins);
+
+        QVERIFY(QLineF(b->my_line.p2(), QPointF(110, 380)).length() <= 2.0); // the inner end moved
+        QVERIFY(QLineF(c->my_line.p1(), b->my_line.p2()).length() < 1e-3);   // the outer chain's start with it
+        QVERIFY(QLineF(e->my_line.p2(), e_before.p2()).length() < 1e-6);     // the independent end point did not
+        QVERIFY(QLineF(d->my_line.p2(), e->my_line.p1()).length() <= 2.0);    // reachable: re-solved onto it
+    }
+
+    // "Reverse bend": a straight chain bends to its start role's side instead of staying
+    // stuck straight, toggling turns it over in place, and later solves keep the new side
+    void ReverseBendTurnsChainOverAndSolverKeepsSide()
+    {
+        StickData *master, *child, *grandchild;
+        BuildIkChainFixture(&master, &child, &grandchild); // straight, 3 links of 100
+        CommitIkChainFixture(master, grandchild);
+        QCOMPARE(master->ik_role, (qint32)StickData::IK_START); // straight: the positive side
+
+        SolveIkChain(master, QPointF(100, 300)); // on the chain's own line, within reach
+        QVERIFY(IkBendSide(IkChainJoints(master)) > 1.0);
+        QVERIFY(QLineF(grandchild->my_line.p2(), QPointF(100, 300)).length() <= 2.0);
+
+        const QPointF end = grandchild->my_line.p2();
+        SetIkBendReversed(master, true);
+        QCOMPARE(master->ik_role, (qint32)StickData::IK_START_REVERSED);
+        QVERIFY(IkBendSide(IkChainJoints(master)) < -1.0);                 // turned over
+        QVERIFY(QLineF(grandchild->my_line.p2(), end).length() <= 2.0);  // the end stayed
+
+        SolveIkChain(master, QPointF(180, 250)); // an ordinary drag keeps the side
+        QVERIFY(IkBendSide(IkChainJoints(master)) < 0);
+        QCOMPARE(master->my_line.p2(), child->my_line.p1());   // still continuous
+        QCOMPARE(child->my_line.p2(), grandchild->my_line.p1());
+    }
+
+    // a chain takes the side it was drawn with; a figure saved before the side was stored
+    // (record version < 4) takes it from its pose at load, a current one keeps its role
+    void IkBendSideFollowsDrawingAndOldFiles()
+    {
+        AddFrame();
+        StickData *start = DrawStick(QPointF(100, 100), QPointF(100, 200));
+        DrawStick(QPointF(100, 200), QPointF(160, 280));      // bent to screen right, going down
+        StickData *end = DrawStick(QPointF(160, 280), QPointF(100, 360));
+        start->ik_role = StickData::IK_START;
+        CommitIkChain(start, end);
+        QCOMPARE(start->ik_role, (qint32)StickData::IK_START_REVERSED); // drawn bent negative
+
+        start->ik_role = StickData::IK_START; // what a file from before the stored side holds
+        StickFigureData *data = ExtractStickFigureData(*CurrentStickFigure());
+        auto read_back = [&data](qint32 version) {
+            data->version = version;
+            QByteArray bytes;
+            {
+                QDataStream out(&bytes, QIODevice::WriteOnly);
+                out << *data;
+            }
+            StickFigureData read;
+            QDataStream in(bytes);
+            in >> read;
+            return read.stick_list.value(0) ? read.stick_list[0]->ik_role : qint32(-1);
+        };
+        QCOMPARE(read_back(3), (qint32)StickData::IK_START_REVERSED);              // migrated from the pose
+        QCOMPARE(read_back(StickFigureData::CURRENT_VERSION), (qint32)StickData::IK_START); // stored side kept
+        delete data;
     }
 
     // an ACTIVE chain blocks the normal per-stick rotate drag for its START/NODE

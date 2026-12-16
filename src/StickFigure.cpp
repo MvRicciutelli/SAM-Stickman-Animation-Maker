@@ -722,25 +722,25 @@ QList<StickData*> StickFigure::Weld(StickData* master){
         }
     }//delete and remove from scenevivi la vitas
 
-    // --- IK: regole di merge (spec). I figli in toWeld spariscono dentro `master`, che
-    // eredita un ruolo dal combinato {master} ∪ toWeld con priorità target > inizio >
-    // catena. Va fatto PRIMA della cancellazione, così nessun puntatore ik_start/ik_target
-    // resta appeso a uno stick liberato; SanitizeFigureIkChains() poi scioglie la catena
-    // se il merge l'ha resa degenere (es. inizio saldato sul proprio target). ---
+    // --- IK: merge rules (spec). The children in toWeld vanish into `master`, which
+    // inherits a role from the combined {master} ∪ toWeld with priority target > start >
+    // chain. This must happen BEFORE the deletion, so no ik_start/ik_target pointer
+    // is left dangling on a freed stick; SanitizeFigureIkChains() then dissolves the chain
+    // if the merge made it degenerate (e.g. a start welded onto its own target). ---
     {
         StickData *incoming_target = nullptr, *incoming_start = nullptr;
         bool incoming_node = false;
         for(StickData *c : toWeld){
-            if(c->ik_role == StickData::IK_TARGET_ON || c->ik_role == StickData::IK_TARGET_OFF)
+            if(c->IsIkTarget())
                 incoming_target = c;
-            else if(c->ik_role == StickData::IK_START)
+            else if(c->IsIkStart())
                 incoming_start = c;
             else if(c->ik_role == StickData::IK_NODE)
                 incoming_node = true;
         }
-        bool master_is_target = (master->ik_role == StickData::IK_TARGET_ON || master->ik_role == StickData::IK_TARGET_OFF);
+        bool master_is_target = master->IsIkTarget();
         if(master_is_target || incoming_target){
-            // risultato: target. Prende polarità e start dalla parte che era target.
+            // result: target. Takes polarity and start from the part that was the target.
             StickData *src = master_is_target ? master : incoming_target;
             qint32 polarity = src->ik_role;
             StickData *chain_start = src->ik_start;
@@ -749,11 +749,11 @@ QList<StickData*> StickFigure::Weld(StickData* master){
             master->ik_target = nullptr;
             if(chain_start) chain_start->ik_target = master;
         }
-        else if(master->ik_role == StickData::IK_START || incoming_start){
-            // risultato: inizio/beginning. Prende il target dalla parte che era inizio.
-            StickData *src = (master->ik_role == StickData::IK_START) ? master : incoming_start;
+        else if(master->IsIkStart() || incoming_start){
+            // result: start/beginning. Takes the target and the bend side from the part that was the start.
+            StickData *src = master->IsIkStart() ? master : incoming_start;
             StickData *chain_target = src->ik_target;
-            master->ik_role = StickData::IK_START;
+            master->ik_role = src->ik_role;
             master->ik_target = chain_target;
             master->ik_start = nullptr;
             if(chain_target) chain_target->ik_start = master;
@@ -771,13 +771,13 @@ QList<StickData*> StickFigure::Weld(StickData* master){
         }
         delete s;
     }
-    SanitizeFigureIkChains(this); // scioglie una catena resa degenere dal merge
+    SanitizeFigureIkChains(this); // dissolves a chain the merge made degenerate
     Refresh(0);
     return toWeld;
 }
-// splitta uno stick in due parti, quella originale h il ruolo di genitore e quella splittata si inserisce nella catena dei figli
+// splits a stick in two parts: the original one keeps the parent role and the split-off one is inserted into the chain of children
 StickData*  StickFigure::Chop(StickData* origin){
-    // l'end point era quello dell'originale e lo starting point è il centro dell'originale
+    // the end point was the original's, and the starting point is the center of the original
     QPointF oldP2 = origin->my_line.p2();
     QPointF newP2(0.5*(origin->my_line.p2().x()+origin->my_line.p1().x()),
                  0.5*(origin->my_line.p2().y()+origin->my_line.p1().y() ));
@@ -786,7 +786,7 @@ StickData*  StickFigure::Chop(StickData* origin){
     CloneStick(toAdd,origin);
     toAdd->my_line = QLineF(newP2,oldP2);
     toAdd->parent = origin;
-    // nel caso sia un master considera solo i figli diretti e non gli stepchild
+    // if it is a master, consider only the direct children and not the stepchildren
     if(origin == master_stick){
         for(StickData*s: stick_list){
             if(!s->stepchild && s!=origin){
@@ -805,7 +805,7 @@ StickData*  StickFigure::Chop(StickData* origin){
                 s->parent = toAdd;
         }
     }
-    // inserisci lo stick aggiunto come children lungo la catena genitoriale
+    // insert the added stick as a child along the parent chain
     StickData* recoursive = origin;
     while(recoursive != nullptr){
         recoursive->children.append(toAdd);
@@ -814,34 +814,37 @@ StickData*  StickFigure::Chop(StickData* origin){
     FramePresenter::AttachView(toAdd,scene);
     stick_list.append(toAdd);
 
-    // --- IK: regole di split (spec). toAdd ha già ereditato ik_role da CloneStick
-    // (CopyFrom copia ik_role ma azzera ik_start/ik_target). toAdd è il figlio (contiene
-    // l'estremità libera P2), origin il genitore (contiene l'origine/ancora P1). ---
+    // --- IK: split rules (spec). toAdd has already inherited ik_role from CloneStick
+    // (CopyFrom copies ik_role but clears ik_start/ik_target). toAdd is the child (holds
+    // the free end P2), origin the parent (holds the origin/anchor P1). ---
     switch(origin->ik_role){
     case StickData::IK_NODE:
-        // entrambe restano IK_NODE (toAdd già IK_NODE per CopyFrom); i nodi non hanno
-        // puntatori, la catena resta connessa perché toAdd si inserisce fra origin e i
-        // suoi vecchi figli (target incluso, che resta un discendente dello start)
+        // both stay IK_NODE (toAdd already IK_NODE via CopyFrom); nodes hold no
+        // pointers, and the chain stays connected because toAdd is inserted between origin
+        // and its old children (target included, which stays a descendant of the start)
         break;
     case StickData::IK_TARGET_ON:
     case StickData::IK_TARGET_OFF:
-        // il figlio eredita il ruolo di target (l'effettore P2 è passato a lui), il
-        // genitore diventa un nodo intermedio
+    case StickData::IK_TARGET_INDEPENDENT:
+    case StickData::IK_TARGET_INDEPENDENT_STOP:
+        // the child inherits the target role (the P2 effector went to it), the
+        // parent becomes an intermediate node
         toAdd->ik_start = origin->ik_start;
         if(origin->ik_start) origin->ik_start->ik_target = toAdd;
         origin->ik_role = StickData::IK_NODE;
         origin->ik_start = nullptr;
         break;
     case StickData::IK_START:
-        // opposto: il genitore resta l'inizio/ancora (P1 invariata, conserva ik_target),
-        // il figlio diventa un nodo
+    case StickData::IK_START_REVERSED:
+        // opposite: the parent stays the start/anchor (P1 unchanged, keeps ik_target),
+        // the child becomes a node
         toAdd->ik_role = StickData::IK_NODE;
         toAdd->ik_target = nullptr;
         break;
     default:
         break;
     }
-    SanitizeFigureIkChains(this); // rete di sicurezza sulle catene residue
+    SanitizeFigureIkChains(this); // safety net for leftover chains
 
     Refresh(0);
     return toAdd;
@@ -1707,7 +1710,7 @@ StickData *IkChainStart(StickData *stick)
     if(stick == nullptr || stick->ik_role == StickData::IK_NONE)
         return nullptr;
     StickData *current = stick;
-    while(current != nullptr && current->ik_role != StickData::IK_START)
+    while(current != nullptr && !current->IsIkStart())
         current = current->parent;
     return current; // nullptr only if the tree is corrupt (a NODE/TARGET with no START above it)
 }
@@ -1717,7 +1720,7 @@ bool StickIsInActiveIkChain(const StickData *stick)
     StickData *start = IkChainStart(const_cast<StickData*>(stick));
     if(start == nullptr || start->ik_target == nullptr)
         return false;
-    return start->ik_target->ik_role == StickData::IK_TARGET_ON;
+    return start->ik_target->ik_role == StickData::IK_TARGET_ON || start->ik_target->IsIkIndependent();
 }
 
 void CommitIkChain(StickData *chain_start, StickData *target)
@@ -1739,13 +1742,16 @@ void CommitIkChain(StickData *chain_start, StickData *target)
     target->ik_role = StickData::IK_TARGET_ON;
     chain_start->ik_target = target;
     target->ik_start = chain_start;
+    // the chain keeps bending the way it was drawn (a straight one takes the positive side)
+    chain_start->ik_role = IkBendSide(IkChainJoints(chain_start)) < 0
+            ? StickData::IK_START_REVERSED : StickData::IK_START;
     for(StickData *s : chain)
         if(s->view) s->view->Refresh(0);
 }
 
 void ClearIkChain(StickData *chain_start)
 {
-    if(chain_start == nullptr || chain_start->ik_role != StickData::IK_START)
+    if(chain_start == nullptr || !chain_start->IsIkStart())
         return;
     StickData *target = chain_start->ik_target;
     if(target == nullptr)
@@ -1768,12 +1774,57 @@ void ClearIkChain(StickData *chain_start)
     }
 }
 
+/**
+ * @details Moves `top` and its whole subtree (`children` holds every descendant) by `delta`.
+ */
+static void TranslateIkSubtree(StickData *top, const QPointF &delta)
+{
+    if(delta.isNull())
+        return;
+    top->my_line.translate(delta);
+    if(top->view) top->view->Refresh(1);
+    for(StickData *descendant : top->children){
+        descendant->my_line.translate(delta);
+        if(descendant->view) descendant->view->Refresh(1);
+    }
+}
+
+/**
+ * @details Translates the target and its subtree so the target's P1 lands on its parent's
+ * P2, the joint a chain link shares with the next one (MyView::FindIkTargetCandidate()
+ * validates that continuity at creation). No rotation: where the target would be after
+ * rotations it skipped is not stored anywhere.
+ */
+static void SnapIkTargetToChain(StickData *target)
+{
+    if(target->parent != nullptr)
+        TranslateIkSubtree(target, target->parent->my_line.p2() - target->my_line.p1());
+}
+
+/**
+ * @details An independent target keeps only its free end (P2) in place: the whole chain,
+ * target included, is solved toward it, so the target turns with its links. The solve stops
+ * within 2 px, and that leftover would creep over a drag's many steps, so the target and its
+ * subtree are then moved back onto the exact point: the leftover shows at the target's origin
+ * instead (IkTargetGap()), which is also how far an unreachable end ends up detached.
+ */
+static void SolveIkChainToFixedEnd(StickData *target)
+{
+    const QPointF end = target->my_line.p2();
+    SolveIkChain(target->ik_start, end);
+    TranslateIkSubtree(target, end - target->my_line.p2());
+}
+
 void ToggleIkChain(StickData *target)
 {
     if(target == nullptr)
         return;
     if(target->ik_role == StickData::IK_TARGET_ON)
         target->ik_role = StickData::IK_TARGET_OFF;
+    else if(target->IsIkIndependent()){
+        SnapIkTargetToChain(target); // turning the chain off ends the independence too
+        target->ik_role = StickData::IK_TARGET_OFF;
+    }
     else if(target->ik_role == StickData::IK_TARGET_OFF)
         target->ik_role = StickData::IK_TARGET_ON;
     else
@@ -1781,34 +1832,171 @@ void ToggleIkChain(StickData *target)
     if(target->view) target->view->Refresh(0);
 }
 
+/**
+ * @details The independence is a target role (IK_TARGET_INDEPENDENT), not a field, so
+ * Weld()/Chop() pass it to the new chain end with the role and undo/variations/files
+ * carry it without extra code.
+ */
+void SetIkTargetIndependent(StickData *target, bool independent)
+{
+    if(target == nullptr)
+        return;
+    if(independent && target->ik_role == StickData::IK_TARGET_ON)
+        target->ik_role = StickData::IK_TARGET_INDEPENDENT;
+    else if(!independent && target->IsIkIndependent()){
+        target->ik_role = StickData::IK_TARGET_ON;
+        SnapIkTargetToChain(target);
+    }
+    else
+        return;
+    if(target->view) target->view->Refresh(0);
+}
+
+/**
+ * @details The distance between an independent target's origin and the free end of the
+ * link before it: 0 while the chain reaches it, the detachment otherwise.
+ */
+static double IkTargetGap(const StickData *target)
+{
+    return target->parent != nullptr ? QLineF(target->parent->my_line.p2(), target->my_line.p1()).length() : 0;
+}
+
+/**
+ * @details Like the independence, the mode is a target role (IK_TARGET_INDEPENDENT_STOP), so
+ * Weld()/Chop()/undo/files carry it. RestoreIkPins() only blocks a move that takes the
+ * target FURTHER away, so a stopping end that starts out detached would still let the master
+ * move back toward it; re-attaching here keeps that case out of the user's way.
+ */
+void SetIkTargetStopsMoves(StickData *target, bool stop)
+{
+    if(target == nullptr || !target->IsIkIndependent() || target->ik_start == nullptr)
+        return;
+    const qint32 role = stop ? StickData::IK_TARGET_INDEPENDENT_STOP : StickData::IK_TARGET_INDEPENDENT;
+    if(target->ik_role == role)
+        return;
+    target->ik_role = role;
+    if(stop){
+        SolveIkChainToFixedEnd(target);
+        if(IkTargetGap(target) > 2.5) // SolveIkChain()'s tolerance plus rounding
+            SnapIkTargetToChain(target);
+    }
+    if(target->view) target->view->Refresh(0);
+}
+
+/**
+ * @details The side is a start role (IK_START_REVERSED), like the independence is a target
+ * role. An active chain is re-solved in place, which is what turns it over: SolveIkChain()
+ * mirrors a pose that bends the wrong way. An independent target keeps its free end exactly
+ * where it is; an inactive chain only stores the side for when it is back on.
+ */
+void SetIkBendReversed(StickData *chain_start, bool reversed)
+{
+    if(chain_start == nullptr || !chain_start->IsIkStart() || chain_start->ik_target == nullptr)
+        return;
+    const qint32 role = reversed ? StickData::IK_START_REVERSED : StickData::IK_START;
+    if(chain_start->ik_role == role)
+        return;
+    chain_start->ik_role = role;
+    StickData *target = chain_start->ik_target;
+    if(target->IsIkIndependent())
+        SolveIkChainToFixedEnd(target);
+    else if(target->ik_role == StickData::IK_TARGET_ON)
+        SolveIkChain(chain_start, target->my_line.p2());
+}
+
+/**
+ * @details Called before each mouse-move step of a drag: the poses it records are the
+ * pinned ones, since RestoreIkPins() put them back after the previous step. Each stick is
+ * recorded once, even under two independent targets (consecutive chains), and `moved`
+ * itself never is, so a dragged independent target still moves.
+ */
+QList<IkPin> CaptureIkPins(const StickData *moved)
+{
+    QList<IkPin> pins;
+    for(StickData *s : moved->children){
+        for(const StickData *up = s; up != nullptr && up != moved; up = up->parent){
+            if(up->IsIkIndependent()){
+                pins.append({s, s->my_line, s->img_angle, s == up ? IkTargetGap(s) : 0.0});
+                break;
+            }
+        }
+    }
+    return pins;
+}
+
+QList<IkPin> CaptureIkPose(StickData *top)
+{
+    QList<IkPin> pose;
+    pose.append({top, top->my_line, top->img_angle});
+    for(StickData *s : top->children)
+        pose.append({s, s->my_line, s->img_angle});
+    return pose;
+}
+
+void RestoreIkPose(const QList<IkPin> &pose)
+{
+    for(const IkPin &pin : pose){
+        pin.stick->my_line = pin.line;
+        pin.stick->img_angle = pin.img_angle;
+        if(pin.stick->view) pin.stick->view->Refresh(1);
+    }
+}
+
+/**
+ * @details Every pose goes back first, then each chain is solved toward its target's free
+ * end (SolveIkChainToFixedEnd()): that point stays exactly where it was put back, while the
+ * target stick itself turns with the chain, which leaves the links more room to move.
+ * A stopping target blocks the move only when it ends up further away than it was (beyond
+ * the solver's 2 px tolerance), so a target that is already detached never freezes the
+ * figure: a move back toward it still goes through.
+ * ponytail: a chain nested under another chain's link is an off-chain branch of that
+ * link, so the outer solve translates the inner pinned target; pin per solve order if
+ * nested independent chains matter.
+ */
+bool RestoreIkPins(const QList<IkPin> &pins)
+{
+    RestoreIkPose(pins);
+    bool blocked = false;
+    for(const IkPin &pin : pins){
+        StickData *s = pin.stick;
+        if(!s->IsIkIndependent() || s->ik_start == nullptr)
+            continue;
+        SolveIkChainToFixedEnd(s);
+        const double gap = IkTargetGap(s);
+        if(s->ik_role == StickData::IK_TARGET_INDEPENDENT_STOP && gap > 2.5 && gap > pin.gap + 0.5)
+            blocked = true;
+    }
+    return blocked;
+}
+
 void SanitizeFigureIkChains(StickFigure *figure)
 {
     if(figure == nullptr)
         return;
-    // 1) raccogli i membri di ogni catena STRUTTURALMENTE valida
+    // 1) collect the members of every STRUCTURALLY valid chain
     QSet<StickData*> valid_members;
     for(StickData *start : figure->stick_list){
-        if(start->ik_role != StickData::IK_START)
+        if(!start->IsIkStart())
             continue;
         StickData *target = start->ik_target;
         bool ok = target != nullptr
-                && (target->ik_role == StickData::IK_TARGET_ON || target->ik_role == StickData::IK_TARGET_OFF)
+                && target->IsIkTarget()
                 && target->ik_start == start
                 && target != start
-                && IsStickDescendantOf(start, target); // start è un antenato proprio di target
+                && IsStickDescendantOf(start, target); // start is a proper ancestor of target
         if(!ok)
             continue;
-        // percorso target->start via parent: raccoglie i membri (start incluso)
+        // target->start path via parent: collects the members (start included)
         QList<StickData*> members;
         StickData *cur = target;
         while(cur != nullptr && cur != start){ members.append(cur); cur = cur->parent; }
         if(cur != start)
-            continue; // percorso spezzato: catena non valida, non marcare nulla
+            continue; // broken path: invalid chain, mark nothing
         members.append(start);
         for(StickData *m : members)
             valid_members.insert(m);
     }
-    // 2) ogni stick con un ruolo IK ma NON membro di una catena valida torna IK_NONE
+    // 2) every stick with an IK role that is NOT a member of a valid chain goes back to IK_NONE
     for(StickData *s : figure->stick_list){
         if(s->ik_role != StickData::IK_NONE && !valid_members.contains(s)){
             s->ik_role = StickData::IK_NONE;
@@ -1825,11 +2013,11 @@ void SolveIkChain(StickData *chain_start, const QPointF &desired_target_pos)
         return;
     StickData *target = chain_start->ik_target;
 
-    // il percorso start->target è una linea d'antenati ininterrotta per costruzione
-    // (validato una volta da MyView::FindIkTargetCandidate() alla creazione); ricamminarlo
-    // qui è economico e protegge da una modifica strutturale successiva (Weld/SetMaster/
-    // Merge/Split non sanno nulla delle catene IK — vedi la nota in stickdata.h) che
-    // l'avesse spezzato: in quel caso la catena diventa semplicemente inerte
+    // the start->target path is an unbroken line of ancestors by construction
+    // (validated once by MyView::FindIkTargetCandidate() at creation); walking it again
+    // here is cheap and guards against a later structural change (Weld/SetMaster/
+    // Merge/Split know nothing about IK chains — see the note in stickdata.h) that
+    // might have broken it: in that case the chain simply becomes inert
     QList<StickData*> chain;
     StickData *current = target;
     while(current != nullptr && current != chain_start){
@@ -1849,15 +2037,15 @@ void SolveIkChain(StickData *chain_start, const QPointF &desired_target_pos)
     }
     joints[n] = chain[n-1]->my_line.p2();
 
-    QPointF root = chain_start->my_line.p1(); // l'ancora: non si muove mai
+    QPointF root = chain_start->my_line.p1(); // the anchor: never moves
     double total_length = 0;
     for(double len : lengths) total_length += len;
 
-    // non far allontanare il target oltre il raggio raggiungibile dalla catena (spec);
-    // include anche il caso di sovrapposizione a distanza ~0 sull'handle di start: in
-    // quel caso clamp_line ha lunghezza ~0 e setLength(total_length) la allunga comunque
-    // in una direzione arbitraria ma stabile (nessuna divisione per zero, QLineF gestisce
-    // internamente l'angolo di una linea a lunghezza zero come 0)
+    // do not let the target move beyond the radius the chain can reach (spec);
+    // this also covers the case of overlap at distance ~0 on the start handle: in
+    // that case clamp_line has length ~0 and setLength(total_length) still stretches it
+    // in an arbitrary but stable direction (no division by zero, QLineF internally
+    // treats the angle of a zero-length line as 0)
     QPointF clamped_target = desired_target_pos;
     if(total_length > 1e-6){
         QLineF clamp_line(root, desired_target_pos);
@@ -1867,32 +2055,52 @@ void SolveIkChain(StickData *chain_start, const QPointF &desired_target_pos)
         }
     }
     else{
-        clamped_target = root; // catena degenere (tutti segmenti a lunghezza zero)
+        clamped_target = root; // degenerate chain (all segments have zero length)
     }
 
     const int MAX_ITERATIONS = 10;
     const double TOLERANCE = 2.0;
+
+    // the side the chain bends to (IkBendSide() sign): the start role's, "Reverse bend" in the panel
+    const double bend_sign = chain_start->ik_role == StickData::IK_START_REVERSED ? -1.0 : 1.0;
+    // FABRIK keeps collinear joints collinear, so a chain lying straight along root->target
+    // never bends to come closer: lean its inner joints toward its side first (each
+    // iteration then multiplies the lean)
+    if(n >= 2 && QLineF(root, clamped_target).length() < total_length - TOLERANCE){
+        QVector<QPointF> toward_target = joints;
+        toward_target[n] = clamped_target;
+        if(qAbs(IkBendSide(toward_target)) < 0.5){
+            const QLineF axis(root, clamped_target);
+            const QPointF normal = axis.length() > 1e-9
+                    ? QPointF(-axis.dy(), axis.dx()) / axis.length()   // the positive side
+                    : QPointF(1, 0);
+            const double lean = qMax(1.0, 0.01 * total_length);
+            for(int i = 1; i < n; i++)
+                joints[i] += normal * (lean * bend_sign);
+        }
+    }
+
     for(int iteration = 0; iteration < MAX_ITERATIONS; iteration++){
         joints[n] = clamped_target;
 
-        // forward pass (target verso start): il tecnica specificata letteralmente —
-        // scambia P1/P2 così che QLineF::setLength() (che tiene SEMPRE fermo P1) possa
-        // riscalare rispetto al giunto LONTANO invece che quello vicino, poi riscambia
+        // forward pass (target toward start): the technique exactly as specified —
+        // swap P1/P2 so that QLineF::setLength() (which ALWAYS keeps P1 fixed) can
+        // rescale relative to the FAR joint instead of the near one, then swap back
         for(int i = n - 1; i >= 0; i--){
             QLineF segment(joints[i], joints[i+1]);
-            segment = QLineF(segment.p2(), segment.p1()); // 1) scambia P1/P2
-            // 2) P1 (ex P2) è già il giunto lontano aggiornato: nessun'assegnazione ulteriore
+            segment = QLineF(segment.p2(), segment.p1()); // 1) swap P1/P2
+            // 2) P1 (ex P2) is already the updated far joint: no further assignment
             if(segment.length() < 1e-6){
-                joints[i] = segment.p1(); // sovrapposizione: nessuna direzione da preservare
+                joints[i] = segment.p1(); // overlap: no direction to preserve
                 continue;
             }
-            segment.setLength(lengths[i]);                 // 3) riscala a lunghezza originale
-            segment = QLineF(segment.p2(), segment.p1());  // 4) riscambia
+            segment.setLength(lengths[i]);                 // 3) rescale to original length
+            segment = QLineF(segment.p2(), segment.p1());  // 4) swap back
             joints[i] = segment.p1();
         }
 
-        // backward pass (start verso target): l'ancora root è fissa, quindi P1 gioca già
-        // il ruolo che QLineF::setLength() tiene fermo — nessuno scambio necessario
+        // backward pass (start toward target): the root anchor is fixed, so P1 already plays
+        // the role that QLineF::setLength() keeps fixed — no swap needed
         joints[0] = root;
         for(int i = 0; i < n; i++){
             QLineF segment(joints[i], joints[i+1]);
@@ -1908,9 +2116,21 @@ void SolveIkChain(StickData *chain_start, const QPointF &desired_target_pos)
             break;
     }
 
-    // applica la nuova geometria a tutta la catena PRIMA di toccare qualunque view: il
-    // marcatore IK di chain_start legge ik_target->my_line, quindi deve vedere la
-    // posizione finale del target, non quella di un giunto intermedio non ancora risolto
+    // keep the chain on its side: a pose bent the other way is mirrored across the
+    // root->end line, which keeps every link's length and both ends where they are
+    if(IkBendSide(joints) * bend_sign < 0){
+        const QPointF axis = joints[n] - joints[0];
+        const double axis_length_sq = axis.x() * axis.x() + axis.y() * axis.y(); // > 0: the side is not 0
+        for(int i = 1; i < n; i++){
+            const QPointF to_joint = joints[i] - joints[0];
+            const QPointF along = axis * ((to_joint.x() * axis.x() + to_joint.y() * axis.y()) / axis_length_sq);
+            joints[i] = joints[0] + 2 * along - to_joint;
+        }
+    }
+
+    // apply the new geometry to the whole chain BEFORE touching any view: the IK
+    // marker of chain_start reads ik_target->my_line, so it must see the target's
+    // final position, not that of an intermediate joint not yet solved
     QVector<QPointF> old_p2(n), old_p1(n);
     for(int i = 0; i < n; i++){
         old_p2[i] = chain[i]->my_line.p2();
@@ -1918,10 +2138,10 @@ void SolveIkChain(StickData *chain_start, const QPointF &desired_target_pos)
     }
     for(int i = 0; i < n; i++){
         chain[i]->my_line = QLineF(joints[i], joints[i+1]);
-        // "sostituisci il valore di rotazione senza applicarlo" (spec): aggiorna
-        // img_angle direttamente per i tipi che lo usano, MAI tramite Rotate()/
-        // Manipulate() — quelle cascatano sui figli con regole incompatibili col
-        // posizionamento esplicito che questo solve sta già facendo
+        // "replace the rotation value without applying it" (spec): update
+        // img_angle directly for the types that use it, NEVER through Rotate()/
+        // Manipulate() — those cascade onto the children with rules incompatible with the
+        // explicit positioning this solve is already doing
         if(chain[i]->IsImageType() || chain[i]->stick_type == StickData::RECT
                 || chain[i]->stick_type == StickData::TRAPEZOID || chain[i]->stick_type == StickData::TAPER
                 || chain[i]->stick_type == StickData::CIRCLE || chain[i]->stick_type == StickData::POLYGON
@@ -1931,13 +2151,13 @@ void SolveIkChain(StickData *chain_start, const QPointF &desired_target_pos)
         }
     }
 
-    // rami fuori catena: ogni figlio DIRETTO di un anello che non prosegue la catena
-    // (ed il suo intero sottoalbero, già appiattito in children) segue rigidamente lo
-    // spostamento del giunto a cui è ancorato — mirror di StickGraphicsItem::Manipulate().
-    // Un figlio normale è attaccato all'estremità libera (P2) del genitore, uno stepchild
-    // alla sua origine (P1): usare sempre il delta di P2 spostava gli stepchild di un anello
-    // (in particolare gli stepchild del master/start, la cui P1 è FISSA) offsettandoli dal
-    // genitore quando si trascinava il target — bug della master-come-IK_BEGINNING
+    // branches off the chain: every DIRECT child of a link that does not continue the chain
+    // (and its whole subtree, already flattened into children) rigidly follows the
+    // movement of the joint it is anchored to — mirror of StickGraphicsItem::Manipulate().
+    // A normal child is attached to the parent's free end (P2), a stepchild to its
+    // origin (P1): always using the P2 delta moved the stepchildren of a link
+    // (in particular the stepchildren of the master/start, whose P1 is FIXED) offsetting them from the
+    // parent when the target was dragged — the master-as-IK_BEGINNING bug
     for(int i = 0; i < n; i++){
         QPointF p2_delta = chain[i]->my_line.p2() - old_p2[i];
         QPointF p1_delta = chain[i]->my_line.p1() - old_p1[i];
@@ -1945,13 +2165,13 @@ void SolveIkChain(StickData *chain_start, const QPointF &desired_target_pos)
         for(StickData *child : chain[i]->children){
             if(child->parent != chain[i] || child == next_in_chain)
                 continue;
-            // segui l'attaccatura REALE, non il flag stepchild: EndDrawing() eredita
-            // stepchild=true a tutto il sottoalbero di uno stepchild, quindi la
-            // prosecuzione della catena DOPO il target (attaccata alla sua estremità
-            // libera P2) risultava stepchild=true e veniva mossa col delta di P1 (origine)
-            // -> seguiva lo stick PRECEDENTE con un offset, solo sulle catene stepchild
-            // (Group D follow-up). Confronto la P1 del figlio con le vecchie P2/P1 del
-            // genitore per capire a quale estremo è davvero ancorato.
+            // follow the REAL attachment point, not the stepchild flag: EndDrawing() inherits
+            // stepchild=true to the whole subtree of a stepchild, so the
+            // continuation of the chain AFTER the target (attached to its free end
+            // P2) ended up stepchild=true and was moved by the P1 (origin) delta
+            // -> it followed the PREVIOUS stick with an offset, only on stepchild chains
+            // (Group D follow-up). I compare the child's P1 with the parent's old P2/P1
+            // to tell which end it is really anchored to.
             QPointF delta = (QLineF(child->my_line.p1(), old_p2[i]).length()
                              <= QLineF(child->my_line.p1(), old_p1[i]).length())
                             ? p2_delta : p1_delta;

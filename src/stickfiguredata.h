@@ -36,7 +36,7 @@ public:
      */
     StickFigureData *Clone() const;
 
-    static constexpr qint32 CURRENT_VERSION = 3; ///< newest figure record format this build reads (operator>> refuses newer); 2 = layer_options trailer, 3 = variations trailer
+    static constexpr qint32 CURRENT_VERSION = 4; ///< newest figure record format this build reads (operator>> refuses newer); 2 = layer_options trailer, 3 = variations trailer, 4 = IK chains store their bend side (IK_START_REVERSED; an older figure takes it from the pose at load, no new bytes)
     qint32 version = CURRENT_VERSION;    ///< serialization format version of this record
     QString name;                       ///< user-visible layer name
     QList<StickData*> stick_list;        ///< owned sticks forming the figure

@@ -72,8 +72,11 @@ std::function<void(StickData *)> refresh_text_panel; // nullo: UpdateSliders() l
 QWidget *advanced_vector_tab = nullptr;  // no vector panel in the tests: UpdateTab() skips it when null
 std::function<void(StickData *)> refresh_vector_panel; // empty: UpdateSliders() skips it
 std::function<void(StickData *)> refresh_freehand_panel; // empty: UpdateSliders() skips it
-QWidget *advanced_ik_tab = nullptr;      // il tab IK non è esercitato dai test (UpdateSliders lo salta se null)
+QWidget *advanced_ik_tab = nullptr;      // the IK tab is not exercised by the tests (UpdateSliders skips it when null)
 QCheckBox *ik_active_check = nullptr;
+QCheckBox *ik_independent_check = nullptr;
+QCheckBox *ik_stop_check = nullptr;
+QCheckBox *ik_reverse_bend_check = nullptr;
 QWidget *variations_tab = nullptr;       // null in the tests, like library_tab
 QWidget *library_tab = nullptr;          // nullo nei test: la guardia in UpdateTab() confronta puntatori e non trova mai match, comportamento invariato
 QWidget *vertex_width_row = nullptr;

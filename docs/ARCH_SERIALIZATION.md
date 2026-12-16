@@ -55,12 +55,17 @@ from `StickFigureData::operator>>` once the tree exists (the images become varia
 ### Files from a newer version are refused, not misread
 
 Three versions are on the wire and each is checked: the `.sam` header
-(`Animation::CURRENT_VERSION`, 3), `StickFigureData::version` (3) and `StickData::version`
-(`StickData::CURRENT_VERSION`, 15). `FrameData` has none. **Raising a format means raising its
+(`Animation::CURRENT_VERSION`, 3), `StickFigureData::version` (4) and `StickData::version`
+(`StickData::CURRENT_VERSION`, 16). `FrameData` has none. **Raising a format means raising its
 `CURRENT_VERSION` constant** — the in-class default of `version` is that constant, so a writer
 and the reader's limit cannot drift apart. The stick record is the one that matters most: it
 went 2→11 while the file header stayed at 3, so a newer build's `.sam` can hold a too-new
-stick under a perfectly supported header, discoverable only mid-stream.
+stick under a perfectly supported header, discoverable only mid-stream. Figure record 4 adds no
+bytes: it marks that IK chains store their bend side (`IK_START_REVERSED`); an older figure takes
+each chain's side from its pose at load (`StickFigureData::operator>>`). Stick record 16 adds no
+field either: it adds the role values `IK_TARGET_INDEPENDENT`, `IK_TARGET_INDEPENDENT_STOP`
+(independent end that stops a move taking it out of reach) and `IK_START_REVERSED` to the
+existing IK role.
 
 **A stick record read from an older version is raised to `CURRENT_VERSION` at the end of
 `operator>>`.** `operator<<` gates every newer field on the record's own `version`, and

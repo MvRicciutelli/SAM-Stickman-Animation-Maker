@@ -171,6 +171,14 @@ QDataStream &operator>>(QDataStream &stream, StickFigureData &figure_data)
     // tree rebuilt above (a variation's line is relative to its parent)
     for (StickData *stick_data : figure_data.stick_list)
         MigrateImageVariants(*stick_data);
+    // before v4 a chain had no stored bend side and the solver kept whatever side the pose had:
+    // read it from the pose, or every old chain bent the other way would turn over at its next drag
+    if (figure_data.version < 4) {
+        for (StickData *stick_data : figure_data.stick_list) {
+            if (stick_data->ik_role == StickData::IK_START && IkBendSide(IkChainJoints(stick_data)) < 0)
+                stick_data->ik_role = StickData::IK_START_REVERSED;
+        }
+    }
     figure_data.version = StickFigureData::CURRENT_VERSION; // raised: the next save writes the trailer
     return stream;
 }

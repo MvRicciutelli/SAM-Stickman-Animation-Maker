@@ -464,6 +464,40 @@ void MigrateImageVariants(StickData &stick)
     stick.variations.active = shown;
 }
 
+/// @details Each inner joint adds cross(end - root, joint - root) / |end - root|, its signed
+/// distance from the root->end line, so one strongly bent joint outweighs slight wobbles.
+double IkBendSide(const QVector<QPointF> &joints)
+{
+    if (joints.size() < 3)
+        return 0;
+    const QPointF axis = joints.last() - joints.first();
+    const double axis_length = std::hypot(axis.x(), axis.y());
+    if (axis_length < 1e-9)
+        return 0;
+    double side = 0;
+    for (int i = 1; i < joints.size() - 1; i++) {
+        const QPointF to_joint = joints[i] - joints.first();
+        side += (axis.x() * to_joint.y() - axis.y() * to_joint.x()) / axis_length;
+    }
+    return side;
+}
+
+/// @details The same target-to-start walk as SolveIkChain(): the chain is a straight ancestor line.
+QVector<QPointF> IkChainJoints(const StickData *chain_start)
+{
+    QVector<QPointF> joints;
+    if (chain_start == nullptr || chain_start->ik_target == nullptr)
+        return joints;
+    for (const StickData *link = chain_start->ik_target; link != nullptr; link = link->parent) {
+        joints.prepend(link->my_line.p2());
+        if (link == chain_start) {
+            joints.prepend(link->my_line.p1());
+            return joints;
+        }
+    }
+    return {}; // the target is not below the start: no chain to read
+}
+
 StickData::PaintRef StickData::Paint(int shape_index)
 {
     if (stick_type == VECTOR && shape_index >= 0 && shape_index < vector_shapes.size()) {

@@ -246,10 +246,94 @@ void CommitIkChain(StickData *chain_start, StickData *target);
 void ClearIkChain(StickData *chain_start);
 
 /**
- * @brief Flips a chain between IK_TARGET_ON and IK_TARGET_OFF.
- * @param target the chain's target stick (IK_TARGET_ON or IK_TARGET_OFF); no-op otherwise.
+ * @brief Flips a chain between active and IK_TARGET_OFF. An independent target (either
+ *        role) is snapped back onto its chain first (see SetIkTargetIndependent()), so
+ *        turning the chain off also ends its independence.
+ * @param target the chain's target stick (any IsIkTarget() role); no-op otherwise.
  */
 void ToggleIkChain(StickData *target);
+
+/**
+ * @brief Makes an active chain's target independent of the master's moves, or not.
+ * @param target the chain's target stick. Turning it on needs IK_TARGET_ON; turning it off
+ *        needs an independent role (IsIkIndependent()); anything else is a no-op.
+ * @param independent true for IK_TARGET_INDEPENDENT, false for IK_TARGET_ON.
+ *
+ * Turning it off snaps the target and its subtree back onto the chain: a rigid
+ * translation that puts the target's origin (P1) on its parent's free end (P2), where it
+ * would be had it followed the master.
+ */
+void SetIkTargetIndependent(StickData *target, bool independent);
+
+/**
+ * @brief Chooses what a master move that takes an independent target out of its chain's
+ *        reach does: detach the target (IK_TARGET_INDEPENDENT) or stop the move
+ *        (IK_TARGET_INDEPENDENT_STOP, see RestoreIkPins()).
+ * @param target the chain's independent target (IsIkIndependent()); no-op otherwise or when
+ *        the mode is already the asked one.
+ * @param stop true for IK_TARGET_INDEPENDENT_STOP, false for IK_TARGET_INDEPENDENT.
+ *
+ * Turning it on re-attaches a detached target: the chain is re-solved toward it, and a
+ * target still out of reach is snapped onto the chain, so a stopping end never starts out
+ * detached.
+ */
+void SetIkTargetStopsMoves(StickData *target, bool stop);
+
+/**
+ * @brief Sets the side a chain bends to ("Reverse bend"): IK_START_REVERSED or IK_START.
+ * @param chain_start the chain's start (IsIkStart()) with its target; no-op otherwise or
+ *        when the side is already the asked one.
+ * @param reversed true for the negative side (IK_START_REVERSED), false for the positive one.
+ *
+ * An active chain turns over at once: it is re-solved where it is, and the solve mirrors it
+ * to the new side.
+ */
+void SetIkBendReversed(StickData *chain_start, bool reversed);
+
+/**
+ * @brief Pose of one stick an independent IK target keeps in place while the master
+ *        moves: what CaptureIkPins() saw before the move, put back by RestoreIkPins().
+ */
+struct IkPin {
+    StickData *stick;  ///< the target itself or one of its descendants
+    QLineF line;       ///< my_line before the move
+    float img_angle;   ///< img_angle before the move (Rotate() changes it)
+    double gap = 0;    ///< an independent target only: its distance from the chain before the move
+};
+
+/**
+ * @brief Records every independent IK target (IsIkIndependent()) below `moved`, with its
+ *        subtree, before `moved` is dragged (rotated, moved or Plastic-Moved): the free end
+ *        of an independent target follows none of its ancestors.
+ * @param moved the stick about to be dragged; it is never pinned itself.
+ * @return the poses to hand to RestoreIkPins() after the move; empty if none.
+ */
+QList<IkPin> CaptureIkPins(const StickData *moved);
+
+/**
+ * @brief Puts the sticks CaptureIkPins() recorded back in place, then re-solves each
+ *        chain, target included, so it reaches the pinned target's free end (P2): only that
+ *        point (and the subtree hanging from it) stays put, the target stick turns with the
+ *        chain. An unreachable end keeps that point, detached at its origin; the chain
+ *        stretches toward it.
+ * @param pins poses from CaptureIkPins().
+ * @return true when an IK_TARGET_INDEPENDENT_STOP target ended up further from its chain
+ *         than before the move: the caller undoes the move with RestoreIkPose().
+ */
+bool RestoreIkPins(const QList<IkPin> &pins);
+
+/**
+ * @brief Records the pose of `top` and its whole subtree, everything one drag step can move.
+ * @param top the dragged stick, or the start of the chain a target drag solves.
+ * @return the poses to hand to RestoreIkPose() if the step must be undone.
+ */
+QList<IkPin> CaptureIkPose(StickData *top);
+
+/**
+ * @brief Puts back the poses CaptureIkPose() (or CaptureIkPins()) recorded, nothing else.
+ * @param pose the recorded poses.
+ */
+void RestoreIkPose(const QList<IkPin> &pose);
 
 /**
  * @brief Garbage-collects every IK chain in a figure: keeps only sticks that belong to
@@ -272,6 +356,10 @@ void SanitizeFigureIkChains(StickFigure *figure);
  *        length when unreachable), up to 10 iterations or a 2-unit tolerance.
  * @param chain_start the chain's IK_START stick; no-op if it has no target.
  * @param desired_target_pos the position the user is dragging the target's free end to.
+ *
+ * The solved links always bend to the start role's side (IkBendSide(): IK_START positive,
+ * IK_START_REVERSED negative): a straight chain is leaned that way before solving, and a
+ * result on the other side is mirrored across the root->end line.
  *
  * Follows the specified technique literally: each forward-pass step swaps a segment's
  * P1/P2 so QLineF::setLength() (which only ever keeps P1 fixed) can rescale from the

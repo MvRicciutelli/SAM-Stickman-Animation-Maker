@@ -473,12 +473,12 @@ void Animation::UpdateSliders(){
     edit_line_thickness_slider->setValue(cs->pen.width());
     elongate_spinbox->setValue(  current_frame->CurrentStick()->my_line.length());
 
-    // tab "IK properties": compare solo quando lo stick selezionato fa parte di una
-    // catena IK, e sparisce quando non lo è (spec). Gestito qui (non in UpdateTab, che
-    // scatta solo al CAMBIO di stick_type) perché il ruolo IK è ortogonale al tipo, e
-    // UpdateSliders() gira a ogni selezione. La casella riflette lo stato acceso/spento
-    // della catena; il segnale è bloccato durante l'aggiornamento per non innescare
-    // l'handler (che altrimenti spingerebbe un undo spurio) — vedi Widget's ctor.
+    // tab "IK properties": shown only when the selected stick is part of an IK chain,
+    // and removed when it is not (spec). Handled here (not in UpdateTab, which only
+    // fires when stick_type CHANGES) because the IK role is orthogonal to the type, and
+    // UpdateSliders() runs on every selection. The checkboxes reflect the chain's on/off,
+    // independent, stop-at-reach and bend-side state; their signals are blocked during the update so the handlers
+    // do not fire (they would otherwise push a spurious undo) — see Widget's ctor.
     if(my_tab_widget != nullptr && advanced_ik_tab != nullptr){
         int ik_tab_idx = my_tab_widget->indexOf(advanced_ik_tab);
         if(cs->ik_role != StickData::IK_NONE){
@@ -488,6 +488,28 @@ void Animation::UpdateSliders(){
                 ik_active_check->blockSignals(true);
                 ik_active_check->setChecked(StickIsInActiveIkChain(cs));
                 ik_active_check->blockSignals(false);
+            }
+            if(ik_independent_check != nullptr){
+                StickData *start = IkChainStart(cs);
+                ik_independent_check->blockSignals(true);
+                ik_independent_check->setChecked(start != nullptr && start->ik_target != nullptr
+                        && start->ik_target->IsIkIndependent());
+                ik_independent_check->setEnabled(StickIsInActiveIkChain(cs));
+                ik_independent_check->blockSignals(false);
+            }
+            if(ik_stop_check != nullptr){
+                StickData *start = IkChainStart(cs);
+                const StickData *target = start != nullptr ? start->ik_target : nullptr;
+                ik_stop_check->blockSignals(true);
+                ik_stop_check->setChecked(target != nullptr && target->ik_role == StickData::IK_TARGET_INDEPENDENT_STOP);
+                ik_stop_check->setEnabled(target != nullptr && target->IsIkIndependent());
+                ik_stop_check->blockSignals(false);
+            }
+            if(ik_reverse_bend_check != nullptr){
+                StickData *start = IkChainStart(cs);
+                ik_reverse_bend_check->blockSignals(true);
+                ik_reverse_bend_check->setChecked(start != nullptr && start->ik_role == StickData::IK_START_REVERSED);
+                ik_reverse_bend_check->blockSignals(false);
             }
         }
         else if(ik_tab_idx >= 0){

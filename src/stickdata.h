@@ -255,7 +255,7 @@ public:
     /// The newest record format this build reads AND writes; operator>> refuses anything above
     /// it (RejectNewerVersion()), because a newer record's extra fields would be read as the
     /// start of the next record and desync the whole stream.
-    static constexpr qint32 CURRENT_VERSION = 15;
+    static constexpr qint32 CURRENT_VERSION = 16;
     /// The formats of a VECTOR stick's shape list, each named after the fields it added: the read
     /// and write gates compare against these, never against a bare number.
     enum VectorShapesFormat : qint32 {
@@ -285,7 +285,9 @@ public:
                                      ///< freehand_layers, 13 a FREEHAND written cropped and without its
                                      ///< composite (rebuilt on load; the image block's size is the
                                      ///< grid), 14 adds frozen, 15 the variations trailer (an IMAGE's
-                                     ///< extra images become variations on load) — all gated in
+                                     ///< extra images become variations on load), 16 the
+                                     ///< IK_TARGET_INDEPENDENT(_STOP) and IK_START_REVERSED role
+                                     ///< values (no new field) — all gated in
                                      ///< operator<</operator>> so files saved before
                                      ///< those fields existed still load (and operator>> then
                                      ///< raises the record to CURRENT_VERSION)
@@ -749,10 +751,44 @@ public:
         IK_START,        ///< the chain's fixed anchor; ik_target names its target stick
         IK_NODE,         ///< an intermediate link, carried along by the solve
         IK_TARGET_ON,    ///< the chain's effector; solved toward the dragged position
-        IK_TARGET_OFF    ///< same stick, chain toggled off: behaves like a plain stick
+        IK_TARGET_OFF,   ///< same stick, chain toggled off: behaves like a plain stick
+        IK_TARGET_INDEPENDENT, ///< IK_TARGET_ON whose free end (P2) stays put when the master
+                               ///< moves (the chain, this stick included, re-solves to reach
+                               ///< it); record version 16 on
+        IK_START_REVERSED, ///< IK_START whose chain bends to the negative side (IkBendSide() < 0);
+                           ///< IK_START bends to the positive one. Record version 16 on
+        IK_TARGET_INDEPENDENT_STOP ///< IK_TARGET_INDEPENDENT that blocks a master move taking it out
+                                   ///< of the chain's reach instead of detaching. Record version 16 on
     };
 
     qint32 ik_role = IK_NONE;      ///< one of the IkRole values above
+
+    /**
+     * @brief Whether this stick is a chain's target, in any of its states.
+     * @return true for IK_TARGET_ON, IK_TARGET_OFF and both independent roles.
+     */
+    bool IsIkTarget() const
+    {
+        return ik_role == IK_TARGET_ON || ik_role == IK_TARGET_OFF || IsIkIndependent();
+    }
+
+    /**
+     * @brief Whether this stick is an independent chain end, detaching or stopping.
+     * @return true for IK_TARGET_INDEPENDENT and IK_TARGET_INDEPENDENT_STOP.
+     */
+    bool IsIkIndependent() const
+    {
+        return ik_role == IK_TARGET_INDEPENDENT || ik_role == IK_TARGET_INDEPENDENT_STOP;
+    }
+
+    /**
+     * @brief Whether this stick is a chain's start, whichever side the chain bends to.
+     * @return true for IK_START and IK_START_REVERSED.
+     */
+    bool IsIkStart() const
+    {
+        return ik_role == IK_START || ik_role == IK_START_REVERSED;
+    }
     qint32 ik_start_idx = -1;      ///< scratch for (de)serialization only, like parent_idx — see StickFigureData's operator<<
     qint32 ik_target_idx = -1;     ///< scratch for (de)serialization only, like parent_idx
 
@@ -796,6 +832,23 @@ void RestoreVariation(StickData &live, const StickData &snapshot);
  *        relative to the parent), so StickFigureData's operator>> calls it once the tree is built.
  */
 void MigrateImageVariants(StickData &stick);
+
+/**
+ * @brief Which side a joint path bends to: the sum of the inner joints' signed distances from
+ *        the line first joint -> last joint, in scene units.
+ * @param joints an IK chain's joints, root first and free end last.
+ * @return > 0 for the side an IK_START chain bends to, < 0 for IK_START_REVERSED's, 0 when
+ *         straight, or with fewer than 3 joints, or a zero-length root->end line.
+ */
+double IkBendSide(const QVector<QPointF> &joints);
+
+/**
+ * @brief The joints of the chain that starts at @p chain_start: its P1, then each link's P2 up
+ *        to the target's.
+ * @param chain_start the chain's start (IsIkStart()), with its target set.
+ * @return the joints, or an empty list when the walk from the target up to the start breaks.
+ */
+QVector<QPointF> IkChainJoints(const StickData *chain_start);
 
 /**
  * @brief Families of TEXT sticks that a load found missing on this system and replaced
