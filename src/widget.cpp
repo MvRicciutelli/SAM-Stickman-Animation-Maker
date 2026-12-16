@@ -1550,7 +1550,7 @@ Widget::Widget(QWidget *parent)
                 layers(s);
             sync_morph();
         };
-        connect(&view->undo_stack, &QUndoStack::indexChanged, this, sync_morph, Qt::QueuedConnection);
+        connect(view, &MyView::UndoIndexChanged, this, sync_morph, Qt::QueuedConnection);
         connect(view, &MyView::VectorToolChanged, this, sync_tool_buttons);
         // no final addStretch: the splitter with the grid fills the vertical space
     }
@@ -1563,6 +1563,14 @@ Widget::Widget(QWidget *parent)
     AddFrame();
     num = scene->items();
     view->my_animation->CurrentFrame()->CurrentStickFigure() = view->my_animation->CurrentFrame()->stick_figures[0];
+    // one tab per open animation, right above the canvas. Not movable: tab index == index in
+    // view->documents (MyMainWindow::SyncAnimationTabs() keeps the two in step)
+    animation_tabs = new QTabBar(this);
+    animation_tabs->setObjectName("animationTabBar"); // samctl addresses it by name
+    animation_tabs->setTabsClosable(true);
+    animation_tabs->setExpanding(false);
+    animation_tabs->setDocumentMode(true);
+    ui->viewLayout->addWidget(animation_tabs);
     //inserisci il pannello nella finestra
     ui->viewLayout->addWidget(view);
     // multi-selezione dalla lista layer: Ctrl/Shift-click sulle righe seleziona più
@@ -1598,7 +1606,7 @@ Widget::Widget(QWidget *parent)
     // index, restore, frame change) rebuilds the lists after the edit is complete
     connect(ui->toolsTabWidget, &QTabWidget::currentChanged, this, &Widget::RefreshVariationPanel);
     connect(view, &MyView::SelectionChanged, this, &Widget::RefreshVariationPanel, Qt::QueuedConnection);
-    connect(&view->undo_stack, &QUndoStack::indexChanged, this, &Widget::RefreshVariationPanel, Qt::QueuedConnection);
+    connect(view, &MyView::UndoIndexChanged, this, &Widget::RefreshVariationPanel, Qt::QueuedConnection);
     connect(ui->stickLayerView, &QListWidget::currentItemChanged, this, &Widget::RefreshVariationPanel, Qt::QueuedConnection);
     // each name field shows the selected row's name, ready to be edited and renamed
     connect(ui->stickVariationList, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item){
@@ -1738,7 +1746,6 @@ void Widget::WriteJson( ){
     QString path = program_folder.path()+"/config.json";
     CreateJson(path);
 }
-extern int op_count;
 /**
  * @details Snapshots every persisted setting (canvas size, fps, FFmpeg path, autosave
  * interval, handle size) into a fresh QJsonObject and overwrites the file at `path`. The
@@ -4727,7 +4734,7 @@ void Widget::BuildVectorPanel()
             refresh_vector_panel(cs);
     };
     connect(view, &MyView::VectorShapesChanged, this, refresh_current, Qt::QueuedConnection);
-    connect(&view->undo_stack, &QUndoStack::indexChanged, this, refresh_current, Qt::QueuedConnection);
+    connect(view, &MyView::UndoIndexChanged, this, refresh_current, Qt::QueuedConnection);
 
     // the magnet and the smudge, created last (AddToolWithOptions()), in the cells after the nine tools.
     // The tool buttons' two connections above cover them too

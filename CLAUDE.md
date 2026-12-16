@@ -85,6 +85,26 @@ void Widget::on_someBtn_clicked(){
   frame merges its figures into the current frame as layers.
 - `ImageExport::run()` renders a snapshot cloned in its constructor and never reads the live animation.
 
+## Open animations (tabs) (details: `docs/ARCH_LIFETIME_UNDO.md`)
+
+- One `MyView`, one scene and one frame/layer list show the ACTIVE `AnimationDocument` (`MyView::documents`,
+  `active_document`): its Animation, its `QUndoStack` (`MyView::undo_stack` is a pointer to it), its path and `op_count`
+  (no globals any more). `my_animation`/`undo_stack` are re-pointed only by `ActivateDocument()`.
+- The globals `W`/`H`, `my_rect`/`limit_rect` and the scene rect belong to the active document; a parked one keeps its
+  size in `Animation::width/height` and its frame rows in `frame_rows`. Save only the active document (`operator<<`
+  writes `W`/`H`).
+- Leaving a document ends every session first (draw, vector, polygon, IK, half-drawn stick) while it is still
+  active, never through `ChangeTool()` (frees `image_draw_buffer` while `tool` stays DRAWIMG), and runs
+  `UpdateFrameOrder()` (as the frame-list click's `StoreUndo()` does): `EnterFrame()` re-attaches only
+  `num_of_items` views, which lags a just-drawn stick.
+- Free an inactive document only through `DestroyDocument()`, never `DeleteFrame()`/`ClearAnimation()` (they clear
+  the shared scene and lists). It disconnects the stack before deleting it (`~QUndoStack` emits `indexChanged`).
+- Widgets follow `MyView::UndoIndexChanged`, never a stack directly (the stack changes under them).
+- Clipboards and the library (`copy_stick_figure_buffer`, `stick_copy_buffer`, `multi_copy_buffer`,
+  `vector_clipboard`, `freehand_clipboard`, `Widget::frame_copy_buffer`, `stick_library_buffer`) are pure data
+  OUTSIDE the documents: that is what makes cross-animation paste work. Never move one into a document.
+- Playback blocks switching and closing tabs. Closing the last tab closes the window.
+
 ## Serialization (details: `docs/ARCH_SERIALIZATION.md`)
 
 - `.sam` = animation, `.samlib` = library (formerly `.mAnim`/`.marlib`; both still load, saves write the

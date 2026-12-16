@@ -655,15 +655,19 @@ static void ReadAnimationFileData(QDataStream &stream, AnimationFileData &file)
         }
     }
 }
-void Animation::SaveAnimation(QString file_name){
+/// @details False when the file cannot be opened, or the stream or the file reports a write error
+/// (a full disk): the caller must not then treat the animation as saved.
+bool Animation::SaveAnimation(QString file_name){
     QFile file(file_name);
     if(!file.open(QIODevice::WriteOnly))
     {
-        return;
+        return false;
     }
     QDataStream out(&file);
     out << *this;
+    const bool written = out.status() == QDataStream::Ok && file.error() == QFileDevice::NoError;
     file.close();
+    return written && file.error() == QFileDevice::NoError;
 }
 bool Animation::LoadAnimation(QString name)
 {

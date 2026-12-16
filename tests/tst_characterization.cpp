@@ -77,6 +77,23 @@ struct ModalDismisser
     }
 };
 
+// The slots share one animation and expect its last frame to be current: a test that opens other
+// animations puts the original back on screen and frees the others from a destructor, so a
+// failing QVERIFY (an early return) cannot leave a later slot on the wrong animation.
+struct DocumentRestore
+{
+    MyView *view;
+    AnimationDocument *home;
+    ~DocumentRestore()
+    {
+        view->ActivateDocument(home);
+        const QList<AnimationDocument *> documents = view->documents;
+        for (AnimationDocument *doc : documents)
+            if (doc != home)
+                view->DestroyDocument(doc);
+    }
+};
+
 class TestCharacterization : public QObject
 {
     Q_OBJECT
@@ -103,6 +120,18 @@ class TestCharacterization : public QObject
         view->MoveToFrame(added_frame);
         AddStick();
         return added_frame;
+    }
+
+    // replicates MyMainWindow::on_actionNew_Blank_Animation_triggered() (mymainwindow.cpp): a new
+    // animation in its own tab, active, with one starter frame and no unsaved work
+    AnimationDocument *OpenDocument()
+    {
+        AnimationDocument *doc = view->NewDocument();
+        view->ActivateDocument(doc);
+        AddFrame();
+        CurrentFrame()->current_stick_figure = CurrentFrame()->stick_figures[0];
+        doc->op_count = 0;
+        return doc;
     }
 
     // replicates MyView::DrawCmd() for a LINE stick, press + release (myview.cpp:449) —
@@ -1249,18 +1278,18 @@ private slots:
             cs->brush.setColor(tint);
         };
         bool drag_latch = false;
-        const int undo_before = view->undo_stack.index();
+        const int undo_before = view->undo_stack->index();
         for(int percent : { 90, 70, 40 })   // un trascinamento: tre valueChanged di fila
             set_fill_opacity(percent, drag_latch);
         drag_latch = false;                // sliderReleased
 
         stick = CurrentFrame()->CurrentStick();
         QVERIFY(qAbs(StickGraphicsItem::FillOpacity(stick->brush) - 0.4) < 0.01);
-        QCOMPARE(view->undo_stack.index(), undo_before + 1); // UN solo passo, non tre
-        view->undo_stack.undo();
+        QCOMPARE(view->undo_stack->index(), undo_before + 1); // UN solo passo, non tre
+        view->undo_stack->undo();
         QVERIFY(qAbs(StickGraphicsItem::FillOpacity(CurrentFrame()->CurrentStick()->brush) - 1.0)
                 < 0.01);
-        view->undo_stack.redo();
+        view->undo_stack->redo();
 
         // --- e il tiling non cola sul riempimento successivo. Il flag è per-stick, ma
         // SetGraphics() lo copia da my_texture_tiled: dopo un'immagine non ripetuta, un pattern
@@ -1945,10 +1974,10 @@ private slots:
         QLineF moved_line = CurrentStickFigure()->stick_list[0]->my_line;
         QVERIFY(moved_line != original_line);
 
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         QCOMPARE(CurrentFrame()->stick_figures[figure_index]->stick_list[0]->my_line, original_line);
 
-        view->undo_stack.redo();
+        view->undo_stack->redo();
         QCOMPARE(CurrentFrame()->stick_figures[figure_index]->stick_list[0]->my_line, moved_line);
     }
 
@@ -1960,11 +1989,11 @@ private slots:
         AddFrame();
         QCOMPARE(view->my_animation->frame_list.count(), frames_before + 1);
 
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         QCOMPARE(view->my_animation->frame_list.count(), frames_before);
         QCOMPARE(CurrentFrame()->frame_number, current_number_before);
 
-        view->undo_stack.redo();
+        view->undo_stack->redo();
         QCOMPARE(view->my_animation->frame_list.count(), frames_before + 1);
     }
 
@@ -1994,7 +2023,7 @@ private slots:
         CurrentFrame()->total_sticks.append(img_stick);
         const int frames = view->my_animation->frame_list.count();
 
-        view->undo_stack.undo(); // CMD_ADDFRAME+undo: deletes the frame img_stick lives in
+        view->undo_stack->undo(); // CMD_ADDFRAME+undo: deletes the frame img_stick lives in
         QCOMPARE(view->my_animation->frame_list.count(), frames - 1);
     }
 
@@ -2012,12 +2041,12 @@ private slots:
         view->MoveToFrame(CurrentFrame());
         QCOMPARE(view->my_animation->frame_list.count(), frames_before - 1);
 
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         QCOMPARE(view->my_animation->frame_list.count(), frames_before);
         QCOMPARE(CurrentFrame()->frame_number, deleted_number);
         QCOMPARE(CurrentFrame()->total_sticks.count(), sticks_before);
 
-        view->undo_stack.redo();
+        view->undo_stack->redo();
         QCOMPARE(view->my_animation->frame_list.count(), frames_before - 1);
     }
 
@@ -2033,7 +2062,7 @@ private slots:
         view->MoveToFrame(other_frame);
         QCOMPARE(CurrentFrame()->frame_number, 0);
 
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         QCOMPARE(CurrentFrame()->frame_number, origin_number);
     }
 
@@ -2076,10 +2105,10 @@ private slots:
         QCOMPARE(start_stick->my_line, QLineF(100, 100, 100, 200));
         QCOMPARE(end_stick->my_line, QLineF(200, 100, 200, 300));
 
-        view->undo_stack.undo(); // un solo passo deve togliere tutti e tre
+        view->undo_stack->undo(); // un solo passo deve togliere tutti e tre
         QCOMPARE(view->my_animation->frame_list.count(), frames_before);
         QCOMPARE(CurrentFrame()->frame_number, start_index);
-        view->undo_stack.redo();
+        view->undo_stack->redo();
         QCOMPARE(view->my_animation->frame_list.count(), frames_before + 3);
         QCOMPARE(view->my_animation->frame_list[start_index + 2]
                  ->stick_figures[0]->stick_list[0]->my_line, QLineF(150, 100, 150, 250));
@@ -2143,9 +2172,9 @@ private slots:
         QCOMPARE(view->my_animation->frame_list[paste_at + 1]->stick_figures[0]->stick_list[0]->my_line,
                  QLineF(40, 30, 40, 90));
 
-        view->undo_stack.undo(); // un solo passo deve togliere entrambi
+        view->undo_stack->undo(); // un solo passo deve togliere entrambi
         QCOMPARE(view->my_animation->frame_list.count(), frames_before);
-        view->undo_stack.redo();
+        view->undo_stack->redo();
         QCOMPARE(view->my_animation->frame_list.count(), frames_before + 2);
 
         // la sequenza che segfaultava: LASCIARE il blocco (le righe della lista layer del
@@ -2155,19 +2184,19 @@ private slots:
         // vedi MyView::ClearLayerRows(). Serve un blocco IN CODA: il current riassegnato
         // ricade sull'ultimo frame rimasto, cioè sul prossimo che il ciclo cancella
         view->MoveToFrame(view->my_animation->frame_list[0]);
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         QCOMPARE(view->my_animation->frame_list.count(), frames_before);
-        view->undo_stack.redo();
+        view->undo_stack->redo();
         QCOMPARE(view->my_animation->frame_list.count(), frames_before + 2);
 
         // ...e ora cancellali insieme, che è l'altra direzione dello stesso comando
         QVERIFY(view->DeleteFrames(paste_at, 2));
         QCOMPARE(view->my_animation->frame_list.count(), frames_before);
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         QCOMPARE(view->my_animation->frame_list.count(), frames_before + 2);
         QCOMPARE(view->my_animation->frame_list[paste_at]->stick_figures[0]->stick_list[0]->my_line,
                  QLineF(30, 30, 30, 80));
-        view->undo_stack.redo();
+        view->undo_stack->redo();
         QCOMPARE(view->my_animation->frame_list.count(), frames_before);
         // un blocco che comprende TUTTI i frame è rifiutato senza toccare niente:
         // un'animazione ha sempre almeno un frame
@@ -2260,19 +2289,19 @@ private slots:
         CurrentFrame()->CurrentStickFigure() = nullptr;
         QVERIFY(!view->CopyStickBranch().isEmpty()); // no stick selected
         QVERIFY(view->stick_copy_buffer == nullptr);
-        QCOMPARE(view->undo_stack.count(), 0);
+        QCOMPARE(view->undo_stack->count(), 0);
 
         // copy the arm: arm + hand, no undo step
         view->my_animation->UpdateSelection(arm);
         QVERIFY(view->CopyStickBranch().isEmpty());
-        QCOMPARE(view->undo_stack.count(), 0);
+        QCOMPARE(view->undo_stack->count(), 0);
         QCOMPARE(view->stick_copy_buffer->stick_list.count(), 2);
         QVERIFY(view->stick_copy_buffer->master_stick->parent == nullptr);
 
         // paste under the hand: shifted by hand.P2 - arm.P1 = (80, 60)
         view->my_animation->UpdateSelection(hand);
         QVERIFY(view->PasteStickBranch().isEmpty());
-        QCOMPARE(view->undo_stack.count(), 1);
+        QCOMPARE(view->undo_stack->count(), 1);
         QCOMPARE(figure->stick_list.count(), 7);
         StickData *arm2 = figure->stick_list[5];
         StickData *hand2 = figure->stick_list[6];
@@ -2305,13 +2334,13 @@ private slots:
         QCOMPARE(master2->parent, hand);
         QCOMPARE(master2->my_line.p1(), hand->my_line.p2());
         QCOMPARE(master2->children.count(), 6);
-        QCOMPARE(view->undo_stack.count(), 3);
+        QCOMPARE(view->undo_stack->count(), 3);
 
         // each paste undoes on its own (the frame is rebuilt, so read it afresh)
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         QCOMPARE(CurrentFrame()->stick_figures.first()->stick_list.count(), 9);
-        view->undo_stack.undo();
-        view->undo_stack.undo();
+        view->undo_stack->undo();
+        view->undo_stack->undo();
         QCOMPARE(CurrentFrame()->stick_figures.first()->stick_list.count(), 5);
         QVERIFY(view->stick_copy_buffer != nullptr); // undo leaves the buffer alone
     }
@@ -2363,8 +2392,8 @@ private slots:
         QCOMPARE(arm4->my_line.p1(), master->my_line.p1());
         QVERIFY(arm4->stepchild && figure->stick_list[8]->stepchild);
 
-        QCOMPARE(view->undo_stack.count(), 3);
-        view->undo_stack.undo();
+        QCOMPARE(view->undo_stack->count(), 3);
+        view->undo_stack->undo();
         QCOMPARE(CurrentFrame()->stick_figures.first()->stick_list.count(), 7);
     }
 
@@ -2387,7 +2416,7 @@ private slots:
             QVERIFY(empty->stick_list.isEmpty() && CurrentFrame()->CurrentStick() == nullptr);
             view->ClearUndo();
             QVERIFY(view->PasteStickBranch(at_origin).isEmpty());
-            QCOMPARE(view->undo_stack.count(), 1);
+            QCOMPARE(view->undo_stack->count(), 1);
             QCOMPARE(empty->stick_list.count(), 2);
             StickData *root = empty->stick_list[0];
             StickData *child = empty->stick_list[1];
@@ -2401,7 +2430,7 @@ private slots:
             QVERIFY(root->view != nullptr && CurrentFrame()->total_sticks.contains(child));
             QCOMPARE(CurrentFrame()->CurrentStickFigure(), empty);
             QCOMPARE(CurrentFrame()->CurrentStick(), root);
-            view->undo_stack.undo();
+            view->undo_stack->undo();
             QVERIFY(CurrentFrame()->stick_figures.last()->stick_list.isEmpty());
         }
 
@@ -2410,7 +2439,7 @@ private slots:
         CurrentFrame()->CurrentStick() = nullptr;
         view->ClearUndo();
         QVERIFY(!view->PasteStickBranch().isEmpty());
-        QCOMPARE(view->undo_stack.count(), 0);
+        QCOMPARE(view->undo_stack->count(), 0);
         QCOMPARE(CurrentFrame()->stick_figures.first()->stick_list.count(), 3);
     }
 
@@ -2893,10 +2922,10 @@ private slots:
         QLineF dragged_line = CurrentFrame()->stick_figures[figure_index]->stick_list[0]->my_line;
         QVERIFY(dragged_line != original_line);
 
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         QCOMPARE(CurrentFrame()->stick_figures[figure_index]->stick_list[0]->my_line, original_line);
 
-        view->undo_stack.redo();
+        view->undo_stack->redo();
         QCOMPARE(CurrentFrame()->stick_figures[figure_index]->stick_list[0]->my_line, dragged_line);
 
         view->SetTool(NOTOOL);
@@ -2946,7 +2975,7 @@ private slots:
         QVERIFY(!view->TextureArrowPoints(false, &tail, &tip));
 
         // --- trascina la PUNTA: angolo e scala insieme
-        const int undo_before = view->undo_stack.index();
+        const int undo_before = view->undo_stack->index();
         QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier,
                           view->mapFromScene(tip));
         QTest::mouseMove(view->viewport(), view->mapFromScene(tip + QPointF(30, 30)));
@@ -2957,10 +2986,10 @@ private slots:
         QVERIFY(qAbs(dragged.angle) > 5.0);             // e ruotata
         QCOMPARE(dragged.offset, QPointF(0, 0));        // la punta non tocca l'offset
         // tutto il trascinamento è UN solo passo di undo (StoreUndo() una volta, al press)
-        QCOMPARE(view->undo_stack.index(), undo_before + 1);
-        view->undo_stack.undo();
+        QCOMPARE(view->undo_stack->index(), undo_before + 1);
+        view->undo_stack->undo();
         QVERIFY(qAbs(ReadTextureXf(CurrentStickFigure()->stick_list.last()->brush).scale - 1.0) < 1e-6);
-        view->undo_stack.redo();
+        view->undo_stack->redo();
         stick = CurrentStickFigure()->stick_list.last();
 
         // --- trascina la CODA: solo l'offset
@@ -3048,12 +3077,12 @@ private slots:
 
         // granularità per-vertice: un undo toglie SOLO l'ultimo vertice (il frame viene
         // ricostruito dallo snapshot, quindi lo stick va ripescato dalla lista)
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         StickData *restored = CurrentFrame()->stick_figures.last()->stick_list.last();
         QCOMPARE(restored->stick_type, (qint32)StickData::POLYGON);
         QCOMPARE(restored->polygon_points.count(), 2);
 
-        view->undo_stack.redo();
+        view->undo_stack->redo();
         restored = CurrentFrame()->stick_figures.last()->stick_list.last();
         QCOMPARE(restored->polygon_points.count(), 3);
 
@@ -3152,7 +3181,7 @@ private slots:
                 if (QLineF(v[i], p).length() < 0.01) return i;
             return -1;
         };
-        auto top_command = [this]() { return view->undo_stack.command(view->undo_stack.index() - 1); };
+        auto top_command = [this]() { return view->undo_stack->command(view->undo_stack->index() - 1); };
 
         click(QPointF(100, 100));
         click(QPointF(200, 100));
@@ -3199,11 +3228,11 @@ private slots:
         }
 
         // one undo removes the last branch point, redo brings it back
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         ml = CurrentStickFigure()->stick_list.last();
         QCOMPARE(ml->view->SceneVertices().count(), 4);
         QCOMPARE(index_of(ml->view->SceneVertices(), QPointF(200, 300)), -1);
-        view->undo_stack.redo();
+        view->undo_stack->redo();
         ml = CurrentStickFigure()->stick_list.last();
         QCOMPARE(ml->view->SceneVertices().count(), 5);
 
@@ -3299,7 +3328,7 @@ private slots:
         QCOMPARE(ml->view->SceneVertices().count(), 2);
         QVERIFY(ml->view->selected_vertices.isEmpty());
         // ...one undo brings it back
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         ml = CurrentStickFigure()->stick_list.last();
         QCOMPARE(ml->view->SceneVertices().count(), 3);
         // two vertices of a three-vertex line: one would be left, so the stick goes whole
@@ -3343,7 +3372,7 @@ private slots:
         QCOMPARE(ml->view->selected_vertices.count(), 1);
         view->SetVertexCap(B);
         QCOMPARE(ml->MultilineCaps(), (QList<qint32>{S, R, R, B}));
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         ml = CurrentStickFigure()->stick_list.last();
         QCOMPARE(ml->MultilineCaps(), (QList<qint32>{S, R, R, S}));
         QCOMPARE(view->my_vertex_cap, B); // the choice itself is not undone: it is the drawing setting
@@ -3847,7 +3876,7 @@ private slots:
         view->SetTool(DISPLACE);
         auto at = [this](QPointF scene) { return view->mapFromScene(scene); };
         // QUndoStack's index stops growing at the undo limit, its signal doesn't
-        QSignalSpy pushes(&view->undo_stack, &QUndoStack::indexChanged);
+        QSignalSpy pushes(view->undo_stack, &QUndoStack::indexChanged);
 
         QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(QPointF(200, 260)));
         QCOMPARE(CurrentFrame()->CurrentStick(), stick);
@@ -3961,7 +3990,7 @@ private slots:
             QApplication::sendEvent(view->viewport(), &ev);
         };
         auto near = [](QPointF a, QPointF b) { return QLineF(a, b).length() < 1e-3; };
-        QSignalSpy pushes(&view->undo_stack, &QUndoStack::indexChanged);
+        QSignalSpy pushes(view->undo_stack, &QUndoStack::indexChanged);
 
         // Alt on a LINE: ignored
         const QLineF grandchild_line = grandchild->my_line;
@@ -4004,7 +4033,7 @@ private slots:
                  "the grandchild did not shift rigidly");
         QCOMPARE(pushes.count(), 1);
 
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         figure = CurrentStickFigure(); // undo rebuilt the figure
         QCOMPARE(figure->stick_list[figure->stick_list.count() - 3]->my_line, before_line);
         QCOMPARE(figure->stick_list[figure->stick_list.count() - 2]->my_line, child_line);
@@ -4028,7 +4057,7 @@ private slots:
         auto at = [this](QPointF scene) { return view->mapFromScene(scene); };
         // the FREEZE tool: a click on empty canvas freezes nothing, a click on the child freezes
         // it (one undo step), a second click changes nothing (no step)
-        QSignalSpy pushes(&view->undo_stack, &QUndoStack::indexChanged);
+        QSignalSpy pushes(view->undo_stack, &QUndoStack::indexChanged);
         view->SetTool(FREEZE);
         QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(QPointF(600, 500)));
         QVERIFY(!child->frozen && !parent->frozen);
@@ -4081,7 +4110,7 @@ private slots:
         QVERIFY(qAbs(child->my_line.length() - child_line.length()) < 0.05);
         QVERIFY(child->my_line != child_line);
 
-        view->undo_stack.undo(); // the parent drag: rebuilds the figure and its views
+        view->undo_stack->undo(); // the parent drag: rebuilds the figure and its views
         StickData *restored = CurrentStickFigure()->stick_list.last();
         QVERIFY(restored->frozen);
         QVERIFY(restored->view && !restored->view->stick_handle[0]->isVisible());
@@ -4157,7 +4186,7 @@ private slots:
         QCOMPARE(fig_b->stick_list[0]->pen.color(), QColor(Qt::red));
         QVERIFY(view->MultiSelectionActive()); // l'operazione non rompe la selezione
 
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         // il frame è stato ricostruito: ripesca le figure per indice
         StickFigure *restored_a = CurrentFrame()->stick_figures[CurrentFrame()->stick_figures.count()-2];
         QCOMPARE(restored_a->stick_list[0]->pen.color(), original);
@@ -4587,7 +4616,7 @@ private slots:
         QCOMPARE(s->vertex_widths.count(), 2);
         QCOMPARE(s->my_line, line);
 
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         QCOMPARE(CurrentStickFigure()->stick_list.last()->stick_type, (qint32)StickData::POLYGON);
     }
 
@@ -5209,12 +5238,12 @@ private slots:
                           view->mapFromScene(QPointF(100, 350)));
         QCOMPARE(grandchild->ik_role, (qint32)StickData::IK_TARGET_ON);
 
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         // il frame è stato ricostruito dallo snapshot: ripesca gli stick per indice
         StickFigure *restored_figure = CurrentStickFigure();
         QCOMPARE(restored_figure->stick_list[2]->ik_role, (qint32)StickData::IK_NONE);
 
-        view->undo_stack.redo();
+        view->undo_stack->redo();
         QCOMPARE(CurrentStickFigure()->stick_list[2]->ik_role, (qint32)StickData::IK_TARGET_ON);
 
         view->SetTool(NOTOOL);
@@ -5237,7 +5266,7 @@ private slots:
         QCOMPARE(master->ik_role, (qint32)StickData::IK_START);
         QCOMPARE(grandchild->ik_role, (qint32)StickData::IK_TARGET_ON);
 
-        view->undo_stack.undo(); // ONE undo must remove the whole gesture
+        view->undo_stack->undo(); // ONE undo must remove the whole gesture
 
         StickFigure *fig = CurrentStickFigure(); // frame rebuilt: old pointers are stale
         QCOMPARE(fig->stick_list[0]->ik_role, (qint32)StickData::IK_NONE); // start reusable
@@ -8096,7 +8125,7 @@ private slots:
 
         go(first);
         const QList<qint64> before_undo = icon_keys();
-        view->undo_stack.undo();                          // rebuilds the current frame
+        view->undo_stack->undo();                          // rebuilds the current frame
         QCoreApplication::processEvents();
         QVERIFY2(icon_keys() != before_undo, "the undo kept the old thumbnails");
     }
@@ -8918,11 +8947,11 @@ private slots:
                 data->current_stick_figure = data->stick_figures.first();
             block << data;
         }
-        view->undo_stack.beginMacro("Import movie clip");
+        view->undo_stack->beginMacro("Import movie clip");
         view->InsertFrames(start, block);
         if (replaced > 0)
             view->DeleteFrames(start + clip.frames.count(), replaced);
-        view->undo_stack.endMacro();
+        view->undo_stack->endMacro();
         view->MoveToFrame(animation->frame_list[start]);
 
         QCOMPARE(animation->frame_list.count(), frames_before + 1); // the current one was the last
@@ -8931,7 +8960,7 @@ private slots:
         QCOMPARE(animation->frame_list[start + 1]->stick_figures.count(), 1);
         QCOMPARE(animation->frame_list[start + 1]->stick_figures[0]->stick_list.count(), 3);
 
-        view->undo_stack.undo(); // the whole macro: one step
+        view->undo_stack->undo(); // the whole macro: one step
         QCOMPARE(animation->frame_list.count(), frames_before);
         QCOMPARE(animation->frame_list[start]->stick_figures.count(), layers_before);
         view->MoveToFrame(animation->frame_list.last()); // later tests expect to stand on the last frame
@@ -9203,7 +9232,7 @@ private slots:
         view->resize(800, 600);
         DrawStick(QPointF(400, 100), QPointF(400, 200));
         const QLineF line = CurrentStickFigure()->stick_list[0]->my_line;
-        const int undo_count = view->undo_stack.count();
+        const int undo_count = view->undo_stack->count();
         const QRectF scene_rect = scene->sceneRect();
         QWidget *vp = view->viewport();
         // QTest::mouseMove() takes no modifiers, and Shift is the point of the snap
@@ -9298,7 +9327,7 @@ private slots:
         QCOMPARE(zoom_lvl, 1.0f);
 
         QCOMPARE(CurrentStickFigure()->stick_list[0]->my_line, line);
-        QCOMPARE(view->undo_stack.count(), undo_count);
+        QCOMPARE(view->undo_stack->count(), undo_count);
         QCOMPARE(scene->sceneRect(), scene_rect);
     }
 
@@ -9471,7 +9500,7 @@ private slots:
         QCOMPARE(view->vector_tool, (int)MyView::VT_PEN);
         QVERIFY(v->vector_shapes.isEmpty());
 
-        QSignalSpy pushes(&view->undo_stack, &QUndoStack::indexChanged);
+        QSignalSpy pushes(view->undo_stack, &QUndoStack::indexChanged);
         click(QPointF(200, 100));
         QCOMPARE(v->vector_shapes.count(), 1);
         QCOMPARE(v->vector_shapes[0].nodes.count(), 1);
@@ -9505,7 +9534,7 @@ private slots:
 
         // undo in the middle of the session takes that anchor (and its new shape) back; the frame
         // is rebuilt from the snapshot, and the pen keeps drawing on the rebuilt stick
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         v = CurrentStickFigure()->stick_list.last();
         QCOMPARE(v->vector_shapes.count(), 2);
         QCOMPARE(view->vector_tool, (int)MyView::VT_PEN);
@@ -9580,7 +9609,7 @@ private slots:
         click(QPointF(250, 300), Qt::RightButton);
 
         // the outline of the current shape, halfway along the straight segment from (300,100) to (200,100)
-        QSignalSpy pushes(&view->undo_stack, &QUndoStack::indexChanged);
+        QSignalSpy pushes(view->undo_stack, &QUndoStack::indexChanged);
         click(QPointF(250, 100));
         QCOMPARE(pushes.count(), 1);
         v = CurrentStickFigure()->stick_list.last();
@@ -9638,10 +9667,10 @@ private slots:
 
         // the slots share one undo stack: at MAXUNDO a push drops the oldest entry and the count
         // stays, so measure "one undo step" on an empty history
-        view->undo_stack.clear();
-        const int steps = view->undo_stack.count();
+        view->undo_stack->clear();
+        const int steps = view->undo_stack->count();
         QVERIFY(view->FlipVectorShapes({0}, true));
-        QCOMPARE(view->undo_stack.count(), steps + 1);
+        QCOMPARE(view->undo_stack->count(), steps + 1);
         for(int j = 0; j < before.nodes.count(); j++){
             const VectorNode &a = before.nodes[j], &b = v->vector_shapes[0].nodes[j];
             const QPointF pa = to_scene.map(a.pos), pb = to_scene.map(b.pos);
@@ -9739,17 +9768,17 @@ private slots:
         view->vector_magnet_radius = 400; // every anchor in reach
         view->vector_magnet_strength = 100;
         const QList<qreal> before = distances(attract_at);
-        const int steps = view->undo_stack.count();
+        const int steps = view->undo_stack->count();
         click(attract_at);
         const QList<qreal> pulled = distances(attract_at);
         for(int j = 0; j < 3; j++)
             QVERIFY2(pulled[j] < before[j], "an anchor in reach was not attracted");
-        QCOMPARE(view->undo_stack.count(), steps + 1);
+        QCOMPARE(view->undo_stack->count(), steps + 1);
 
         view->vector_magnet_radius = 5; // nothing in reach: no change, no step
         click(QPointF(500, 400));
         QCOMPARE(distances(attract_at), pulled);
-        QCOMPARE(view->undo_stack.count(), steps + 1);
+        QCOMPARE(view->undo_stack->count(), steps + 1);
 
         view->vector_magnet_radius = 400;
         view->vector_magnet_strength = -100;
@@ -9757,7 +9786,7 @@ private slots:
         click(repel_at);
         for(int j = 0; j < 3; j++)
             QVERIFY2(distances(repel_at)[j] > unpushed[j], "an anchor in reach was not repelled");
-        QCOMPARE(view->undo_stack.count(), steps + 2);
+        QCOMPARE(view->undo_stack->count(), steps + 2);
         view->Undo();
         v = CurrentStickFigure()->stick_list.last();
         QCOMPARE(distances(attract_at), pulled);
@@ -9805,11 +9834,11 @@ private slots:
         view->draw_brush_size = 100;    // 50 screen px of reach
         view->draw_brush_hardness = 100; // full weight almost to the rim
         view->draw_brush_opacity = 0;
-        const int steps = view->undo_stack.count();
+        const int steps = view->undo_stack->count();
         const QPointF a0 = anchor(0), a1 = anchor(1);
         drag(QPointF(300, 110), QPointF(330, 110));
         QCOMPARE(anchor(1), a1);
-        QCOMPARE(view->undo_stack.count(), steps);
+        QCOMPARE(view->undo_stack->count(), steps);
 
         view->draw_brush_opacity = 100;
         drag(QPointF(300, 110), QPointF(330, 110));
@@ -9817,7 +9846,7 @@ private slots:
         const QPointF dragged = view->mapToScene(at(QPointF(330, 110))) - view->mapToScene(at(QPointF(300, 110)));
         QVERIFY2(QLineF(anchor(1), a1 + dragged).length() < 1e-6, "the anchor under the brush did not follow the drag");
         QVERIFY2(QLineF(anchor(0), a0).length() < 1e-6, "an anchor out of reach moved");
-        QCOMPARE(view->undo_stack.count(), steps + 1);
+        QCOMPARE(view->undo_stack->count(), steps + 1);
 
         QTest::keyClick(view, Qt::Key_Escape);
         QCOMPARE(view->vector_tool, (int)MyView::VT_NONE);
@@ -9967,7 +9996,7 @@ private slots:
         StickData *a = AddVectorStick(QPointF(200, 100), QPointF(200, 200),
                                       { SquareShape(QPointF(-0.5, 0), 1.0, QBrush(Qt::gray)),
                                         SquareShape(QPointF(0, 0.5), 0.3, QBrush(Qt::darkGray)) });
-        QSignalSpy steps(&view->undo_stack, &QUndoStack::indexChanged);
+        QSignalSpy steps(view->undo_stack, &QUndoStack::indexChanged);
         view->SetVectorShapeDepth({ 0 }, 5.0);
         QCOMPARE(a->vector_shapes[0].depth_offset, 5.0 - a->z);
         QVERIFY(a->view->shape_layers.isEmpty()); // stored, but the switch is off: no layer
@@ -9988,7 +10017,7 @@ private slots:
         QVERIFY(a->view->shape_layers.isEmpty());
         QVERIFY(a->vector_depth_enabled); // reset restores the order, it does not switch the option off
 
-        view->undo_stack.undo(); // the reset: both shapes back on their layer, in the scene
+        view->undo_stack->undo(); // the reset: both shapes back on their layer, in the scene
         a = view->VectorStick();
         QVERIFY(a != nullptr);
         QCOMPARE(a->vector_shapes[1].depth_offset, 7.0 - a->z);
@@ -10022,7 +10051,7 @@ private slots:
         auto near = [](QPointF a, QPointF b, qreal tol = 0.01) { return QLineF(a, b).length() < tol; };
 
         // Ctrl+click on the anchor at (400, 100) selects it and takes no step...
-        QSignalSpy pushes(&view->undo_stack, &QUndoStack::indexChanged);
+        QSignalSpy pushes(view->undo_stack, &QUndoStack::indexChanged);
         QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::ControlModifier, at(QPointF(400, 100)));
         QCOMPARE(v->view->selected_vector_nodes, (QSet<QPair<int,int>>{ qMakePair(0, 1) }));
         QCOMPARE(pushes.count(), 0);
@@ -10134,7 +10163,7 @@ private slots:
         };
         view->SetVectorTool(MyView::VT_TRANSFORM);
         QCOMPARE(view->vector_tool, (int)MyView::VT_TRANSFORM);
-        QSignalSpy pushes(&view->undo_stack, &QUndoStack::indexChanged);
+        QSignalSpy pushes(view->undo_stack, &QUndoStack::indexChanged);
 
         // a click inside the big square selects its four anchors; Shift+click adds the small one
         QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(QPointF(350, 150)));
@@ -10187,7 +10216,7 @@ private slots:
 
         // three undos bring the shapes back where they were drawn
         for (int i = 0; i < 3; i++)
-            view->undo_stack.undo();
+            view->undo_stack->undo();
         v = view->VectorStick();
         QVERIFY(v != nullptr);
         QVERIFY(near(node_scene(0, 2), QPointF(400, 200)));
@@ -10229,7 +10258,7 @@ private slots:
                                       { SquareShape(QPointF(-0.5, 0), 1.0, QBrush(Qt::gray)),       // 150..250 x 100..200
                                         SquareShape(QPointF(0, 0.5), 0.3, QBrush(Qt::darkGray)) }); // 200..230 x 150..180
 
-        QSignalSpy pushes(&view->undo_stack, &QUndoStack::indexChanged);
+        QSignalSpy pushes(view->undo_stack, &QUndoStack::indexChanged);
         view->my_brush = QBrush(Qt::green);
         view->SetVectorTool(MyView::VT_FILL);
         QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(QPointF(215, 165)));
@@ -10308,7 +10337,7 @@ private slots:
             StickData *last = keyframe(0.6)->stick_figures[0]->stick_list.last();
             differ(last->vector_shapes);
             const int frames = view->my_animation->frame_list.count();
-            QSignalSpy steps(&view->undo_stack, &QUndoStack::indexChanged);
+            QSignalSpy steps(view->undo_stack, &QUndoStack::indexChanged);
             const QString why = view->GenerateInbetweens(frames - 2, 2);
             return !why.isEmpty() && view->my_animation->frame_list.count() == frames && steps.count() == 0;
         };
@@ -10342,7 +10371,7 @@ private slots:
             QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(to));
         };
         StickData *v = AddVectorStick(QPointF(300, 100), QPointF(300, 200), {});
-        QSignalSpy pushes(&view->undo_stack, &QUndoStack::indexChanged);
+        QSignalSpy pushes(view->undo_stack, &QUndoStack::indexChanged);
 
         view->SetVectorTool(MyView::VT_RECT);
         QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(QPointF(100, 100)));
@@ -10531,7 +10560,7 @@ private slots:
                                       { SquareShape(QPointF(-0.5, 0), 1.0, QBrush(Qt::gray)),
                                         SquareShape(QPointF(0, 0.5), 0.3, QBrush(Qt::darkGray)),
                                         SquareShape(QPointF(-0.2, 0.2), 0.3, QBrush(Qt::black)) });
-        QSignalSpy steps(&view->undo_stack, &QUndoStack::indexChanged);
+        QSignalSpy steps(view->undo_stack, &QUndoStack::indexChanged);
         QVERIFY(view->SetVectorShapeMask(0, 1, false));
         QVERIFY(view->SetVectorShapeMask(1, 2, true));
         QCOMPARE(steps.count(), 2);
@@ -10562,7 +10591,7 @@ private slots:
         QCOMPARE(a->vector_shapes[2].mask, 3); // the pasted pair moved down one place together
         QCOMPARE(mask_colour(2), QColor(Qt::darkGray));
 
-        view->undo_stack.undo(); // the delete
+        view->undo_stack->undo(); // the delete
         a = view->VectorStick();
         QVERIFY(a != nullptr);
         QCOMPARE(a->vector_shapes.size(), 5);
@@ -10629,10 +10658,10 @@ private slots:
         CurrentFrame()->SyncLayerEffects();
         QVERIFY(ExtractStickFigureData(*figure)->layer_options == options); // leaks: fine in a test
 
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         QVERIFY(CurrentFrame()->stick_figures[0]->layer_options == LayerOptions());
         QVERIFY(CurrentFrame()->stick_figures[0]->layer_group == nullptr);
-        view->undo_stack.redo();
+        view->undo_stack->redo();
         QVERIFY(CurrentFrame()->stick_figures[0]->layer_options == options);
         QVERIFY(CurrentFrame()->stick_figures[0]->layer_group != nullptr); // MoveToFrame() synced it
     }
@@ -10673,7 +10702,7 @@ private slots:
         QCOMPARE(middle.pixelate.size, 8.0);
         QVERIFY(middle.blur.enabled);
 
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         view->MoveToFrame(view->my_animation->frame_list.last()); // later tests append frames
     }
 
@@ -11200,7 +11229,7 @@ private slots:
         StickData *stick = DrawStick(QPointF(100, 100), QPointF(100, 200)); // upright: flips are exact
         stick->stick_type = StickData::FREEHAND;
         // the stack may sit at its MAXUNDO cap, so the session's one step is read as its top command
-        auto top_step = [this]{ return view->undo_stack.command(view->undo_stack.index() - 1); };
+        auto top_step = [this]{ return view->undo_stack->command(view->undo_stack->index() - 1); };
         const QUndoCommand *before = top_step();
         view->EnterDrawMode(stick, true);
         const QUndoCommand *session = top_step();
@@ -12237,9 +12266,9 @@ private slots:
         QCOMPARE(current->variations.names, QStringList({"Variation 1", "edited"}));
         QVERIFY(current->view != nullptr);
 
-        view->undo_stack.undo();
+        view->undo_stack->undo();
         QCOMPARE(CurrentStickFigure()->current_stick->variations.Count(), 1);
-        view->undo_stack.redo();
+        view->undo_stack->redo();
         QCOMPARE(CurrentStickFigure()->current_stick->variations.Count(), 2);
 
         view->DeleteStickVariation(1);
@@ -12667,30 +12696,30 @@ private slots:
         QCOMPARE(rig()[2].parent, 1);
         QCOMPARE(rig()[3].parent, -1);
         QVERIFY(Near(rig()[2].rest, QPointF(90, 50)));
-        QCOMPARE(view->undo_stack.count(), 4);
+        QCOMPARE(view->undo_stack->count(), 4);
         click(QPointF(50, 50)); // on a vertex: picks it, adds nothing
         QCOMPARE(rig().size(), 4);
         QCOMPARE(stick->view->morph_selected, 1);
-        QCOMPARE(view->undo_stack.count(), 4);
+        QCOMPARE(view->undo_stack->count(), 4);
         RenderScene();
 
         view->SetVectorTool(MyView::VT_MORPH_EDIT);
         drag(QPointF(90, 50), QPointF(50, 0)); // the chain rule on the rest setup: b turns about a, length 40
         QVERIFY(Near(rig()[2].rest, QPointF(50, 10)));
         QVERIFY(!MorphPosed(rig()));            // no pose appears
-        QCOMPARE(view->undo_stack.count(), 5);
+        QCOMPARE(view->undo_stack->count(), 5);
         drag(QPointF(50, 10), QPointF(80, 50), Qt::ControlModifier); // Ctrl: b alone, anywhere
         QVERIFY(Near(rig()[2].rest, QPointF(80, 50)));
         QVERIFY(Near(rig()[1].rest, QPointF(50, 50)));
         QVERIFY(!MorphPosed(rig()));
-        QCOMPARE(view->undo_stack.count(), 6);
+        QCOMPARE(view->undo_stack->count(), 6);
 
         view->SetVectorTool(MyView::VT_MORPH_MOVE);
         QVERIFY(!view->MorphStick()->view->MorphRestView());
         drag(QPointF(80, 50), QPointF(50, 95)); // turns about (50, 50): length 30 kept
         QVERIFY(Near(rig()[2].pos, QPointF(50, 80)));
         QVERIFY(Near(rig()[2].rest, QPointF(80, 50)));
-        QCOMPARE(view->undo_stack.count(), 7);
+        QCOMPARE(view->undo_stack->count(), 7);
         // the pixels near the turned tip follow it (straight from the view's skin cache)
         RenderScene();
         StickGraphicsItem *item = view->MorphStick()->view;
@@ -12701,13 +12730,13 @@ private slots:
         drag(QPointF(50, 50), QPointF(45, 45), Qt::ControlModifier); // a alone
         QVERIFY(Near(rig()[1].pos, QPointF(45, 45)));
         QVERIFY(Near(rig()[2].pos, QPointF(50, 80)));
-        QCOMPARE(view->undo_stack.count(), 8);
+        QCOMPARE(view->undo_stack->count(), 8);
 
         view->SelectMorphVertex(2);
         QVERIFY(view->SetMorphVertexParams(50, 30));
         QVERIFY(view->SetMorphVertexParams(60, 30)); // joins the same step
         QVERIFY(!view->SetMorphVertexParams(60, 30)); // nothing changed
-        QCOMPARE(view->undo_stack.count(), 9);
+        QCOMPARE(view->undo_stack->count(), 9);
         QCOMPARE(rig()[2].weight, 0.6);
         QCOMPARE(rig()[2].size, 30.0);
 
@@ -12716,7 +12745,7 @@ private slots:
         QTest::keyClick(view, Qt::Key_Delete);
         QCOMPARE(rig().size(), 2); // a and b went; the second rig is now index 1
         QCOMPARE(rig()[1].parent, -1);
-        QCOMPARE(view->undo_stack.count(), 10);
+        QCOMPARE(view->undo_stack->count(), 10);
         view->Undo(); // the frame is rebuilt: everything is read afresh through MorphStick()
         QCOMPARE(view->vector_tool, int(MyView::VT_MORPH_MOVE));
         QCOMPARE(rig().size(), 4);
@@ -12972,10 +13001,10 @@ private slots:
         view->my_animation->UpdateSelection(circles_bar);
         view->SetVectorTool(MyView::VT_MORPH_MOVE);
         QCOMPARE(view->MorphStick(), circles_bar);
-        const int steps = view->undo_stack.count();
+        const int steps = view->undo_stack->count();
         QVERIFY(view->SetMorphBinding(MorphBinding::Bones));
         QVERIFY(!view->SetMorphBinding(MorphBinding::Bones)); // already Bones: no second step
-        QCOMPARE(view->undo_stack.count(), steps + 1);
+        QCOMPARE(view->undo_stack->count(), steps + 1);
         QCOMPARE(bones_sticks(), 2);
         RenderScene();
         QVERIFY(circles_bar->view->morph_cache.value(0).image != circles_skin); // re-skinned
@@ -13017,17 +13046,17 @@ private slots:
 
         view->SetVectorTool(MyView::VT_MORPH_MOVE);
         QCOMPARE(view->MorphStick(), bar);
-        const int steps = view->undo_stack.count();
+        const int steps = view->undo_stack->count();
         // a pose whose warp would pass MORPH_MAX_SIDE is refused: no undo step, nothing changed
         bar->morph_vertices[1].pos = QPointF(60, 9000);
         QVERIFY(!view->ApplyMorphPose());
-        QCOMPARE(view->undo_stack.count(), steps);
+        QCOMPARE(view->undo_stack->count(), steps);
         QVERIFY(bar->freehand_layers[0].image == layer_before);
         QCOMPARE(bar->morph_vertices[1].rest, QPointF(60, 50));
         bar->morph_vertices = posed;
         QVERIFY(view->ApplyMorphPose());
         QVERIFY(!view->ApplyMorphPose()); // unposed now: nothing to apply, no step
-        QCOMPARE(view->undo_stack.count(), steps + 1);
+        QCOMPARE(view->undo_stack->count(), steps + 1);
         QVERIFY(!MorphPosed(bar->morph_vertices));
         QVERIFY(bar->freehand_layers[0].image != layer_before);
         view->ExitVectorMode();
@@ -13164,6 +13193,250 @@ private slots:
         QVERIFY(s->view->morph_cache.size() <= s->freehand_layers.size());
         view->ExitVectorMode();
         view->SetTool(NOTOOL);
+    }
+
+    // ---- Several animations (tabs): MyView::ActivateDocument()/DestroyDocument() ----
+
+    // Switching animations parks one and gives the other back whole: its frames, frame rows,
+    // current frame, canvas size, undo history, and ONLY its current frame's views on the canvas.
+    void DocumentSwitchKeepsEachAnimation()
+    {
+        AnimationDocument *home = view->active_document;
+        DocumentRestore restore{view, home};
+        AddFrame();
+        StickData *home_stick = DrawStick(QPointF(100, 100), QPointF(100, 200));
+        Frame *home_frame = CurrentFrame();
+        const int home_frames = view->my_animation->frame_list.count();
+        const int home_undo = view->undo_stack->count();
+        const qint32 home_w = W, home_h = H;
+        QCOMPARE(my_frame_widget_list->count(), home_frames);
+
+        AnimationDocument *other = OpenDocument();
+        QCOMPARE(view->documents.count(), 2);
+        QCOMPARE(view->active_document, other);
+        QCOMPARE(view->my_animation, other->animation);
+        QCOMPARE(view->undo_stack, other->undo);
+        QCOMPARE(my_frame_widget_list->count(), 1);          // only the new animation's rows
+        QCOMPARE(home->frame_rows.count(), home_frames);     // the others are parked, alive
+        QVERIFY(home_stick->view->scene() == nullptr);       // off the canvas, not deleted
+        QVERIFY(home_stick->view->stick_handle[0]->scene() == nullptr);
+        // this animation gets a canvas of its own size (as MyMainWindow::GetAnimationParams() does)
+        W = 400; H = 300;
+        my_rect->setRect(0, 0, W, H);
+        StickData *other_stick = DrawStick(QPointF(50, 50), QPointF(80, 90));
+        AddFrame();
+        DrawStick(QPointF(60, 60), QPointF(90, 90));
+        QCOMPARE(view->my_animation->frame_list.count(), 2);
+
+        view->ActivateDocument(home);
+        QCOMPARE(view->my_animation, home->animation);
+        QCOMPARE(view->undo_stack, home->undo);
+        QCOMPARE(view->undo_stack->count(), home_undo);
+        QCOMPARE(W, home_w);
+        QCOMPARE(H, home_h);
+        QCOMPARE(my_rect->rect(), QRectF(0, 0, home_w, home_h));
+        QCOMPARE(scene->sceneRect(), limit_rect->rect());
+        QCOMPARE(CurrentFrame(), home_frame);
+        QCOMPARE(view->my_animation->frame_list.count(), home_frames);
+        QCOMPARE(my_frame_widget_list->count(), home_frames);
+        QVERIFY(home->frame_rows.isEmpty());
+        QCOMPARE(other->frame_rows.count(), 2);
+        QCOMPARE(my_frame_widget_list->currentItem(), home_frame->linked_item);
+        QCOMPARE(my_stick_figure_widget_list->count(), home_frame->stick_figures.count());
+        QCOMPARE(home_stick->view->scene(), scene);
+        QVERIFY(other_stick->view == nullptr || other_stick->view->scene() == nullptr);
+        // every stick view on the canvas is one of the shown frame's
+        for (QGraphicsItem *item : scene->items())
+            if (StickGraphicsItem *stick_view = dynamic_cast<StickGraphicsItem *>(item))
+                QVERIFY(home_frame->total_sticks.contains(stick_view->data));
+
+        view->ActivateDocument(other); // and back: the other one kept its own size and frames
+        QCOMPARE(W, 400);
+        QCOMPARE(H, 300);
+        QCOMPARE(view->my_animation->frame_list.count(), 2);
+        QCOMPARE(my_frame_widget_list->count(), 2);
+        QCOMPARE(CurrentFrame(), other->animation->frame_list[1]);
+    }
+
+    // Undo/redo act on the shown animation only: each one keeps its own history and its own
+    // unsaved-work count.
+    void UndoFollowsActiveDocument()
+    {
+        AnimationDocument *home = view->active_document;
+        DocumentRestore restore{view, home};
+        AddFrame();
+        DrawStick(QPointF(100, 100), QPointF(100, 200));
+        AnimationDocument *other = OpenDocument();
+        QCOMPARE(other->op_count, 0);
+        DrawStick(QPointF(10, 10), QPointF(10, 60));
+        QVERIFY(other->op_count > 0);
+        const int other_index = other->undo->index();
+        const int other_count = other->undo->count();
+
+        view->ActivateDocument(home);
+        const int home_ops = home->op_count;
+        view->StoreUndo();
+        CurrentFrame()->stick_figures[0]->stick_list[0]->my_line.translate(10, 0);
+        QCOMPARE(home->op_count, home_ops + 1);
+        view->Undo();
+        QCOMPARE(CurrentFrame()->stick_figures[0]->stick_list[0]->my_line, QLineF(100, 100, 100, 200));
+        view->Redo();
+        QCOMPARE(CurrentFrame()->stick_figures[0]->stick_list[0]->my_line, QLineF(110, 100, 110, 200));
+        // the parked animation was not touched
+        QCOMPARE(other->undo->index(), other_index);
+        QCOMPARE(other->undo->count(), other_count);
+        QCOMPARE(other->animation->frame_list[0]->stick_figures[0]->stick_list.count(), 1);
+
+        // the relay follows the active stack, and a switch announces the new index
+        QSignalSpy relay(view, &MyView::UndoIndexChanged);
+        view->ActivateDocument(other);
+        QCOMPARE(relay.count(), 1);
+        QCOMPARE(relay.takeFirst().at(0).toInt(), other_index);
+        view->Undo();
+        QCOMPARE(relay.count(), 1);
+        QCOMPARE(other->undo->index(), other_index - 1);
+    }
+
+    // Everything copied in one animation pastes into another, and stays valid once the source
+    // animation is freed: the buffers are pure data held outside the documents. (The Debug build
+    // under gdb is what catches a buffer still pointing into the freed animation.)
+    void PasteAcrossDocuments()
+    {
+        AnimationDocument *home = view->active_document;
+        DocumentRestore restore{view, home};
+
+        AnimationDocument *source = OpenDocument();
+        DrawStick(QPointF(100, 100), QPointF(100, 200));
+        DrawStick(QPointF(100, 200), QPointF(150, 250));
+        StickFigure *figure = CurrentStickFigure();
+        // replicates Widget::on_copyStickFigureBtn_clicked() (widget.cpp)
+        delete view->copy_stick_figure_buffer;
+        view->copy_stick_figure_buffer = ExtractStickFigureData(*figure);
+        view->my_animation->UpdateSelection(figure->stick_list[0]);
+        QCOMPARE(view->CopyStickBranch(), QString());
+        AddStick();
+        StickData *vector_stick = AddVectorStick(QPointF(300, 100), QPointF(300, 200),
+                                                 { SquareShape(QPointF(-0.2, 0.1), 0.4, QBrush(Qt::red)) });
+        QCOMPARE(view->CopyVectorShapes({ 0 }), 1);
+        QList<QPointF> copied_anchors;
+        for (const VectorNode &n : vector_stick->vector_shapes[0].nodes)
+            copied_anchors << vector_stick->PolygonTransform().map(n.pos);
+        StickData *freehand = DrawStick(QPointF(500, 100), QPointF(500, 200));
+        freehand->stick_type = StickData::FREEHAND;
+        view->EnterDrawMode(freehand, false);
+        {
+            QPainter painter(view->draw_canvas);
+            painter.fillRect(QRect(view->draw_canvas->width() / 2 - 10, view->draw_canvas->height() / 2 - 10, 20, 20), Qt::blue);
+        }
+        QCOMPARE(view->CopyFreehandLayers({ view->draw_layer }), 1);
+        view->ExitDrawMode();
+        // replicates Widget::on_cpyFrame_clicked(): the frame copy buffer is pure data
+        QList<FrameData *> frame_buffer{ ExtractFrameData(*CurrentFrame()) };
+        const int source_figures = CurrentFrame()->stick_figures.count();
+
+        AnimationDocument *target = OpenDocument();
+        view->ActivateDocument(home);
+        view->DestroyDocument(source); // the source animation is gone before anything is pasted
+        QCOMPARE(view->documents.count(), 2);
+        view->ActivateDocument(target);
+
+        // figure layer (replicates Widget::on_pasteStickFigureBtn_clicked())
+        view->StoreUndo(CMD_SIMPLE);
+        StickFigure *pasted = AddStick();
+        PopulateLiveStickFigure(pasted, *view->copy_stick_figure_buffer, true, true);
+        pasted->Refresh(0);
+        for (StickData *s : pasted->stick_list)
+            CurrentFrame()->total_sticks.append(s);
+        view->AddHandles(pasted);
+        QCOMPARE(pasted->stick_list.count(), 2);
+        QCOMPARE(pasted->stick_list[1]->my_line, QLineF(100, 200, 150, 250));
+        // stick branch, at the end of the pasted figure's last stick
+        view->my_animation->UpdateSelection(pasted->stick_list[1]);
+        QCOMPARE(view->PasteStickBranch(), QString());
+        QCOMPARE(pasted->stick_list.count(), 4);
+        // vector shapes, where they were drawn
+        AddStick();
+        StickData *vector_target = AddVectorStick(QPointF(320, 220), QPointF(260, 140), {});
+        QCOMPARE(view->PasteVectorShapes(), QString());
+        QCOMPARE(vector_target->vector_shapes.count(), 1);
+        for (int i = 0; i < copied_anchors.count(); i++)
+            QVERIFY(QLineF(vector_target->PolygonTransform().map(vector_target->vector_shapes[0].nodes[i].pos),
+                           copied_anchors[i]).length() < 1e-6);
+        // freehand layers
+        StickData *freehand_target = DrawStick(QPointF(520, 120), QPointF(560, 200));
+        freehand_target->stick_type = StickData::FREEHAND;
+        view->EnterDrawMode(freehand_target, false);
+        const int layers_before = freehand_target->freehand_layers.size();
+        QCOMPARE(view->PasteFreehandLayers(), QString());
+        QCOMPARE(freehand_target->freehand_layers.size(), layers_before + 1);
+        QVERIFY(!freehand_target->freehand_layers.last().image.isNull());
+        view->ExitDrawMode();
+        // frames (replicates Widget::on_pasteFrame_clicked() for a block: clones to the undo stack)
+        const int frames_before = view->my_animation->frame_list.count();
+        QList<FrameData *> snapshots;
+        for (FrameData *copied : frame_buffer)
+            snapshots.append(copied->Clone());
+        view->InsertFrames(frames_before, snapshots);
+        QCOMPARE(view->my_animation->frame_list.count(), frames_before + 1);
+        QCOMPARE(CurrentFrame()->stick_figures.count(), source_figures);
+        QCOMPARE(my_frame_widget_list->count(), frames_before + 1);
+        // and the pastes undo like any edit of this animation
+        while (view->undo_stack->canUndo())
+            view->Undo();
+        QCOMPARE(view->my_animation->frame_list.count(), 1);
+        qDeleteAll(frame_buffer);
+        view->SetTool(NOTOOL);
+    }
+
+    // Freeing a parked animation frees its frames, views, layer groups and history and touches
+    // nothing of the shown one; opening and freeing animations repeatedly does not grow the
+    // process (Windows: private bytes; elsewhere the Linux ASan build's leak report covers it).
+    void DestroyingDocumentsFreesThem()
+    {
+        AnimationDocument *home = view->active_document;
+        DocumentRestore restore{view, home};
+        auto build = [this]() {
+            AnimationDocument *doc = OpenDocument();
+            StickData *picture = DrawStick(QPointF(200, 100), QPointF(200, 300));
+            picture->stick_type = StickData::IMAGE;
+            QImage image(1024, 1024, QImage::Format_ARGB32); // 4 MiB: freed to the OS, so a leak shows
+            image.fill(Qt::green);
+            picture->SetSingleImage(image, "img");
+            picture->view->Refresh(0);
+            view->StoreUndo();
+            CurrentStickFigure()->layer_options.glow.enabled = true;
+            CurrentFrame()->SyncLayerEffects();
+            AddFrame(); // the first frame is left with live views: a visited frame
+            DrawStick(QPointF(10, 10), QPointF(10, 60));
+            return doc;
+        };
+        AnimationDocument *doc = build();
+        QVERIFY(doc->animation->frame_list[0]->stick_figures[0]->layer_group != nullptr
+                || doc->animation->frame_list[0]->stick_figures[0]->layer_options.IsActive());
+        view->ActivateDocument(home);
+        const int items = scene->items().count();
+        const int frame_rows = my_frame_widget_list->count();
+        const int layer_rows = my_stick_figure_widget_list->count();
+        view->DestroyDocument(doc);
+        QCOMPARE(view->documents.count(), 1);
+        QCOMPARE(view->documents[0], home);
+        QCOMPARE(scene->items().count(), items);
+        QCOMPARE(my_frame_widget_list->count(), frame_rows);
+        QCOMPARE(my_stick_figure_widget_list->count(), layer_rows);
+
+        view->ActivateDocument(build()); // warm-up: lazily allocated caches settle first
+        view->ActivateDocument(home);
+        view->DestroyDocument(view->documents.last());
+        const qint64 base = BenchPrivateBytes();
+        for (int i = 0; i < 20; i++) {
+            build();
+            view->ActivateDocument(home);
+            view->DestroyDocument(view->documents.last());
+        }
+        const qint64 grown = BenchPrivateBytes() - base;
+        // a leaked animation would keep at least its 4 MiB picture: 20 of them are 80 MiB
+        QVERIFY2(grown < 16 * 1024 * 1024, qPrintable(QString("process grew by %1 KiB").arg(grown / 1024)));
+        QCOMPARE(view->documents.count(), 1);
     }
 };
 

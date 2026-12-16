@@ -96,6 +96,30 @@
 #define ATTRIBUTE_BRUSHCOLOR 2  ///< the fill's whole QBrush, by plain assignment
 #define ATTRIBUTE_BRUSHSIZE 3   ///< unused; kept so the numbering of the three above never shifts
 
+/**
+ * @brief One open animation, i.e. one tab of the canvas. MyView shows exactly one of them,
+ *        the active document (MyView::active_document); the others are parked.
+ *
+ * While a document is active the app-wide state describes it: the globals W/H, my_rect and the
+ * scene rect, the rows of my_frame_widget_list, MyView::my_animation and MyView::undo_stack.
+ * MyView::ActivateDocument() moves that state in and out. Parked, the canvas size waits in
+ * Animation::width/height, the frame rows in frame_rows and the view navigation below.
+ * The copy/paste buffers are deliberately NOT here: they stay on MyView and Widget, which is
+ * what lets a paste reach another animation.
+ */
+struct AnimationDocument {
+    Animation *animation = nullptr; ///< owned
+    QUndoStack *undo = nullptr;     ///< owned; MyView::undo_stack points here while active
+    QString path;                   ///< .sam file of the animation, empty until it is saved or loaded
+    int op_count = 0;               ///< undo-stack changes since the last save: > 0 means unsaved work
+    int untitled_number = 0;        ///< "Untitled N" while path is empty
+    // ---- parked state: meaningful only while the document is NOT active ----
+    QList<QListWidgetItem*> frame_rows; ///< the frame list rows, taken out of my_frame_widget_list; owned while parked
+    QTransform view_xf;             ///< the view transform (zoom, rotation) when the document was left
+    QPointF view_centre;            ///< scene point at the viewport centre when it was left
+    float zoom = 1;                 ///< zoom_lvl when it was left
+    bool has_view = false;          ///< false until the document is first left: a new one starts on ResetView()
+};
 
 /**
  * @brief The animation canvas: a QGraphicsView that owns the whole document and turns
@@ -171,7 +195,39 @@ public:
      */
     qreal ViewZoom() const;
 
-    Animation * my_animation; ///< the document root: owns the frame list (animation.h)
+    Animation * my_animation; ///< the ACTIVE document's root (active_document->animation): owns the frame list (animation.h)
+
+    // ---- open animations (tabs) ----------------------------------------------------------
+    QList<AnimationDocument*> documents;          ///< every open animation, in tab order; owned
+    AnimationDocument *active_document = nullptr; ///< the one on screen; never null after construction
+
+    /**
+     * @brief Creates an empty animation (no frame) with its own undo stack and appends it to
+     *        documents. It is NOT activated: the caller activates it and adds the first frame.
+     * @return the new document, owned by this view.
+     */
+    AnimationDocument *NewDocument();
+
+    /**
+     * @brief Puts @p doc on screen in place of the active document. No-op when it already is.
+     * @param doc a document of `documents`.
+     *
+     * The outgoing document is left while it is still active (draw/vector/polygon/IK sessions and
+     * a half-drawn stick end on it, as on a frame change), then parked: its frame rows, canvas
+     * size and view navigation. The incoming one gets the globals, the rows and the view back and
+     * its current frame is entered. The active tool and the copy buffers carry over.
+     */
+    void ActivateDocument(AnimationDocument *doc);
+
+    /**
+     * @brief Frees an INACTIVE document: its frame rows, frames, animation and undo history, and
+     *        removes it from `documents`.
+     * @param doc a parked document; never the active one (activate another first).
+     *
+     * Deliberately not Animation::DeleteFrame()/ClearAnimation(): those clear the scene and the
+     * widget lists, which belong to the active document.
+     */
+    void DestroyDocument(AnimationDocument *doc);
 
     /**
      * @brief Deletes the selected figure layer from the current frame and its list row.
@@ -829,12 +885,14 @@ public:
     QList<QGraphicsPixmapItem*> onion_skins; ///< pixmaps currently drawn as onion skins (owned while shown)
 
     /**
-     * @brief Undo/redo history, replacing the hand-rolled undoBuffer/redoBuffer
-     *        (REFACTOR_PLAN.md Phase 4). Every entry is a FrameUndoCommand
-     *        (myview.cpp) holding before/after `FrameData` snapshots of a single
-     *        frame; `MAXUNDO` is enforced via `setUndoLimit()` in the constructor.
+     * @brief Undo/redo history of the ACTIVE document (active_document->undo), replacing the
+     *        hand-rolled undoBuffer/redoBuffer (REFACTOR_PLAN.md Phase 4). Every entry is a
+     *        FrameUndoCommand (myview.cpp) holding before/after `FrameData` snapshots of a
+     *        single frame; `MAXUNDO` is enforced via `setUndoLimit()` in NewDocument().
+     *
+     * The pointer follows the active document: connect to UndoIndexChanged(), never to a stack.
      */
-    QUndoStack undo_stack;
+    QUndoStack *undo_stack = nullptr;
 
     /**
      * @brief Restores a frame from a snapshot, dispatching on the command tag.
@@ -1298,6 +1356,14 @@ signals:
     void  AutoSaveTrigger();
 
     /**
+     * @brief The active undo stack's index changed (push, undo, redo, clear), or another document
+     *        became active. Relays QUndoStack::indexChanged of whichever stack is active, so a
+     *        listener never holds a stack that a tab switch or close replaces.
+     * @param index the active stack's index.
+     */
+    void UndoIndexChanged(int index);
+
+    /**
      * @brief Fired when draw mode starts (true) or ends (false), however it ends
      *        (Esc/Enter, tool switch, or the panel button). widget.cpp uses it to keep
      *        the draw panel's Edit/Exit button label and state in sync.
@@ -1380,6 +1446,23 @@ protected:
      */
     virtual void drawForeground(QPainter *painter, const QRectF &rect) override;
 private:
+    /**
+     * @brief The first half of MoveToFrame(): drops the session state of the current frame
+     *        (polygon, multi-selection, IK preview) and takes its handles, layer groups, views and
+     *        layer rows off the canvas. Also how ActivateDocument() leaves a document.
+     */
+    void LeaveFrame();
+    /**
+     * @brief The second half of MoveToFrame(): puts @p frame's views, handles and layer rows on
+     *        the canvas, makes it current and restores its selection, onion skins and icons.
+     * @param frame a frame of my_animation.
+     */
+    void EnterFrame(Frame *frame);
+    /// @brief Adopts @p doc as the active document without any leave/enter step (constructor only).
+    void ActivateFirst(AnimationDocument *doc);
+    /// @brief Fits my_rect, limit_rect and the scene rect to the globals W/H.
+    void ApplyCanvasSize();
+
     // ------- POLYGON tool state. Deliberately no StickData* is stored: the session ----
     // ------- target is always CurrentStick() (re-checked for type/view each use), so --
     // ------- an undo/frame-switch mid-session can never leave a dangling pointer ------

@@ -39,7 +39,8 @@ public:
     Widget *central_w; ///< the toolbar + side panels (widget.h)
 
     /**
-     * @brief Wires the signals this window listens to (view->AutoSaveTrigger → AutoSave).
+     * @brief Wires the signals this window listens to (view->AutoSaveTrigger → AutoSave, the
+     *        animation tab bar, the undo relay that keeps the tab titles' "*" current).
      *        Called once during startup, after `view` exists.
      */
     void DoConnections();
@@ -118,6 +119,9 @@ private slots:
 
     void on_actionAnimation_Options_triggered();
 
+    /** @brief File > Close animation: closes the active tab (CloseAnimation()). */
+    void on_actionCloseAnimation_triggered();
+
     /**
      * @brief File > Settings: edits the app-wide preferences (handle size), saved in config.json.
      */
@@ -192,6 +196,48 @@ private:
      * @param file_name the .nodemc file.
      */
     void ImportMovieClip(const QString &file_name);
+
+    // ---- open animations (tabs). The documents live in view->documents; the tab bar
+    // ---- (central_w->animation_tabs) only mirrors them, through SyncAnimationTabs(). ----
+    int untitled_count = 0; ///< numbers the "Untitled N" tabs
+
+    /// @brief Rebuilds the tab bar from view->documents: one tab each, titled, the active one current.
+    void SyncAnimationTabs();
+    /// @brief The tab title of @p doc: its file name, or "Untitled N", with "*" when it has unsaved work.
+    QString DocumentTitle(const AnimationDocument *doc) const;
+    /// @brief True while a playback is running: it renders and returns to the active document.
+    bool PlaybackRunning() const;
+    /**
+     * @brief Puts @p doc on screen (MyView::ActivateDocument()) and mirrors it on the tab bar.
+     *        Closes the Animation Options dialog first: it was filled with the old canvas size.
+     */
+    void ShowDocument(AnimationDocument *doc);
+    /**
+     * @brief The tab bar's user switch: shows that document, or puts the tab back during playback.
+     * @param index tab index == index in view->documents.
+     */
+    void AnimationTabChanged(int index);
+    /**
+     * @brief Closes one animation: asks to save it when it has unsaved work, then frees it. The
+     *        last animation closes the program instead, as closing the window does.
+     * @param doc a document of view->documents.
+     * @return false when nothing was closed (playback, or the user cancelled the prompt).
+     */
+    bool CloseAnimation(AnimationDocument *doc);
+    /**
+     * @brief Saves the active animation.
+     * @param save_as true: asks for the file (Save As); false: writes the document's file, asking
+     *        only when it has none.
+     * @return true when the file was written; false when the user cancelled or the write failed
+     *         (already reported).
+     */
+    bool SaveActiveAnimation(bool save_as);
+    /**
+     * @brief The unsaved-work prompt for the active animation: Save / Discard / Cancel.
+     * @return true when the caller may go on (saved, discarded, or nothing to save); false on
+     *         Cancel or a save that did not happen.
+     */
+    bool MaybeSaveActive();
 
     // QWidget interface
 protected:

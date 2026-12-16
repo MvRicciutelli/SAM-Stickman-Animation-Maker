@@ -24,8 +24,6 @@ QString image_name_buffer;
 // e sono stati eliminati dal flag sweep (come nell'app)
 
 // --- owned by mymainwindow.cpp in the app ---
-int op_count = 0;
-QString animation_path = "";
 class ImageExport;
 ImageExport *exporter = nullptr; // read by controlserver.cpp's `wait`; no export runs in the tests
 

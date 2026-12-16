@@ -56,9 +56,7 @@ extern QGraphicsRectItem* limit_rect;
 // play_back is a MyView member now (see myview.h);
 // load_file: removed — it was only written (mymainwindow.cpp) and never read by anyone
 extern QImage * image_draw_buffer ;
-extern QString animation_path;
 extern int auto_save_interval;
-extern int op_count;
 extern int handle_size;
 
 #define MAXUNDO 50 ///< cap on undo_stack depth, enforced via QUndoStack::setUndoLimit()
@@ -68,41 +66,19 @@ extern int handle_size;
                        ///< entry's cut reused when the canvas did not change
 
 /**
- * @details Builds the empty document the rest of the app edits: a fresh Animation
- * (whose scene is this view's scene), the default gray pen/brush new sticks inherit,
- * and the undo machinery. The autosave hook lives on QUndoStack::indexChanged (fires
- * on push AND on undo/redo, so undo/redo count as edits worth saving) and emits
- * AutoSaveTrigger() every auto_save_interval operations — caught by
- * MyMainWindow::AutoSave() (wired in MyMainWindow::DoConnections()).
+ * @details Builds the first, empty document the rest of the app edits (NewDocument(): a fresh
+ * Animation and its undo stack) and the default gray pen/brush new sticks inherit. The first
+ * frame is added by the caller (Widget's constructor), as for every new document.
  */
 MyView::MyView(QWidget *parent) : QGraphicsView(parent)
 {
-    my_animation = new Animation();
-    my_animation->scene = scene();
+    ActivateFirst(NewDocument());
     setMouseTracking(true);
     my_pen.setWidth(10);
     my_brush.setStyle(Qt::SolidPattern);
     my_brush.setColor(Qt::gray);
     my_pen.setCapStyle(Qt::RoundCap);
     stick_library_buffer = new FrameData();
-    undo_stack.setUndoLimit(MAXUNDO);
-    // the vector Transform box is drawn in the foreground, outside any item's rect: an undo or redo
-    // that changes the anchors or drops their selection must repaint it
-    connect(&undo_stack, &QUndoStack::indexChanged, this, [this](int){
-        if(vector_tool == VT_TRANSFORM && viewport())
-            viewport()->update();
-    });
-    // autosave triggering moved here from StoreUndo() (Phase 4): indexChanged fires
-    // on every push/undo/redo, which is a more correct autosave trigger than the old
-    // "only on a fresh edit" behavior (undo/redo are edits too, worth autosaving)
-    // an edit, undo or redo: the current frame has changed (MarkFrameEdited() at frame leave)
-    connect(&undo_stack, &QUndoStack::indexChanged, this, [this](int){ edit_serial++; });
-    connect(&undo_stack, &QUndoStack::indexChanged, this, [this](int){
-        op_count++;
-        if(QFile::exists(animation_path) && op_count % auto_save_interval == 0){
-            emit AutoSaveTrigger();
-        }
-    });
     // Ctrl+Z / Ctrl+Y (QKeySequence::Undo/Redo — Ctrl+Y is the Redo default on Windows):
     // window-scoped shortcuts so undo/redo work from the keyboard regardless of which
     // canvas child has focus, same targets as the undo/redo toolbar buttons (widget.cpp).
@@ -121,10 +97,12 @@ MyView::MyView(QWidget *parent) : QGraphicsView(parent)
 
 /**
  * @details Destruction order matters: handles first (they live on the scene and are
- * read while a StickGraphicsItem is torn down), then every frame — this loop is the
- * sole owner of the frames, since Animation has no destructor that frees them, so
- * there is no double free. The library buffer is deleted here because it is created in
- * the constructor; copy_stick_figure_buffer is the (possibly null) paste buffer.
+ * read while a StickGraphicsItem is torn down), then every document — this is the sole owner
+ * of the frames, since Animation has no destructor that frees them, so there is no double free.
+ * The active document goes the parked documents' way: its frame rows are still in the list
+ * widget, and deleting a QListWidgetItem takes it out of its list. The library buffer is deleted
+ * here because it is created in the constructor; copy_stick_figure_buffer is the (possibly null)
+ * paste buffer.
  */
 MyView::~MyView()
 {
@@ -135,17 +113,154 @@ MyView::~MyView()
             RemoveHandles(S);
         }
     }
-    for ( Frame* f : my_animation->frame_list)
-    {
-        delete f;
-    }
-    delete my_animation;
+    active_document = nullptr; // DestroyDocument() frees parked documents only
+    while(!documents.isEmpty())
+        DestroyDocument(documents.last());
     delete copy_stick_figure_buffer;
     delete stick_copy_buffer; // "Copy sticks" buffer, possibly null
     qDeleteAll(multi_copy_buffer); // multi-selection copy buffer: pure data
     // created in the constructor, so freed here: without this the current library
     // stays allocated until the process ends
     delete stick_library_buffer;
+}
+
+/**
+ * @details The stack's indexChanged is wired here once, capturing the document: an edit, undo or
+ * redo raises the document's op_count (unsaved work, autosave cadence) and, since only the active
+ * stack is ever pushed or undone, edit_serial (the current frame changed, MarkFrameEdited() at
+ * frame leave) and the vector Transform box repaint (it is drawn in the foreground, outside any
+ * item's rect). UndoIndexChanged() relays it to the widgets. Autosave fires every
+ * auto_save_interval operations once the document has a file; indexChanged fires on undo/redo
+ * too, which are edits worth saving.
+ */
+AnimationDocument *MyView::NewDocument()
+{
+    AnimationDocument *doc = new AnimationDocument;
+    doc->animation = new Animation();
+    doc->animation->scene = scene(); // null for the constructor's document: Widget sets it with the scene
+    doc->animation->width = W;       // a new animation starts at the current canvas size
+    doc->animation->height = H;
+    doc->undo = new QUndoStack();
+    doc->undo->setUndoLimit(MAXUNDO);
+    connect(doc->undo, &QUndoStack::indexChanged, this, [this, doc](int index){
+        edit_serial++;
+        if(vector_tool == VT_TRANSFORM && viewport())
+            viewport()->update();
+        doc->op_count++;
+        if(doc == active_document && QFile::exists(doc->path) && doc->op_count % auto_save_interval == 0)
+            emit AutoSaveTrigger();
+        emit UndoIndexChanged(index);
+    });
+    documents.append(doc);
+    return doc;
+}
+
+/// @details No leave step: there is nothing on screen yet.
+void MyView::ActivateFirst(AnimationDocument *doc)
+{
+    active_document = doc;
+    my_animation = doc->animation;
+    undo_stack = doc->undo;
+}
+
+/// @details my_rect stays in the scene: only its rectangle and the scene rect follow the canvas.
+void MyView::ApplyCanvasSize()
+{
+    my_rect->setRect(0, 0, W, H);
+    limit_rect->setRect(-my_rect->rect().width()/10, -my_rect->rect().height()/10,
+                        my_rect->rect().width()*1.1, my_rect->rect().height()*1.1);
+    scene()->setSceneRect(limit_rect->rect());
+}
+
+/**
+ * @details Three phases, in this order:
+ * 1. LEAVE, while the outgoing document is still active: ending a draw, vector, polygon or IK
+ *    session, or cancelling a half-drawn stick, may push an undo step or trigger an autosave, and
+ *    both must reach that document. Not ChangeTool(): it also frees image_draw_buffer while `tool`
+ *    stays DRAWIMG, whose next click reads it. UpdateFrameOrder() then counts every stick for the
+ *    return trip (as the frame-list click's StoreUndo() does) and LeaveFrame() takes the frame off
+ *    the canvas.
+ * 2. PARK what lives in app-wide state: the frame rows (taken, not deleted: the frames keep their
+ *    linked_item), the canvas size (globals W/H) and the view navigation.
+ * 3. ENTER the incoming document: swap the pointers, give back its globals, rows and view, put
+ *    the panels back on its type (UpdateTab(): tab_type is per Animation, the panels are shared),
+ *    then EnterFrame() on its current frame. A document without frames (just created, the caller
+ *    adds one) enters nothing.
+ */
+void MyView::ActivateDocument(AnimationDocument *doc)
+{
+    if(doc == active_document)
+        return;
+    // ---- 1. leave ----
+    if(draw_mode)
+        ExitDrawMode();
+    ExitVectorMode();
+    DeselectAllVertices();
+    if(poly_session_active)
+        FinishPolygonSession();
+    if(ik_drawing)
+        CancelIkDrawing();
+    if(my_animation->current_frame != nullptr && my_animation->CurrentFrame()->CurrentStickFigure() != nullptr
+            && my_animation->CurrentFrame()->CurrentStickFigure()->draw_count == 1)
+        my_animation->CurrentFrame()->CurrentStickFigure()->CancelDrawing();
+    // num_of_items lags a just-drawn stick until the next StoreUndo() (the frame-list click runs
+    // one before leaving); EnterFrame() re-attaches only that many views on return
+    if(my_animation->current_frame != nullptr && !my_animation->frame_list.isEmpty())
+        UpdateFrameOrder(my_animation->current_frame);
+    LeaveFrame();
+    // ---- 2. park ----
+    AnimationDocument *old_doc = active_document;
+    while(my_frame_widget_list->count() > 0)
+        old_doc->frame_rows.append(my_frame_widget_list->takeItem(0));
+    old_doc->animation->width = W;
+    old_doc->animation->height = H;
+    old_doc->view_xf = transform();
+    old_doc->view_centre = mapToScene(viewport()->rect().center());
+    old_doc->zoom = zoom_lvl;
+    old_doc->has_view = true;
+    // ---- 3. enter ----
+    active_document = doc;
+    my_animation = doc->animation;
+    undo_stack = doc->undo;
+    W = my_animation->width;
+    H = my_animation->height;
+    ApplyCanvasSize();
+    for(QListWidgetItem *row : doc->frame_rows)
+        my_frame_widget_list->addItem(row);
+    doc->frame_rows.clear();
+    if(doc->has_view){
+        setSceneRect(QRectF()); // drop the room UnlockViewNavigation() made around the other canvas
+        setTransform(doc->view_xf);
+        zoom_lvl = doc->zoom;
+        centerOn(doc->view_centre);
+    }
+    else
+        ResetView();
+    my_animation->UpdateTab(my_animation->TabType());
+    if(my_animation->current_frame != nullptr && !my_animation->frame_list.isEmpty())
+        EnterFrame(my_animation->current_frame);
+    emit UndoIndexChanged(undo_stack->index());
+}
+
+/**
+ * @details Frees in dependency order: the parked frame rows (each frame's linked_item, owned by
+ * the document while parked), the frames (~Frame -> ~StickFigure detaches and deletes the views
+ * and the layer group), the animation, then the undo stack, whose commands free their snapshots.
+ * The stack is disconnected first: its destructor clear()s it, which emits indexChanged, and the
+ * lambda wired in NewDocument() would write into the freed document.
+ */
+void MyView::DestroyDocument(AnimationDocument *doc)
+{
+    Q_ASSERT(doc != active_document);
+    for(Frame *f : doc->animation->frame_list){
+        delete f->linked_item; // a parked row, or (from ~MyView) one still in the list: it leaves it
+        delete f;
+    }
+    delete doc->animation;
+    disconnect(doc->undo, nullptr, this, nullptr);
+    delete doc->undo;
+    documents.removeOne(doc);
+    delete doc;
 }
 
 /**
@@ -2277,7 +2392,7 @@ void MyView::DrawStrokeRedo()
 void MyView::Undo()
 {
     if(draw_mode){ CommitPixelFloat(); DrawStrokeUndo(); } // commit any transformation in progress
-    else          undo_stack.undo();
+    else          undo_stack->undo();
 }
 
 /**
@@ -2288,7 +2403,7 @@ void MyView::Undo()
 void MyView::Redo()
 {
     if(draw_mode){ CommitPixelFloat(); DrawStrokeRedo(); }
-    else          undo_stack.redo();
+    else          undo_stack->redo();
 }
 
 /**
@@ -6452,6 +6567,13 @@ void MyView::MoveToFrame(Frame* frame){
             ExitVectorMode();
         ClearVectorSelections();
     }
+    LeaveFrame();
+    EnterFrame(frame);
+}
+
+/// @details Split out of MoveToFrame() so ActivateDocument() can leave a document's current frame
+/// without entering another frame of the same document.
+void MyView::LeaveFrame(){
     // a frame change invalidates the polygon session and the vertex selection (UI state
     // of the frame being left); the flags alone hold no pointers, resetting them is enough
     poly_session_active = false;
@@ -6490,7 +6612,12 @@ void MyView::MoveToFrame(Frame* frame){
     }
     // remove the elements from the widget list (resetting the linked_items that are about to die)
     ClearLayerRows();
+}
 
+/// @details The second half of MoveToFrame(); ActivateDocument() enters the incoming document's
+/// current frame through it, the outgoing document's frame having been left by LeaveFrame().
+void MyView::EnterFrame(Frame *frame){
+    auto current_scene = scene();
     // make sure every stick of the new frame has a view BEFORE AddHandles() below:
     // a frame just loaded from file (attach_to_scene=false) doesn't have one yet, a frame
     // visited before does, it only needs re-attaching to the scene
@@ -6903,7 +7030,7 @@ void MyView::InsertFrames(int insert_at, const QList<FrameData*> &snapshots)
 {
     if(snapshots.isEmpty())
         return;
-    undo_stack.push(new FrameBatchUndoCommand(this, insert_at, snapshots, true));
+    undo_stack->push(new FrameBatchUndoCommand(this, insert_at, snapshots, true));
 }
 
 /**
@@ -6921,7 +7048,7 @@ bool MyView::DeleteFrames(int first_index, int count)
     QList<FrameData*> snapshots;
     for(int i = 0; i < count; i++)
         snapshots.append(ExtractFrameData(*my_animation->frame_list[first_index + i]));
-    undo_stack.push(new FrameBatchUndoCommand(this, first_index, snapshots, false));
+    undo_stack->push(new FrameBatchUndoCommand(this, first_index, snapshots, false));
     return true;
 }
 
@@ -6993,13 +7120,13 @@ void MyView::StoreUndo(int command){
         return;
     }
     UpdateFrameOrder(my_animation->CurrentFrame());
-    undo_stack.push(new FrameUndoCommand(this, command));
+    undo_stack->push(new FrameUndoCommand(this, command));
 }
 
 /**
  * @details Validates first and modifies nothing until every check passes (the caller only
  * gets a message back), then builds the N snapshots and hands them to
- * InsertFrames(), whose FrameBatchUndoCommand::redo() — run by `undo_stack.push()` — is
+ * InsertFrames(), whose FrameBatchUndoCommand::redo() — run by `undo_stack->push()` — is
  * what actually inserts the frames. Each snapshot starts as a Clone() of the base frame, so
  * everything that cannot be interpolated (stick types, images, text, IK roles, layer names,
  * the draw `order`) comes from a real frame. InterpolateStickData() then blends each stick
@@ -7137,7 +7264,7 @@ void MyView::RemoveHandles(StickFigure *S)
  * per-entry delete loop and the clearUndoFlag choreography around it are both gone.
  */
 void MyView::ClearUndo(){
-    undo_stack.clear();
+    undo_stack->clear();
 }
 /**
  * @details Temporary stick view objects are built from the StickData, rendered on a throwaway

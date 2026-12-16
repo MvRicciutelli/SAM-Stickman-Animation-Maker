@@ -23,7 +23,10 @@ void DetachView(StickData *stick_data, QGraphicsScene *scene)
 {
     if(!stick_data->view)
         return;
-    scene->removeItem(stick_data->view);
+    // a view of a frame not on screen (visited before, or of a parked animation) is off-scene:
+    // removeItem() would only warn
+    if(stick_data->view->scene() == scene)
+        scene->removeItem(stick_data->view);
     delete stick_data->view;
 }
 

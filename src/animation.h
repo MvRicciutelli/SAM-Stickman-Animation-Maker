@@ -46,7 +46,13 @@ public:
     QGraphicsScene * scene = nullptr;
     Frame *DeleteFrame(Frame* frame);
     Frame *SetupFrame(int pos);
-    void SaveAnimation(QString file_name);
+    /**
+     * @brief Writes the animation to a .sam file. The canvas size written is the globals W/H,
+     *        so only the ACTIVE animation (MyView::active_document) may be saved.
+     * @param file_name destination path.
+     * @return true when the whole file was written.
+     */
+    bool SaveAnimation(QString file_name);
     /**
      * @brief Replaces the open animation with the contents of a .sam file — or leaves it
      *        completely untouched when the file is refused.

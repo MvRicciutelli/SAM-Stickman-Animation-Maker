@@ -43,7 +43,10 @@ public:
      */
     Widget(QWidget *parent = nullptr);
     ~Widget();
-    MyView *view; ///< the animation canvas (myview.h); owns the document being edited
+    MyView *view; ///< the animation canvas (myview.h); owns the documents being edited
+    /// One tab per open animation, above the canvas. A mirror of view->documents, kept by
+    /// MyMainWindow::SyncAnimationTabs(), which also handles its switch and close signals.
+    QTabBar *animation_tabs = nullptr;
 
     /**
      * @brief The things a fill or a stroke can be, i.e. the entries of the two style

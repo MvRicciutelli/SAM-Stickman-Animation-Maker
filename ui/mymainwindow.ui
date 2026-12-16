@@ -324,6 +324,7 @@ QMenu::indicator:checked {
     <addaction name="actionsave_animation_current"/>
     <addaction name="actionsave_animation"/>
     <addaction name="actionload_animation"/>
+    <addaction name="actionCloseAnimation"/>
     <addaction name="separator"/>
     <addaction name="actionExport_as_mp4"/>
     <addaction name="actionExport_video_using_FFMPEG"/>
@@ -405,6 +406,14 @@ QMenu::indicator:checked {
   <action name="actionNew_Blank_Animation">
    <property name="text">
     <string>New Blank Animation</string>
+   </property>
+  </action>
+  <action name="actionCloseAnimation">
+   <property name="text">
+    <string>Close Animation</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+W</string>
    </property>
   </action>
   <action name="actionAnimation_Options">

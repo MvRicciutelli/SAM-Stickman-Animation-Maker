@@ -563,11 +563,23 @@ th { background:var(--panel); }
 <h3>Save and load</h3>
 <p>Use the <b>File</b> menu.</p>
 <ul>
-<li><b>New Blank Animation</b>.</li>
+<li><b>New Blank Animation</b>: opens a new animation in a new tab.</li>
 <li><b>Save Animation</b> and <b>Save Animation As</b>.</li>
-<li><b>Load Animation</b>: opens <b>.sam</b> files. Old <b>.mAnim</b> files open too.</li>
+<li><b>Load Animation</b>: opens <b>.sam</b> files in a new tab. Old <b>.mAnim</b> files open too.</li>
+<li><b>Close Animation</b> (<b>Ctrl+W</b>): closes the current tab.</li>
 </ul>
-<p>SAM saves automatically at the autosave interval. If you close SAM with unsaved work, it asks you to save.</p>
+<p>SAM saves the animation you are working on automatically at the autosave interval. If you close an animation or SAM with unsaved work, it asks you to save.</p>
+
+<h3>Several animations</h3>
+<p>You can keep several animations open at the same time. Each one has its own tab above the canvas.</p>
+<ul>
+<li>Click a tab to work on that animation. Each animation keeps its own frames, undo history and view.</li>
+<li>An asterisk (*) on a tab means the animation has unsaved changes.</li>
+<li><b>Load Animation</b> uses the current tab if it is a new animation you have not touched yet. If the file is already open, SAM switches to its tab.</li>
+<li>To close an animation, click the <b>x</b> on its tab or use <b>File</b> &gt; <b>Close Animation</b>. If it has unsaved changes, SAM asks if you want to save, discard or cancel. Closing the last tab closes SAM.</li>
+<li>You can copy sticks, layers, vector shapes, freehand layers and frames in one animation and paste them in another.</li>
+<li>You cannot switch or close tabs while an animation is playing.</li>
+</ul>
 
 <h3>Stick figures</h3>
 <p><b>Save StickFigure</b> and <b>Load StickFigure</b> use <b>.stck</b> files.</p>

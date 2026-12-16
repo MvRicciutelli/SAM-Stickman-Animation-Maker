@@ -41,7 +41,6 @@
 #include "myview.h"
 #include "StickFigure.h"
 
-extern QString animation_path;
 extern qint32 W;
 extern qint32 H;
 class ImageExport;
@@ -1153,11 +1152,13 @@ QString ControlServer::State() const
         {QStringLiteral("frames"), animation->frame_list.size()},
         {QStringLiteral("current_frame"), animation->frame_list.indexOf(animation->current_frame)},
         {QStringLiteral("layers"), layers},
-        {QStringLiteral("path"), animation_path},
+        {QStringLiteral("path"), view->active_document->path},
+        {QStringLiteral("animations"), view->documents.size()},
+        {QStringLiteral("active_animation"), view->documents.indexOf(view->active_document)},
         {QStringLiteral("width"), W},
         {QStringLiteral("height"), H},
-        {QStringLiteral("undo_index"), view->undo_stack.index()},
-        {QStringLiteral("undo_count"), view->undo_stack.count()},
+        {QStringLiteral("undo_index"), view->undo_stack->index()},
+        {QStringLiteral("undo_count"), view->undo_stack->count()},
     };
     return QString::fromUtf8(QJsonDocument(state).toJson(QJsonDocument::Compact));
 }

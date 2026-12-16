@@ -317,3 +317,122 @@ re-render its source. A new overlay in `drawForeground()` needs its geometry in 
 or its old pixels are never erased. `mouseMoveEvent()` calls `UpdateIkOverlay()` only when
 `FrameHasIkChain()`.
 
+## Several open animations (tabs)
+
+Several `.sam` files can be open at once, one tab each above the canvas. The tabs are a thin
+mirror: the real work is that `MyView` can swap which animation it shows.
+
+### Design
+
+There is still ONE `MyView`, one `QGraphicsScene`, one frame list and one layer list. They show the
+ACTIVE document, and switching tabs swaps the document under them. **Rejected: one `MyView` per tab.**
+It would break the hundreds of `view->` and `uiItems.h` call sites, split the tool/pen/brush state
+across views, and put the clipboards in the wrong place (they must be shared, see below).
+
+`AnimationDocument` (`myview.h`, next to `class MyView`) owns everything that used to be one global or
+one member of the single animation:
+
+| Field | Meaning |
+| --- | --- |
+| `animation` | the `Animation` |
+| `undo` | its own `QUndoStack` (limit `MAXUNDO`) |
+| `path` | the file (was the global `animation_path`) |
+| `op_count` | edits since the last save (was the global `op_count`) |
+| `untitled_number` | the N of "Untitled N" |
+| `frame_rows` | only while parked: the frame-list rows taken out of the list widget, owned by the document |
+| `view_xf`, `view_centre`, `zoom`, `has_view` | only while parked: the view navigation; `has_view` false means "never shown, `ResetView()`" |
+
+`MyView::documents` lists them and `active_document` is the shown one. `my_animation` and `undo_stack`
+(now a `QUndoStack*`) always point at the active document's. **Only `ActivateDocument()` re-points
+them** (`ActivateFirst()` does it for the constructor's document, with no leave step: nothing is on
+screen yet).
+
+### Creating a document
+
+`MyView::NewDocument()` creates the `Animation` and the stack and wires the stack's `indexChanged`
+ONCE, in a lambda that captures the document. On every index change it does: `edit_serial++`, a
+repaint for the vector Transform box, `doc->op_count++`, an autosave only when the document is
+active, has a file and `op_count` reaches the interval, and finally `emit UndoIndexChanged(index)`.
+**Widgets connect to `MyView::UndoIndexChanged`, never to a stack**, because the stack changes
+under them.
+
+### Switching: `ActivateDocument(doc)`
+
+Three phases, in this order:
+
+1. **LEAVE, while the outgoing document is still active**, so the undo pushes and the autosave that
+   ending a session may cause reach it: `ExitDrawMode()`, `ExitVectorMode()`,
+   `DeselectAllVertices()`, `FinishPolygonSession()`, `CancelIkDrawing()`, cancel a half-drawn
+   stick, then `UpdateFrameOrder()` and `LeaveFrame()`.
+   - **Not `ChangeTool()`**: it frees `image_draw_buffer` while `tool` stays `DRAWIMG`, and the next
+     click dereferences null.
+   - **`UpdateFrameOrder()` is needed** because `EnterFrame()` re-attaches only `num_of_items` views,
+     and `num_of_items` lags a just-drawn stick until the next `StoreUndo()` (the frame-list click
+     runs one before leaving). Without it, a stick drawn just before a tab switch was missing from
+     the canvas on return. Caught by `DocumentSwitchKeepsEachAnimation`.
+2. **PARK** what lives in app-wide state: take the frame rows, store `W`/`H` into
+   `Animation::width`/`height`, store the view transform, centre and zoom.
+3. **ENTER**: swap the pointers, read `W`/`H` back from the animation, `ApplyCanvasSize()` (`my_rect`,
+   `limit_rect`, scene rect), re-add the frame rows, restore the view (or `ResetView()` for a
+   document never shown), `UpdateTab(TabType())` (`tab_type` is per `Animation` but the panels are
+   shared), `EnterFrame(current_frame)`, then `emit UndoIndexChanged`.
+
+`MoveToFrame()` was split into `LeaveFrame()` + `EnterFrame(frame)` so a document can be left without
+entering another frame of the SAME document. `MoveToFrame()` behaves as before.
+
+**The globals `W`/`H`, `my_rect`/`limit_rect` and the scene rect belong to the active document.**
+So save only the active document: `operator<<(Animation)` writes the `W`/`H` globals.
+`Animation::SaveAnimation()` now returns `bool` (false on an open failure or a stream/file error),
+and a failed save cancels a close.
+
+### Destroying a document
+
+`DestroyDocument(doc)` frees an INACTIVE document only (`Q_ASSERT`). Order:
+1. for each frame, delete its `linked_item` (a parked row), then the frame (`~Frame` -> `~StickFigure`
+   detaches and deletes the views and the layer group);
+2. the `Animation` (no destructor of its own: the loop above freed the frames);
+3. disconnect the stack, then delete it.
+
+Disconnect first: `~QUndoStack` calls `clear()`, which emits `indexChanged`, and the lambda from
+`NewDocument()` would write into the freed document. **Never use `Animation::DeleteFrame()` or
+`ClearAnimation()` for this**: they clear the shared scene and widget lists, which belong to the
+active document. `~MyView` frees every document the same way.
+
+### What stays outside the documents
+
+Clipboards and the library are pure data kept OUTSIDE the documents: `copy_stick_figure_buffer`,
+`stick_copy_buffer`, `multi_copy_buffer`, `vector_clipboard`, `freehand_clipboard` (with
+`freehand_clip_to_scene`), `Widget::frame_copy_buffer`, `stick_library_buffer`. That is exactly what
+makes copy in one animation and paste in another work with no extra code. Do not move one into a
+document.
+
+### The tab bar (`MyMainWindow`)
+
+- `animationTabBar` is a `QTabBar`, closable and NOT movable, so tab index == `documents` index. It is a
+  dumb mirror, rebuilt by `SyncAnimationTabs()` after new/load/close/save and on `UndoIndexChanged`.
+  Text = file name or "Untitled N", plus `*` when `op_count > 0`.
+- **New** always opens a new tab. **Load** opens a new tab, except that it reuses the active tab when
+  that is an untouched "Untitled" one, and switches to the existing tab when the file is already
+  open. A refused load destroys the new document and returns to the previous one, so a refusal still
+  changes nothing (see `RejectNewerVersion()` in `docs/ARCH_SERIALIZATION.md`).
+- **Close** (the tab's x, or File > Close Animation, Ctrl+W) prompts Save/Discard/Cancel when the
+  document is modified (`MaybeSaveActive()`, `SaveActiveAnimation()`). Closing the last tab closes
+  the window.
+- `closeEvent()` prompts for every modified document, showing each in turn; Cancel keeps everything
+  open.
+- Playback blocks switching and closing tabs.
+- The Animation options dialog is closed on a switch: it was seeded with the old `W`/`H`.
+
+### Not done
+
+Movable tabs, Ctrl+Tab, Save All, recent files. FPS stays global. The image-offset and elongate slider
+ranges follow `W`/`H` only at startup.
+
+### Tests
+
+In `tests/tst_characterization.cpp`: `DocumentSwitchKeepsEachAnimation`, `UndoFollowsActiveDocument`,
+`PasteAcrossDocuments`, and `DestroyingDocumentsFreesThem` (memory growth over 20 build/destroy
+cycles stays under 16 MiB, measured with `BenchPrivateBytes`). The `DocumentRestore` guard puts the
+original document back from a destructor, so a failing `QVERIFY` does not leave the later slots on a
+foreign document.
+

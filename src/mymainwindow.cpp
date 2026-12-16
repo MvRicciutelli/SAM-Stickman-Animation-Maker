@@ -18,6 +18,7 @@
 #include <QSpinBox>
 #include <QFontDatabase>
 #include <QPlainTextEdit>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTextBrowser>
 #include <QVBoxLayout>
@@ -49,11 +50,10 @@ extern QDir my_stick_figures_folder;
 extern QDir my_video_export_folder;
 extern int handle_size;
 extern MySleeper *play;
-int op_count = 0;
 // flag sweep: render_flag (scritto dal thread di export ma mai letto da nessuno) e
-// load_file (impostato attorno a LoadAnimation ma mai letto da nessuno) sono stati eliminati
+// load_file (impostato attorno a LoadAnimation ma mai letto da nessuno) sono stati eliminati.
+// op_count and animation_path became per-animation: AnimationDocument::op_count/path (myview.h)
 QDir render_folder;
-QString animation_path = "";
 AnimationOptions* my_options = nullptr;
 ImageExport *exporter = nullptr;
 QStringList ffmpeg_options;
@@ -416,69 +416,104 @@ void MyMainWindow::ImportMovieClip(const QString &file_name)
                 data->current_stick_figure = data->stick_figures.first();
             block << data;
         }
-        view->undo_stack.beginMacro(tr("Import movie clip"));
+        view->undo_stack->beginMacro(tr("Import movie clip"));
         view->InsertFrames(start, block); // the undo stack takes the snapshots over
         if(replaced > 0)
             view->DeleteFrames(start + frame_count, replaced);
-        view->undo_stack.endMacro();
+        view->undo_stack->endMacro();
         view->MoveToFrame(animation->frame_list[start]);
     }
     if(!import_warnings.isEmpty())
         QMessageBox::information(this, tr("Import notes"), import_warnings.join("\n"));
 }
 
-/**
- * @details "Save As" for the whole animation (*.sam, Animation::SaveAnimation()).
- * On success it records the path in the global `animation_path` (so later "Save" and
- * autosave target it) and resets op_count. See the inline note on why animation_path is
- * only written when the user actually confirms a file.
- */
+/// @details "Save As" for the active animation: SaveActiveAnimation(true).
 void MyMainWindow::on_actionsave_animation_triggered()
 {
-    QString file_name = QFileDialog::getSaveFileName(this,tr("Save Animation"),
-                       my_animations_folder.path(), "SAM Animation (*.sam)");
-    // animation_path va scritto solo qui dentro: se l'utente annulla la dialog, file_name e'
-    // vuoto e non deve invalidare il path del file gia' aperto (rompe autosave e "Save")
-    if(file_name.length()>1){
-        animation_path = file_name;
-        view->FlushDrawSession(); // a drawing being edited is saved as it is on screen; the session stays
-        view->my_animation->SaveAnimation(file_name);
-        op_count = 0;
-    }
+    SaveActiveAnimation(true);
 }
 
 /**
- * @details Loads a whole .sam animation, replacing the current document: clears undo
- * (stale frames must not be restorable onto the new document), records the path, then
- * shows frame 0. A corrupt file can leave frame_list empty, so that is checked before
- * MoveToFrame().
+ * @details Writes the active animation only: Animation's operator<< takes the canvas size from
+ * the globals W/H, which hold the ACTIVE document's. The path is recorded only once the file was
+ * written, so a cancelled dialog or a failed write leaves "Save" and autosave on the old file.
+ * A write that fails is reported, and returns false so a closing prompt does not throw the work away.
+ */
+bool MyMainWindow::SaveActiveAnimation(bool save_as)
+{
+    AnimationDocument *doc = view->active_document;
+    QString file_name = doc->path;
+    if(save_as || !QFile::exists(file_name)){
+        file_name = QFileDialog::getSaveFileName(this,tr("Save Animation"),
+                           my_animations_folder.path(), "SAM Animation (*.sam)");
+        if(file_name.length()<=1)
+            return false;
+    }
+    view->FlushDrawSession(); // a drawing being edited is saved as it is on screen; the session stays
+    if(!view->my_animation->SaveAnimation(file_name)){
+        QMessageBox::warning(this, tr("Save failed"),
+                             tr("The animation could not be written to\n%1").arg(QDir::toNativeSeparators(file_name)));
+        return false;
+    }
+    doc->path = file_name;
+    doc->op_count = 0;
+    SyncAnimationTabs();
+    return true;
+}
+
+/**
+ * @details Opens a whole .sam animation in a tab of its own. A file already open just gets its tab
+ * shown. An untouched "Untitled" active tab (the one at startup) is reused instead of being left
+ * behind empty. Otherwise a new document is made active and the file loaded into it; a refused
+ * file (newer version, unreadable) then gives the previous tab back and frees the new one, so a
+ * refusal still changes nothing. After a load: undo cleared (an Untitled's history must not
+ * restore onto the file), path recorded, frame 0 shown. A corrupt file can leave frame_list empty,
+ * so that is checked before MoveToFrame().
  */
 void MyMainWindow::on_actionload_animation_triggered()
 {
     QString file_name = QFileDialog::getOpenFileName(this,tr("Load Animation"),
                        my_animations_folder.path(), "SAM Animation (*.sam *.mAnim)");
-    // ClearUndo/animation_path vanno toccati solo se l'utente conferma un file valido: annullare
-    // la dialog non deve cancellare la cronologia undo o il path dell'animazione corrente
-    if(QFile::exists(file_name)){
-        view->ExitDrawMode(); // caricare ricostruisce tutto: chiudi il disegno per non lasciare draw_target penzolante
-        // il load è atomico: un file rifiutato (salvato da una versione più nuova, illeggibile)
-        // lascia intatti animazione, undo e animation_path. Quest'ultimo soprattutto: con il path
-        // già puntato al file rifiutato, autosave e "Save" lo sovrascriverebbero con
-        // l'animazione ancora aperta
-        if(!view->my_animation->LoadAnimation(file_name)){
-            view->ReportRejectedFile(file_name);
+    if(!QFile::exists(file_name))
+        return; // dialog cancelled: nothing changes
+    const QString canonical = QFileInfo(file_name).canonicalFilePath();
+    for(AnimationDocument *doc : view->documents){
+        if(!doc->path.isEmpty() && QFileInfo(doc->path).canonicalFilePath() == canonical){
+            if(!PlaybackRunning())
+                ShowDocument(doc);
             return;
         }
-        animation_path = file_name;
-        view->ClearUndo();
-        view->ReportMissingTextFonts(); // font dei text stick assenti su questa macchina
-        // Animation::operator>> gia' applica W/H/my_rect dal file caricato; se il file e'
-        // corrotto puo' interrompersi lasciando frame_list vuota, quindi va controllata qui
-        if(!view->my_animation->frame_list.isEmpty()){
-            view->MoveToFrame(view->my_animation->frame_list[0]);
-        }
-        op_count = 0;
     }
+    if(PlaybackRunning())
+        return; // playback renders the active animation and returns to it
+    AnimationDocument *previous = view->active_document;
+    const bool reuse = previous->path.isEmpty() && previous->op_count == 0;
+    if(reuse)
+        view->ExitDrawMode(); // loading rebuilds everything: close the drawing so draw_target can't dangle
+    else
+        ShowDocument(view->NewDocument());
+    if(!view->my_animation->LoadAnimation(file_name)){
+        if(!reuse){
+            AnimationDocument *refused = view->active_document;
+            ShowDocument(previous);
+            view->DestroyDocument(refused);
+            SyncAnimationTabs();
+        }
+        view->ReportRejectedFile(file_name);
+        return;
+    }
+    AnimationDocument *doc = view->active_document;
+    doc->path = file_name;
+    view->ClearUndo();
+    view->ReportMissingTextFonts(); // font dei text stick assenti su questa macchina
+    // LoadAnimation() gia' applica W/H/my_rect dal file caricato; se il file e'
+    // corrotto puo' interrompersi lasciando frame_list vuota, quindi va controllata qui
+    if(!view->my_animation->frame_list.isEmpty()){
+        view->MoveToFrame(view->my_animation->frame_list[0]);
+    }
+    view->ResetView(); // centred on the loaded canvas, whose size may differ from the one shown before
+    doc->op_count = 0;
+    SyncAnimationTabs();
 }
 
 /**
@@ -569,48 +604,144 @@ void MyMainWindow::ExportImageSequence(QString path, int option, QString video_f
 }
 
 /**
- * @details "Save" for the current animation: overwrites `animation_path` if one is set
- * (and resets op_count), otherwise falls back to the "Save As" dialog. Also the target
- * of AutoSave() and of the save-on-close prompt.
+ * @details "Save" for the active animation: overwrites its file if it has one, otherwise asks
+ * for one (SaveActiveAnimation()). Also the target of AutoSave().
  */
 void MyMainWindow::on_actionsave_animation_current_triggered()
 {
-    if(QFile::exists(animation_path)){
-        view->FlushDrawSession(); // a drawing being edited is saved as it is on screen; the session stays
-        view->my_animation->SaveAnimation(animation_path);
-        op_count = 0;
-    }
-    else{
-        on_actionsave_animation_triggered();
-    }
+    SaveActiveAnimation(false);
 }
 
 /**
- * @details Discards the current document for a fresh one after a confirmation prompt:
- * clears undo, forgets `animation_path` (so a later "Save" can't silently overwrite the
- * old file with the empty animation), empties the model (Animation::ClearAnimation())
- * and adds one starter frame (Widget::AddFrame()).
+ * @details Opens a new "Untitled" animation in a tab of its own, at the current canvas size, with
+ * one starter frame (Widget::AddFrame()). Nothing is discarded, so there is no warning any more.
+ * The starter frame's undo step is no unsaved work: op_count starts at 0.
  */
 void MyMainWindow::on_actionNew_Blank_Animation_triggered()
 {
+    if(PlaybackRunning())
+        return;
+    AnimationDocument *doc = view->NewDocument();
+    doc->untitled_number = ++untitled_count;
+    ShowDocument(doc);
+    my_widget->AddFrame();
+    doc->op_count = 0;
+    SyncAnimationTabs();
+}
 
-    int ret  = QMessageBox::warning(this, tr("Warning"),
-                                    tr("This will delete all frames int eh current workspace, this action cannot be undone.\n"
-                                       "Do you want to proceed?"),
-                                    QMessageBox::Yes | QMessageBox::No
-                                    );
-    if(ret == QMessageBox::Yes)
-    {
-        view->ExitDrawMode(); // svuotare l'animazione libera tutti i frame: chiudi prima il disegno
-        // senza ClearUndo() l'undo buffer terrebbe frame della vecchia animazione applicabili
-        // a questa nuova; senza azzerare animation_path, "Save" sovrascriverebbe silenziosamente
-        // il vecchio file salvato con la nuova animazione vuota
-        view->ClearUndo();
-        animation_path.clear();
-        view->my_animation->ClearAnimation();
-        my_widget->AddFrame();
-        op_count = 0;
+/// @details Rebuilt whole every time under a QSignalBlocker: the tab bar is a mirror, never a
+/// source of truth, and its programmatic changes must not read as a user switch.
+void MyMainWindow::SyncAnimationTabs()
+{
+    QTabBar *tabs = central_w->animation_tabs;
+    QSignalBlocker mute(tabs);
+    while(tabs->count() > view->documents.count())
+        tabs->removeTab(tabs->count() - 1);
+    while(tabs->count() < view->documents.count())
+        tabs->addTab(QString());
+    for(int i = 0; i < view->documents.count(); i++){
+        tabs->setTabText(i, DocumentTitle(view->documents[i]));
+        tabs->setTabToolTip(i, QDir::toNativeSeparators(view->documents[i]->path));
     }
+    tabs->setCurrentIndex(view->documents.indexOf(view->active_document));
+}
+
+QString MyMainWindow::DocumentTitle(const AnimationDocument *doc) const
+{
+    QString title = doc->path.isEmpty() ? tr("Untitled %1").arg(doc->untitled_number)
+                                        : QFileInfo(doc->path).fileName();
+    return doc->op_count > 0 ? title + "*" : title;
+}
+
+/// @details MySleeper renders the active animation and, when it ends, moves to one of its frames:
+/// switching or closing an animation under it would land that move on another one.
+bool MyMainWindow::PlaybackRunning() const
+{
+    return play != nullptr || view->play_back;
+}
+
+/// @details The options dialog is non-modal and was seeded with the shown canvas size: applied to
+/// another animation, OK would resize that one to the first one's size.
+void MyMainWindow::ShowDocument(AnimationDocument *doc)
+{
+    if(my_options)
+        my_options->close(); // WA_DeleteOnClose: the destroyed hook nulls my_options
+    view->ActivateDocument(doc);
+    SyncAnimationTabs();
+}
+
+void MyMainWindow::AnimationTabChanged(int index)
+{
+    if(index < 0 || index >= view->documents.count())
+        return;
+    if(PlaybackRunning()){
+        SyncAnimationTabs(); // puts the current tab back
+        return;
+    }
+    ShowDocument(view->documents[index]);
+}
+
+/// @details File > Close animation: the active tab, as its ✕ does.
+void MyMainWindow::on_actionCloseAnimation_triggered()
+{
+    CloseAnimation(view->active_document);
+}
+
+/**
+ * @details The last animation closes the program instead (closeEvent() asks for every unsaved
+ * animation): the editor always has one animation, and the user asked for closing the last tab to
+ * behave as closing the window. A modified animation is shown before its prompt, so the user sees
+ * what they are asked about; the tab they were on comes back afterwards when it is not the one
+ * closed. Only an inactive document is freed (MyView::DestroyDocument()).
+ */
+bool MyMainWindow::CloseAnimation(AnimationDocument *doc)
+{
+    if(PlaybackRunning())
+        return false;
+    if(view->documents.count() == 1){
+        close();
+        return false; // the window closes, or the user cancelled: either way this tab stays
+    }
+    AnimationDocument *was_active = view->active_document;
+    if(doc == was_active)
+        view->ExitDrawMode(); // a draw session's strokes count as unsaved work once it is closed
+    if(doc->op_count > 0){
+        ShowDocument(doc);
+        if(!MaybeSaveActive()){
+            ShowDocument(was_active);
+            return false;
+        }
+    }
+    if(doc == view->active_document){
+        AnimationDocument *next = was_active;
+        if(next == doc){ // closing the tab the user was on: its right neighbour, else its left one
+            const int i = view->documents.indexOf(doc);
+            next = view->documents[i + 1 < view->documents.count() ? i + 1 : i - 1];
+        }
+        ShowDocument(next);
+    }
+    view->DestroyDocument(doc);
+    SyncAnimationTabs();
+    return true;
+}
+
+/**
+ * @details Draw mode is left first: its strokes reach the undo stack (and op_count) only when
+ * the session ends. Save writes the document's file, or asks for one; a cancelled file dialog or
+ * a failed write counts as Cancel, so nothing unsaved is ever discarded without the user saying so.
+ */
+bool MyMainWindow::MaybeSaveActive()
+{
+    view->ExitDrawMode();
+    AnimationDocument *doc = view->active_document;
+    if(doc->op_count <= 0)
+        return true;
+    QMessageBox::StandardButton reply = QMessageBox::question(this, tr("Save"),
+            tr("\"%1\" has unsaved changes. Do you want to save them?").arg(DocumentTitle(doc).chopped(1)),
+            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+    if(reply == QMessageBox::Save)
+        return SaveActiveAnimation(false);
+    return reply == QMessageBox::Discard;
 }
 /**
  * @details Applies the values the AnimationOptions dialog collected (fps, geometry,
@@ -849,6 +980,18 @@ void MyMainWindow::on_actionExport_as_image_sequence_triggered()
  */
 void MyMainWindow::DoConnections(){
         QObject::connect(view, &MyView::AutoSaveTrigger,this, &MyMainWindow::AutoSave);
+        // the startup animation: its starter frame (Widget's constructor) is no unsaved work
+        view->active_document->untitled_number = ++untitled_count;
+        view->active_document->op_count = 0;
+        QTabBar *tabs = central_w->animation_tabs;
+        QObject::connect(tabs, &QTabBar::currentChanged, this, &MyMainWindow::AnimationTabChanged);
+        QObject::connect(tabs, &QTabBar::tabCloseRequested, this, [this](int index){
+            if(index >= 0 && index < view->documents.count())
+                CloseAnimation(view->documents[index]);
+        });
+        // the "*" of the active tab follows its edits, undos and redos
+        QObject::connect(view, &MyView::UndoIndexChanged, this, [this](int){ SyncAnimationTabs(); });
+        SyncAnimationTabs();
         // the Selection menu lives in the .ui; only the band shape's starting state needs `view`
         (view->stickfig_lasso ? ui->actionLassoSelection : ui->actionRectangleSelection)->setChecked(true);
 }
@@ -933,28 +1076,26 @@ void MyMainWindow::closeEvent(QCloseEvent *event)
     // QApplication smonta all'uscita
     if(play)
         play->WaitForPreview();
-    if(op_count>0){
-        QMessageBox::StandardButton reply;
-        reply = QMessageBox::question(this, "Save", "There is unsaved progress in your work, do you want to save your changes?",
-            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
-        if (reply == QMessageBox::Save) {
-            on_actionsave_animation_current_triggered();
-            QMainWindow::closeEvent(event);
-
-        }
-        else if (reply == QMessageBox::Discard)
-        {
-
-        }
-        else if(reply == QMessageBox::Cancel)
-        {
+    // one prompt per animation with unsaved work, each shown first so the user sees which one it
+    // is about. A Cancel (or a save that did not happen) keeps the program open: every animation
+    // stays as it is, the ones already saved included. Nothing is freed here: ~MyView frees them all
+    view->ExitDrawMode(); // its strokes count as unsaved work only once the session ends
+    // a playback ends at its next tick (during the first prompt at the latest). Showing another
+    // animation before that only misplaces the playback's last frame, harmless when closing; not
+    // showing it would mean saving an animation that is not active, which the save cannot do
+    if(play)
+        play->Stop();
+    const QList<AnimationDocument*> documents = view->documents;
+    for(AnimationDocument *doc : documents){
+        if(doc->op_count <= 0)
+            continue;
+        ShowDocument(doc);
+        if(!MaybeSaveActive()){
             event->ignore();
             return;
         }
-
     }
-    else
-        QMainWindow::closeEvent(event);
+    QMainWindow::closeEvent(event);
 }
 
 /**
