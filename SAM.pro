@@ -12,7 +12,7 @@ QT += core-private
 
 CONFIG += c++11
 
-VERSION = 0.13.0
+VERSION = 0.14.0
 # The one source of truth for the version. qmake writes it into version.h (APP_VERSION) in the
 # build directory; the window title, the About box and the update check include that header.
 # A header and not a -D define, because make does not track compiler flags: after a bump, a
