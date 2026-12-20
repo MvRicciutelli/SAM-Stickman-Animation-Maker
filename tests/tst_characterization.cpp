@@ -7341,7 +7341,8 @@ private slots:
     // Smudge, blur and magnet rework the painted pixels under the brush, one draw-local undo step
     // per stroke, and choosing one drops the pixel selection like the brush. Real mouse events on a
     // red square: the smudge drags red out past its edge, the blur softens the edge both ways, the
-    // magnet at the centre shrinks the square (attract) or grows it (repel).
+    // magnet drags the edge along with the cursor and, held still, changes nothing (it used to keep
+    // pinching toward the press until the paint collapsed into a point).
     void SmudgeBlurAndMagnetReworkPaintedPixels()
     {
         AddFrame();
@@ -7403,18 +7404,18 @@ private slots:
         QVERIFY(alpha(c) == 255); // out of the brush
 
         view->SetDrawTool(MyView::DT_MAGNET);
-        view->draw_brush_size = 80;
-        const QPoint just_in = QPoint(square.right() - 1, c.y()), just_out = QPoint(square.right() + 1, c.y());
+        view->draw_brush_size = 60; // a reach of 30 px: a 12 px drag does not fold the warp
         view->draw_magnet_strength = 100;
+        const QPoint pulled = edge_in + QPoint(10, 0);
         reset();
-        stroke(c, c);
-        QVERIFY2(alpha(just_in) < 255, "the attracting magnet did not pull the edge in");
-        QCOMPARE(alpha(just_out), 0);
-        view->draw_magnet_strength = -100;
+        QCOMPARE(alpha(pulled), 0);
+        stroke(edge_in, edge_in + QPoint(12, 0));
+        QVERIFY2(alpha(pulled) > 250, "the magnet did not drag the edge along");
+        QCOMPARE(alpha(c - QPoint(19, 0)), 255); // 38 px from the press: out of reach
         reset();
-        stroke(c, c);
-        QVERIFY2(alpha(just_out) > 0, "the repelling magnet did not push the edge out");
-        QCOMPARE(alpha(just_in), 255);
+        const QImage before = canvas.copy();
+        stroke(edge_in, edge_in); // held still
+        QVERIFY2(canvas == before, "a magnet held still moved pixels");
         view->ExitDrawMode();
         view->SetTool(NOTOOL);
     }
@@ -9890,6 +9891,23 @@ private slots:
         QVERIFY(v->vector_shapes[0].nodes[3].in_handle.isNull() && v->vector_shapes[0].nodes[3].out_handle.isNull());
         QVERIFY(!v->vector_shapes[0].nodes[3].smooth);
 
+        // a drag from the press that inserts an anchor (the straight segment (300,200)-(300,100))
+        // moves the new anchor, in the insertion's undo step; one undo takes both back. The slots
+        // share one undo stack: at MAXUNDO a push keeps the count, so count on an empty history.
+        view->undo_stack->clear();
+        QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(QPointF(300, 150)));
+        QCOMPARE(v->vector_shapes[0].nodes.count(), 7);
+        const QPointF placed = to_scene.map(v->vector_shapes[0].nodes[2].pos);
+        QTest::mouseMove(view->viewport(), at(QPointF(320, 150)));
+        QTest::mouseMove(view->viewport(), at(QPointF(340, 160)));
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(QPointF(340, 160)));
+        QCOMPARE(view->undo_stack->count(), 1);
+        const QPointF drag = view->mapToScene(at(QPointF(340, 160))) - view->mapToScene(at(QPointF(300, 150)));
+        QVERIFY(QLineF(to_scene.map(v->vector_shapes[0].nodes[2].pos), placed + drag).length() < 0.01);
+        view->undo_stack->undo();
+        v = CurrentStickFigure()->stick_list.last();
+        QCOMPARE(v->vector_shapes[0].nodes.count(), 6);
+
         // with no shape selected, the same outline is just where a new shape starts
         view->my_animation->vector_shape_row = -1;
         v->view->selected_vector_nodes.clear();
@@ -9989,10 +10007,13 @@ private slots:
         view->SetVectorTool(MyView::VT_NONE);
     }
 
-    // The vector magnet pulls the current shape's anchors in reach toward the cursor (pushes them
-    // away when negative), as one undo step per press; out of reach nothing moves and no step is
-    // taken. Esc leaves the tool like every vector tool.
-    void VectorMagnetPullsAndPushesTheCurrentShapesAnchors()
+    // The vector magnet moves the current shape's anchors around the press along the drag, less the
+    // farther they lay: the anchor under the press follows the cursor, a farther one by the drag
+    // times (1 - (d/R)^2)^2 however the drag wandered (its moves never compound), one out of reach
+    // not at all; the drag is one undo step. Held still, or with nothing in reach, it changes nothing
+    // and takes no step (the old magnet kept pulling toward the cursor until the anchors collapsed
+    // into it). Esc leaves the tool like every vector tool.
+    void VectorMagnetDragsTheCurrentShapesAnchorsWithFalloff()
     {
         AddFrame();
         view->resize(800, 600);
@@ -10002,6 +10023,16 @@ private slots:
         auto at = [this](QPointF p) { return view->mapFromScene(p); };
         auto click = [this, at](QPointF p, Qt::MouseButton button = Qt::LeftButton) {
             QTest::mouseClick(view->viewport(), button, Qt::NoModifier, at(p));
+        };
+        // press at from, one move (left button held) to each of moves, release at the last
+        auto drag = [this, at](QPointF from, const QList<QPointF> &moves) {
+            QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(from));
+            for(const QPointF &to : moves){
+                QMouseEvent move(QEvent::MouseMove, at(to), view->viewport()->mapToGlobal(at(to)),
+                                 Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(view->viewport(), &move);
+            }
+            QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(moves.last()));
         };
         view->SetTool(DRAWVECTOR);
         click(QPointF(100, 100));
@@ -10013,42 +10044,43 @@ private slots:
         click(QPointF(350, 250), Qt::RightButton);
         QTest::keyClick(view, Qt::Key_Escape);
         QCOMPARE(v->vector_shapes[0].nodes.count(), 3);
-        // the anchors' scene distances to a point (v is re-read after the undo, which rebuilds the sticks)
-        auto distances = [&v](QPointF p) {
-            QList<qreal> d;
+        // v is re-read after an undo, which rebuilds the sticks
+        auto anchors = [&v]() {
+            QList<QPointF> a;
             for(const VectorNode &node : v->vector_shapes[0].nodes)
-                d << QLineF(v->PolygonTransform().map(node.pos), p).length();
-            return d;
+                a << v->PolygonTransform().map(node.pos);
+            return a;
         };
 
         view->SetVectorTool(MyView::VT_MAGNET);
         QCOMPARE(view->vector_tool, (int)MyView::VT_MAGNET);
-        const QPointF attract_at(280, 140), repel_at(250, 170); // apart, so no click reads as a double click
-        view->vector_magnet_radius = 400; // every anchor in reach
+        view->vector_magnet_radius = 130; // anchor 1 is 100 px from anchor 0, anchor 2 about 141
         view->vector_magnet_strength = 100;
-        const QList<qreal> before = distances(attract_at);
+        const QList<QPointF> before = anchors();
         const int steps = view->undo_stack->count();
-        click(attract_at);
-        const QList<qreal> pulled = distances(attract_at);
-        for(int j = 0; j < 3; j++)
-            QVERIFY2(pulled[j] < before[j], "an anchor in reach was not attracted");
+        const QPointF press(200, 100), to(230, 120); // on anchor 0
+        drag(press, {QPointF(210, 140), QPointF(250, 90), QPointF(205, 105), to}); // wanders, ends at to
+        // the press and the drag as the view sees them (the mouse lands on whole viewport pixels)
+        const QPointF press_scene = view->mapToScene(at(press));
+        const QPointF dragged = view->mapToScene(at(to)) - press_scene;
+        const qreal reach = QLineF(view->mapToScene(QPoint(0, 0)), view->mapToScene(QPoint(130, 0))).length();
+        const qreal u = QLineF(before[1], press_scene).length() / reach;
+        const QList<QPointF> after = anchors();
+        QVERIFY2(QLineF(after[0], before[0] + dragged).length() < 0.05, "the anchor under the press did not follow the drag");
+        QVERIFY2(u < 1 && QLineF(after[1], before[1] + dragged * ((1 - u*u) * (1 - u*u))).length() < 1e-6,
+                 "the farther anchor did not follow its share of the whole drag");
+        QVERIFY2(QLineF(after[2], before[2]).length() < 1e-6, "an anchor out of reach moved");
         QCOMPARE(view->undo_stack->count(), steps + 1);
 
-        view->vector_magnet_radius = 5; // nothing in reach: no change, no step
-        click(QPointF(500, 400));
-        QCOMPARE(distances(attract_at), pulled);
+        drag(QPointF(300, 200), {QPointF(300, 200), QPointF(300, 200), QPointF(300, 200)}); // held still
+        QCOMPARE(anchors(), after);
+        view->vector_magnet_radius = 5; // nothing in reach
+        drag(QPointF(500, 400), {QPointF(520, 400)});
+        QCOMPARE(anchors(), after);
         QCOMPARE(view->undo_stack->count(), steps + 1);
-
-        view->vector_magnet_radius = 400;
-        view->vector_magnet_strength = -100;
-        const QList<qreal> unpushed = distances(repel_at);
-        click(repel_at);
-        for(int j = 0; j < 3; j++)
-            QVERIFY2(distances(repel_at)[j] > unpushed[j], "an anchor in reach was not repelled");
-        QCOMPARE(view->undo_stack->count(), steps + 2);
         view->Undo();
         v = CurrentStickFigure()->stick_list.last();
-        QCOMPARE(distances(attract_at), pulled);
+        QCOMPARE(anchors(), before);
 
         QTest::keyClick(view, Qt::Key_Escape);
         QCOMPARE(view->vector_tool, (int)MyView::VT_NONE);

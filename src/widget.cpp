@@ -1526,10 +1526,10 @@ Widget::Widget(QWidget *parent)
         AddOptionSpin(blur_row, "drawBlurStrength", tr("Intensity"), 0, 100, &view->draw_blur_strength,
                       tr("How much each pass of the brush blurs"), tr("%"));
         QWidget *magnet_row = add_tool("drawMagnet", ":/resources/36_magnet_00001.png",
-            tr("Magnet: hold the button to pull painted pixels toward the brush centre, or push them away"),
+            tr("Magnet: drag to move the painted pixels around the press, less the farther they are"),
             MyView::DT_MAGNET, 12);
-        AddOptionSpin(magnet_row, "drawMagnetStrength", tr("Intensity"), -100, 100, &view->draw_magnet_strength,
-                      tr("Above 0 the magnet attracts, below 0 it repels"), tr("%"));
+        AddOptionSpin(magnet_row, "drawMagnetStrength", tr("Intensity"), 0, 100, &view->draw_magnet_strength,
+                      tr("How much of the drag the pixel under the press follows"), tr("%"));
         // a row shows only while its tool is the active draw tool. Connected after the idClicked
         // handler above, so a click is read after SetDrawTool(); every draw-mode exit emits
         // DrawModeChanged(false), and an entry starts on the brush
@@ -1544,14 +1544,14 @@ Widget::Widget(QWidget *parent)
         // the same group, one option row for the three (the selected vertex's weight and size, which new
         // vertices take too)
         QWidget *morph_row = AddToolWithOptions(advanced_draw_tab, tool_group, tool_grid, 5, col, "drawMorphAdd",
-            ":/resources/36_morph_add_00001.png",
+            ":/resources/36_pin_add_00001.png",
             tr("Add morph vertices: click starts a new rig (Ctrl+click continues the chain from the selected vertex); "
                "shows the drawing at rest"), MORPH_TOOL_ID + MyView::VT_MORPH_ADD, 13);
-        AddToolButton(advanced_draw_tab, tool_group, tool_grid, 5, "drawMorphMove", ":/resources/36_morph_move_00001.png",
+        AddToolButton(advanced_draw_tab, tool_group, tool_grid, 5, "drawMorphMove", ":/resources/36_pin_displace_00001.png",
             tr("Move morph vertices: drag turns a vertex about its parent and its chain follows, deforming "
                "the drawing (Ctrl+drag moves that vertex alone); Delete removes it and its chain"),
             MORPH_TOOL_ID + MyView::VT_MORPH_MOVE, 14);
-        AddToolButton(advanced_draw_tab, tool_group, tool_grid, 5, "drawMorphEdit", ":/resources/36_morph_edit_00001.png",
+        AddToolButton(advanced_draw_tab, tool_group, tool_grid, 5, "drawMorphEdit", ":/resources/36_pin_transform_00001.png",
             tr("Edit morph vertices: move the rig's rest position without deforming the drawing"),
             MORPH_TOOL_ID + MyView::VT_MORPH_EDIT, 15);
         QSpinBox *morph_weight_spin = AddOptionSpin(morph_row, "drawMorphWeight", tr("Weight"), 0, 100, &view->morph_weight,
@@ -4808,12 +4808,12 @@ void Widget::BuildVectorPanel()
     // The tool buttons' two connections above cover them too
     QWidget *magnet_row = AddToolWithOptions(advanced_vector_tab, tools, tool_row, 4, col, "vectorMagnet",
         ":/resources/36_magnet_00001.png",
-        tr("Magnet: hold the button near the current shape to pull its points toward the cursor, "
-           "or push them away"), MyView::VT_MAGNET, tool_idx);
-    AddOptionSpin(magnet_row, "vectorMagnetStrength", tr("Intensity"), -100, 100, &view->vector_magnet_strength,
-                  tr("Above 0 the magnet attracts, below 0 it repels"), tr("%"));
+        tr("Magnet: drag near the current shape to move its points around the press, "
+           "less the farther they are"), MyView::VT_MAGNET, tool_idx);
+    AddOptionSpin(magnet_row, "vectorMagnetStrength", tr("Intensity"), 0, 100, &view->vector_magnet_strength,
+                  tr("How much of the drag the point under the press follows"), tr("%"));
     AddOptionSpin(magnet_row, "vectorMagnetRadius", tr("Radius"), 5, 500, &view->vector_magnet_radius,
-                  tr("How far from the cursor the magnet reaches, in screen pixels"), tr(" px"));
+                  tr("How far from the press the magnet reaches, in screen pixels"), tr(" px"));
     QWidget *smudge_row = AddToolWithOptions(advanced_vector_tab, tools, tool_row, 4, col, "vectorSmudge",
         ":/resources/36_smudge_00001.png",
         tr("Smudge: drag across the current shape to push its points along with the brush "

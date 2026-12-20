@@ -212,8 +212,8 @@ VT_MORPH_*` in the draw tool group; a morph click ends draw mode, then `SetVecto
 `drawMorphAddOptions` with `drawMorphWeight` (0..100 %) and `drawMorphSize` (1..2000 px), shown while any morph tool
 is active; it echoes the selected vertex on `MorphVerticesChanged` and `VectorToolChanged`, and its edits call
 `SetMorphVertexParams()`. A second row `drawMorphBindingOptions` (label "Weights", `drawMorphCirclesRadio` /
-`drawMorphBonesRadio`) picks the stick's binding through `SetMorphBinding()` (see "Binding (per stick)"). Icons `resources/36_morph_{add,move,edit}_00001.png` (generated placeholders in the
-existing style).
+`drawMorphBonesRadio`) picks the stick's binding through `SetMorphBinding()` (see "Binding (per stick)"). Icons: add `resources/36_pin_add_00001.png`, move `36_pin_displace_00001.png`, edit
+`36_pin_transform_00001.png`.
 
 ### Serialization
 

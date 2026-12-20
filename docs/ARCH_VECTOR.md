@@ -251,7 +251,10 @@ shape (the current layer `CurrentVectorShape()`, or any shape with a selected an
 new anchor is inserted there as one undo step and becomes the only selected anchor: the
 segment is split with de Casteljau so the path is unchanged, and a straight segment
 (both inner handles null) stays straight. ponytail: the outline is hit by sampling each
-segment 32 times. No drag follows either case. `VectorPenContinuesAndSplitsShapes` pins it.
+segment 32 times. A drag from the inserting press moves the new anchor (`VG_MOVE`) inside
+the insertion's undo step (`vec_undo_taken` makes `VectorMouseMove()` skip the threshold
+snapshot, as for `VG_PLACE`; it is reset at every left press); no drag follows a continued
+shape. `VectorPenContinuesAndSplitsShapes` pins it.
 
 The mode is entered by `DrawCmd()`'s 2nd click for `DRAWVECTOR` and by the
 panel's pen button. It is left by Esc, Enter, a double click, `SetTool()`
@@ -305,20 +308,23 @@ as everywhere here. Since the box lives in the foreground, `VectorEdited()`, the
 the moves, the release and `undo_stack` `indexChanged` repaint the viewport while the tool
 is active. `VectorTransformToolSelectsMovesScalesAndTurns` pins it.
 
-**The Magnet tool** (`VT_MAGNET`, gesture `VG_MAGNET`; appended after `VT_RECT_SELECT`) pulls anchors
-toward the cursor. `MyView::VectorMagnetStep(scene)` affects only the CURRENT shape
-(`CurrentVectorShape()`, visible): an anchor at distance d < R moves `d*pull*(1 - (d/R)^2)^2` toward the
-cursor (away when the intensity is negative), never past it; handles are offsets so they ride along; the
-work is in scene space through `PolygonTransform()`. Press = one step, then one per `magnet_timer` tick
-(40 ms) while held; mouse moves only move the cursor. Undo: `vec_needs_undo` is set at press and the first
-step that really moves an anchor takes the one `StoreUndo()`, so a press with nothing in reach leaves no
-empty step; release ends with `VectorEdited()` when something moved. Ctrl+press still edits anchors.
-`MyView::vector_magnet_strength` (-100..100 %, default 50) and `vector_magnet_radius` (5..500, default 60)
-are in SCREEN pixels, converted like the pick radius. ponytail: handles keep their length, so anchors pulled
-together can loop the curve; no reach circle is drawn. `VectorMagnetPullsAndPushesTheCurrentShapesAnchors`
-pins it. The step itself is `MyView::MoveCurrentShapeNodes(centre, radius_px, core, move)`, shared with the
-smudge: current visible shape, screen-pixel radius, weight `(1 - t^2)^2` beyond the `core` fraction (that is `CoreFalloff()`, `morphrig.h`; the
-magnet passes 0), lazy undo, scene space through `PolygonTransform()`.
+**The Magnet tool** (`VT_MAGNET`, gesture `VG_MAGNET`; appended after `VT_RECT_SELECT`) is a grab-and-pull on
+the drag. The press stores `vec_press_scene` and `vec_shapes0` (the press snapshot the Transform tool's
+`VG_SCALE`/`VG_ROTATE` use); every mouse move with the left button calls `MyView::VectorMagnetStep(coord)`,
+which first resets the current shape's nodes to `vec_shapes0`, then moves them by the WHOLE drag: an anchor
+at distance d < R from the PRESS point goes to `at + drag*weight`, `weight = (1 - (d/R)^2)^2`, so the one
+under the press follows the cursor, farther ones less, none past R. Nothing compounds, holding still changes
+nothing and nothing gathers into a point (a timer-driven pull did). It affects only the CURRENT shape
+(`CurrentVectorShape()`, visible); handles are offsets so they ride along and keep their length. Undo:
+`vec_needs_undo` is set at press and the first step that really moves an anchor takes the one `StoreUndo()`,
+so a press with nothing in reach (or held still) leaves no empty step; release ends with `VectorEdited()` when
+something moved. Ctrl+press still edits anchors. `MyView::vector_magnet_strength` (0..100 %, default 50) and
+`vector_magnet_radius` (5..500, default 60) are in SCREEN pixels, converted like the pick radius. ponytail: no
+reach circle is drawn. `VectorMagnetDragsTheCurrentShapesAnchorsWithFalloff` pins it. The step itself is
+`MyView::MoveCurrentShapeNodes(centre, radius_px, core, move)`, shared with the smudge: current visible shape,
+screen-pixel radius, weight `(1 - t^2)^2` beyond the `core` fraction (that is `CoreFalloff()`, `morphrig.h`;
+the magnet passes 0 as core and the PRESS point as centre), lazy undo, scene space through
+`PolygonTransform()`.
 
 **The Smudge tool** (`VT_SMUDGE`, after `VT_MAGNET`; gesture `VG_SMUDGE`) uses the FREEHAND brush: size =
 diameter in SCREEN pixels (radius = size/2, converted like the pick radius), hardness = the full-weight core

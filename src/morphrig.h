@@ -43,8 +43,8 @@ struct MorphVertex
 /**
  * @brief Smooth weight that is 1 near the centre and fades to 0 at the radius.
  * @details Inside the @p core fraction of the radius the weight is 1. Past it, t = how far u has gone
- * from the core to the rim (0..1), and the weight is (1 - t^2)^2. Shared by the vector magnet/smudge
- * and the Circles morph skin.
+ * from the core to the rim (0..1), and the weight is (1 - t^2)^2. Shared by both magnets, the vector
+ * smudge and the Circles morph skin.
  * @param u distance from the centre divided by the radius.
  * @param core 0..0.99, the full-weight part of the radius.
  * @return the weight, 0 at u >= 1.

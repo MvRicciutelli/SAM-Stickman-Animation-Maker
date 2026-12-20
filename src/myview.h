@@ -528,14 +528,14 @@ public:
         DT_WAND,        ///< magic wand: a click selects the connected area of similar colour (MagicWandSelect)
         DT_SMUDGE,      ///< drag painted pixels along the stroke (the brush carries what it passes over)
         DT_BLUR,        ///< blur the pixels under the brush along the stroke
-        DT_MAGNET       ///< while held, pull painted pixels toward the brush centre (push them away when negative)
+        DT_MAGNET       ///< drag: the pixels around the press follow the drag, less the farther they lay (MagnetDrag())
     };
     int draw_tool = DT_BRUSH;               ///< active draw-mode sub-tool (a DrawTool value)
     int draw_wand_tolerance = 32;           ///< magic wand: max per-channel difference (0..255) from the clicked pixel
     int draw_wand_smooth = 0;               ///< magic wand: smoothing width in canvas px applied to the picked area (0 = off)
     int draw_smudge_force = 50;             ///< smudge: 0..100, how much of the carried paint each dab lays down
     int draw_blur_strength = 50;            ///< blur: 0..100, how far each dab moves the pixels toward their blurred value
-    int draw_magnet_strength = 50;          ///< magnet: -100..100, > 0 attracts toward the brush centre, < 0 repels
+    int draw_magnet_strength = 50;          ///< magnet: 0..100, how much of the drag the pixel under the press follows
     bool draw_shaping = false;              ///< DT_RECT/DT_ELLIPSE drag in progress: its box runs from starting_coord to coord
     QRegion draw_selection;                 ///< selected pixels in canvas space (empty = no selection)
     QRect   draw_sel_bounds;                ///< bbox of draw_selection at (re)definition, canvas px
@@ -644,7 +644,7 @@ public:
         VT_RECT,      ///< drag a box: a new closed rectangle shape with the current fill and border
         VT_ELLIPSE,   ///< drag a box: a new closed ellipse shape (four smooth anchors) inside it
         VT_RECT_SELECT, ///< drag a box to select anchors (Shift adds): VG_LASSO with a rectangular trace
-        VT_MAGNET,    ///< while held, pull the current shape's anchors toward the cursor (push them away when negative)
+        VT_MAGNET,    ///< drag: the current shape's anchors around the press follow the drag, less the farther they lay
         VT_SMUDGE,    ///< drag: the current shape's anchors under the brush follow the drag (brush size, hardness, opacity)
         // the morph-rig tools work on a FREEHAND stick (MorphStick()), through the same modal plumbing
         VT_MORPH_ADD, ///< click adds a morph vertex, child of the selected one (Ctrl: a new root); rest view
@@ -657,8 +657,8 @@ public:
         return vector_tool_id == VT_MORPH_ADD || vector_tool_id == VT_MORPH_MOVE || vector_tool_id == VT_MORPH_EDIT;
     }
     int vector_tool = VT_NONE;          ///< active VectorTool
-    int vector_magnet_strength = 50;    ///< VT_MAGNET: -100..100, > 0 attracts, < 0 repels
-    int vector_magnet_radius = 60;      ///< VT_MAGNET: reach around the cursor, in screen pixels
+    int vector_magnet_strength = 50;    ///< VT_MAGNET: 0..100, how much of the drag the anchor under the press follows
+    int vector_magnet_radius = 60;      ///< VT_MAGNET: reach around the press, in screen pixels
     QList<VectorShape> vector_clipboard; ///< copied shapes, in SCENE space; a value list, replaced whole by every copy
 
     /// @brief The current stick if it is a finished VECTOR stick with a live view, else nullptr.
@@ -790,11 +790,12 @@ public:
      */
     bool VectorTransformHandles(QPointF out[9]) const;
     /**
-     * @brief One magnet step (VT_MAGNET): the current shape's anchors within vector_magnet_radius of
-     *        @p scene move toward it (away from it with a negative vector_magnet_strength), more the
-     *        closer they are. The first step that moves an anchor takes the gesture's undo snapshot.
+     * @brief One magnet step (VT_MAGNET): the current shape's anchors as the press found them
+     *        (vec_shapes0) within vector_magnet_radius of the press (vec_press_scene) move by the drag
+     *        to @p scene times vector_magnet_strength, more the closer they lay. The first step that
+     *        moves an anchor takes the gesture's undo snapshot.
      * @param scene the cursor, scene coordinates.
-     * @return false when no anchor moved (no vector stick, hidden shape, nothing in reach).
+     * @return false when no anchor moved (no vector stick, hidden shape, nothing in reach, no drag).
      */
     bool VectorMagnetStep(const QPointF &scene);
     /**
@@ -1480,21 +1481,22 @@ private:
     // ------- a pointer (see VectorStick()); every use re-checks them against the stick -------
     enum VectorGesture { VG_NONE = 0, VG_PLACE, VG_MOVE, VG_HANDLE, VG_LASSO, VG_SCALE, VG_ROTATE, VG_SHAPE, VG_MAGNET, VG_SMUDGE,
                          VG_MORPH }; ///< VG_MORPH: a morph vertex (vec_edit_node) dragged
-    int vec_gesture = VG_NONE;        ///< the left-button gesture in progress: anchor placed by the pen (its drag sets the handles), anchors moved, a handle dragged, a lasso, the Transform box scaled or turned, a rectangle/ellipse dragged out, the magnet held, a smudge drag
+    int vec_gesture = VG_NONE;        ///< the left-button gesture in progress: anchor placed by the pen (its drag sets the handles), anchors moved, a handle dragged, a lasso, the Transform box scaled or turned, a rectangle/ellipse dragged out, a magnet drag, a smudge drag
     int vec_drawing_shape = -1;       ///< the shape the pen is adding anchors to; -1 = the next click starts a new one
     int vec_edit_shape = -1;          ///< shape of the anchor/handle the gesture acts on
     int vec_edit_node = -1;           ///< its anchor
     int vec_edit_side = 0;            ///< VG_HANDLE: 0 = in handle, 1 = out handle
     bool vec_needs_undo = false;      ///< the gesture has not passed the drag threshold yet (no snapshot, no change)
     bool vec_close_on_release = false;///< the press closed the shape: it ends at the release
+    bool vec_undo_taken = false;      ///< the press already took the gesture's undo step (the pen put an anchor on an outline): its drag takes none
     QPoint vec_press_pos;             ///< viewport position of the press, for the drag threshold
     QPointF vec_last;                 ///< scene position of the previous move, for VG_MOVE's delta
     QPolygonF vec_lasso;              ///< VG_LASSO's trace, scene coordinates
     int vec_click_shape = -1;         ///< Transform tool, VG_MOVE pressed on a shape with only some anchors selected: a release without a drag selects that whole shape; -1 otherwise
     int vec_box_handle = -1;          ///< VG_SCALE: the box handle being dragged (0-7, VectorTransformHandles() order)
     QRectF vec_box0;                  ///< VG_SCALE/VG_ROTATE: the selection box at the press, scene
-    QPointF vec_press_scene;          ///< VG_SCALE/VG_ROTATE/VG_SHAPE: scene position of the press
-    QList<VectorShape> vec_shapes0;   ///< VG_SCALE/VG_ROTATE: the shapes at the press; the WHOLE drag is re-applied to them each move, so nothing drifts
+    QPointF vec_press_scene;          ///< VG_SCALE/VG_ROTATE/VG_SHAPE/VG_MAGNET: scene position of the press
+    QList<VectorShape> vec_shapes0;   ///< VG_SCALE/VG_ROTATE/VG_MAGNET: the shapes at the press; the WHOLE drag is re-applied to them each move, so nothing drifts
 
     /// @brief The vector half of mousePressEvent(); true when the press was the vector tool's.
     bool VectorMousePress(QMouseEvent *event);
@@ -2040,9 +2042,9 @@ private:
      */
     QRect StampBrush(QPainter &canvas_painter, const QPointF &canvas_px);
     /**
-     * @brief One dab of the smudge, blur or magnet tool on draw_canvas: the pixels under the brush
-     *        are pulled toward the carried paint, their blurred value or their pinched/bloated
-     *        position, weighted by the dab's coverage, opacity and the tool's strength.
+     * @brief One dab of the smudge or blur tool on draw_canvas: the pixels under the brush are
+     *        pulled toward the carried paint or their blurred value, weighted by the dab's coverage,
+     *        opacity and the tool's strength.
      * @param canvas_px dab centre in canvas pixels.
      * @return the canvas-pixel rect the dab covered (empty when nothing was touched).
      */
@@ -2050,9 +2052,17 @@ private:
     QImage draw_smudge_carry;     ///< DT_SMUDGE: the paint the brush carries, the pixels of the last dab; null at a stroke start
     /** @brief Stamps the brush along a scene-space segment (interpolated by brush spacing). */
     void PaintStrokeSegment(const QPointF &from_scene, const QPointF &to_scene);
-    QTimer magnet_timer;          ///< repeats the magnet (DT_MAGNET dab, VT_MAGNET step) at the cursor while the button is held
-    /// @brief magnet_timer's tick: one magnet step at the cursor, or the timer stops when no magnet gesture runs.
-    void MagnetTick();
+    QImage draw_magnet_source;    ///< DT_MAGNET: the canvas at the press (premultiplied); null outside a magnet stroke
+    QPointF draw_magnet_press;    ///< DT_MAGNET: the press, canvas pixels
+    double draw_magnet_radius = 0; ///< DT_MAGNET: the reach around the press (half the brush size), canvas pixels
+    QRect draw_magnet_dirty;      ///< DT_MAGNET: the canvas pixels the last MagnetDrag() rewrote
+    /**
+     * @brief The magnet's drag (DT_MAGNET): draw_magnet_source warped so the pixels within
+     *        draw_magnet_radius of the press move by the drag to @p scene times draw_magnet_strength,
+     *        less the farther they lay, then written on draw_canvas and repainted.
+     * @param scene the cursor, scene coordinates.
+     */
+    void MagnetDrag(const QPointF &scene);
     /** @brief Truncates any redo tail and pushes a copy of the current canvas onto draw_undo. */
     void PushDrawUndo();
     /**

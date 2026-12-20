@@ -179,7 +179,7 @@ void Widget::on_someBtn_clicked(){
 - A save or library add during a session goes through `MyView::FlushDrawSession()` first (autosave skips draw mode). v13 writes a FREEHAND record cropped and without its composite; the reader rebuilds it.
 - Mask removal/reorder/copy/load go through the shared templates in `vectorshape.h` (`RemoveVectorShape`, `ReorderVectorShape`, `MaskChainReaches`, `MaskChangeAllowed`, `KeepCopiedMasks`, `BreakBadMasks`), same as VECTOR.
 - Layer edits need draw mode and are `BeginLayerEdit()` -> mutate -> `EndLayerEdit()`; the panel is `BuildLayerSection<Layer>()`, shared with the vector panel.
-- Smudge/blur/magnet dab through `FilterDab()`, which opens its own painter: `PaintStrokeSegment()` must not hold one open on the canvas for them. Both magnets (draw and vector) run on `MyView::magnet_timer` ticks, not mouse moves: a new held tool must clear its gesture state on every exit so `MagnetTick()` stops the timer.
+- Smudge/blur dab through `FilterDab()`, which opens its own painter: `PaintStrokeSegment()` must not hold one open on the canvas for them. Both magnets (draw and vector) work on the DRAG from a press-time snapshot (`draw_magnet_source` / `vec_shapes0`) and re-apply the WHOLE drag each move (`MagnetDrag()`, `VectorMagnetStep()`): never make them incremental or timer-driven again (that collapsed everything into the press point).
 
 **Morph rig (FREEHAND)** (`docs/ARCH_MORPH.md`)
 - `StickData::morph_vertices` is in freehand GRID pixels. Only `CroppedFreehand()` and the `EnterDrawMode()` bake remap it: never add a third re-grid site without remapping the rig.

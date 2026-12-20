@@ -185,12 +185,13 @@ next frame refresh.
 `drawMagnetBtn`) are stroke tools like brush/eraser: `SetDrawTool()` discards the pixel selection, they
 paint the ACTIVE layer's canvas, and one stroke = one draw-local undo step (`PushDrawUndo()` at release).
 Each has an option row shown only while it is the tool (`drawSmudgeOptions`/`drawSmudgeForce` 0..100,
-`drawBlurOptions`/`drawBlurStrength` 0..100, `drawMagnetOptions`/`drawMagnetStrength` -100..100;
+`drawBlurOptions`/`drawBlurStrength` 0..100, `drawMagnetOptions`/`drawMagnetStrength` 0..100;
 `draw_smudge_force`, `draw_blur_strength`, `draw_magnet_strength`, all default 50). The rows are synced on
 the tool group's `idClicked` AND on `DrawModeChanged`, so any exit hides them.
 
-They run through `PaintStrokeSegment()` (the brush's spacing/interpolation), which for them calls
-`MyView::FilterDab(canvas_px)` per dab instead of `StampBrush()` and **opens no `QPainter` on the canvas**:
+Smudge and blur (not the magnet, below) run through `PaintStrokeSegment()` (the brush's
+spacing/interpolation), which for them calls `MyView::FilterDab(canvas_px)` per dab instead of `StampBrush()`
+and **opens no `QPainter` on the canvas**:
 `FilterDab()` reads the canvas under the dab and writes it back with its own painter. The brush is the
 footprint (`BrushDab(DrawBrush(), ...)`: size, tip, hardness, opacity, pen pressure apply). Each pixel is
 pulled toward a target by coverage x opacity x strength (file static `PullTowards()`, premultiplied linear):
@@ -198,15 +199,27 @@ pulled toward a target by coverage x opacity x strength (file static `PullToward
   each press, the first dab only picks up; resized when pressure/jitter change the dab size).
 - Blur: target = the area through `BlurImage()` (the Blur layer option's blur, declared in
   `layeroptions.h`), reach 1/8 of the dab, source padded so the rim does not fade.
-- Magnet: target = `MagnetWarp()`, pinch (attract) or bloat (repel) about the dab centre: a pixel at offset
-  d shows what lay at `d*(1 + pull*(1 - (|d|/R)^2)^2)` (`SampleBilinear()`), `|pull| <= MAGNET_PULL`
-  (0.15), so it never folds and has no seam at the rim.
 
-The magnet does NOT dab on mouse moves: `MyView::magnet_timer` (40 ms) repeats a dab at `coord` while the
-button is held (start at press, stop at release). `MagnetTick()` also stops it when no magnet gesture is
-running, so every exit path is covered. ponytail: dabs sit on whole pixels; the smudge near the canvas edge
-carries transparent pixels in; no brush-outline cursor (as for the brush).
-`SmudgeBlurAndMagnetReworkPaintedPixels` pins it.
+The magnet (`DT_MAGNET`) is a grab-and-pull on the DRAG and does not go through `PaintStrokeSegment()` or
+`FilterDab()`. The press stores `MyView::draw_magnet_source` (the active canvas, premultiplied; a copy-on-write
+share), `draw_magnet_press` (canvas px) and `draw_magnet_radius` = brush size (times pen pressure at the press
+when `draw_pressure_size`) / 2. Every mouse move calls `MyView::MagnetDrag(scene)`, which re-applies the WHOLE
+drag (cursor minus press, times the intensity) to that press-time source: nothing compounds, holding still
+changes nothing and nothing gathers into a point. A pixel within R of the PRESS point moves by
+`drag * (1 - (d/R)^2)^2` (`CoreFalloff(u, 0)`, `morphrig.h`), d = its distance from the press: the one under
+the press follows the cursor, farther ones less, none past R. `MagnetDrag()` rewrites the reach at the press
+and where it went, plus the previous move's rect (`draw_magnet_dirty`, restored from the source), and repaints
+only that rect. It draws backward: output pixel q shows the source at `q - drag*v`, v solving
+`v = f(|q - drag*v - c|/R)` on 0..1 (a 1-D search: scan 8 steps down from v = 1, then 12 halvings), sampled
+with `SampleBilinear()`. Past a drag of about 0.65 R the map folds; the largest v is taken so the grabbed
+pixels stay on top. Size only: tip shape, hardness and opacity are not used. Release and `ExitDrawMode()`
+free `draw_magnet_source`; one drag = one undo step.
+
+ponytail: dabs sit on whole pixels; the smudge near the canvas edge carries transparent pixels in; no
+brush-outline cursor (as for the brush); the magnet's per-pixel root search runs on the GUI thread, about
+(2R + |drag|)^2 pixels per move (split rows over threads, like `DeformImage()`, if a big brush lags).
+`SmudgeBlurAndMagnetReworkPaintedPixels` pins it (the magnet drags the square's edge along; held still it
+leaves the canvas identical).
 
 ### Pattern mode (brush and bucket)
 

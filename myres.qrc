@@ -320,9 +320,6 @@
         <file>resources/36_smudge_00001.png</file>
         <file>resources/36_blur_00001.png</file>
         <file>resources/36_magnet_00001.png</file>
-        <file>resources/36_morph_add_00001.png</file>
-        <file>resources/36_morph_move_00001.png</file>
-        <file>resources/36_morph_edit_00001.png</file>
         <file>resources/36_fillandstroke_00001.png</file>
         <file>resources/36_transform_00001.png</file>
         <file>resources/36_pen_00001.png</file>
@@ -357,5 +354,8 @@
         <file>resources/unfreeze_stick_1_00001.png</file>
         <file>resources/unfreeze_stick_1_00002.png</file>
         <file>resources/unfreeze_stick_1_00003.png</file>
+        <file>resources/36_pin_add_00001.png</file>
+        <file>resources/36_pin_displace_00001.png</file>
+        <file>resources/36_pin_transform_00001.png</file>
     </qresource>
 </RCC>
