@@ -7338,12 +7338,13 @@ private slots:
         view->SetTool(NOTOOL);
     }
 
-    // Smudge, blur, burn and magnet rework the painted pixels under the brush, one draw-local undo
+    // Smudge, blur, burn, dodge and magnet rework the painted pixels under the brush, one draw-local undo
     // step per stroke, and choosing one drops the pixel selection like the brush. Real mouse events
-    // on a red square: the smudge drags red out past its edge, the blur softens the edge both ways,
-    // the burn darkens the red without touching its alpha, the magnet drags the edge along with the
-    // cursor and, held still, changes nothing (it used to keep pinching toward the press until the
-    // paint collapsed into a point).
+    // on a midtone square: the smudge drags paint out past its edge, the blur softens the edge both
+    // ways, burn/dodge apply an exposure curve that darkens/lightens the tones once per stroke without
+    // painting black/white or touching alpha (repeated passes build up), and the magnet drags the edge
+    // along with the cursor and, held still, changes nothing (it used to keep pinching toward the
+    // press until the paint collapsed into a point).
     void SmudgeBlurAndMagnetReworkPaintedPixels()
     {
         AddFrame();
@@ -7351,20 +7352,23 @@ private slots:
         StickData *stick = DrawStick(QPointF(100, 100), QPointF(200, 100));
         view->EnterDrawMode(stick, false);
         struct Restore {
-            MyView *v; int size, force, blur, burn, magnet; bool pressure;
+            MyView *v; int size, force, blur, burn, dodge, magnet, burn_range, dodge_range; bool pressure;
             ~Restore(){ v->draw_brush_size = size; v->draw_smudge_force = force; v->draw_blur_strength = blur;
-                        v->draw_burn_strength = burn; v->draw_magnet_strength = magnet;
-                        v->draw_pressure_size = pressure; }
+                        v->draw_burn_strength = burn; v->draw_dodge_strength = dodge;
+                        v->draw_magnet_strength = magnet; v->draw_burn_range = burn_range;
+                        v->draw_dodge_range = dodge_range; v->draw_pressure_size = pressure; }
         } restore{view, view->draw_brush_size, view->draw_smudge_force, view->draw_blur_strength,
-                  view->draw_burn_strength, view->draw_magnet_strength, view->draw_pressure_size};
+                  view->draw_burn_strength, view->draw_dodge_strength, view->draw_magnet_strength,
+                  view->draw_burn_range, view->draw_dodge_range, view->draw_pressure_size};
         view->draw_brush_size = 30;
         view->draw_pressure_size = false; // the dab is the dialled size
         QImage &canvas = *view->draw_canvas;
         const QPoint c(canvas.width()/2, canvas.height()/2);
         const QRect square(c - QPoint(20, 20), QSize(40, 40));
+        const QColor base(160, 128, 96);
         auto reset = [&]{
             canvas.fill(Qt::transparent);
-            QPainter(&canvas).fillRect(square, Qt::red);
+            QPainter(&canvas).fillRect(square, base);
         };
         auto at = [this](QPoint px){ return view->mapFromScene(view->CanvasToScene(QPointF(px))); };
         auto alpha = [&](QPoint px){ return qAlpha(canvas.pixel(px)); };
@@ -7407,16 +7411,78 @@ private slots:
 
         view->SetDrawTool(MyView::DT_BURN);
         view->draw_burn_strength = 100;
+        view->draw_burn_range = MyView::TONE_MIDTONES;
         reset();
-        QCOMPARE(qRed(canvas.pixel(c)), 255);
         stroke(c, c);
-        QCOMPARE(qRed(canvas.pixel(c)), 0);   // burn 100 takes the colour to black
-        QCOMPARE(alpha(c), 255);              // ...without changing the painted coverage
-        QCOMPARE(alpha(right), 0);            // transparent pixels stay transparent
+        const QRgb burned = canvas.pixel(c);
+        QVERIFY2(qRed(burned) > 0 && qRed(burned) < qRed(base.rgb()),
+                 "burn 100 painted flat black instead of darkening the midtones");
+        QVERIFY(qGreen(burned) < qGreen(base.rgb()) && qBlue(burned) < qBlue(base.rgb()));
+        QVERIFY(qRed(burned) > qGreen(burned) && qGreen(burned) > qBlue(burned)); // keeps the colour ordering
+        QCOMPARE(alpha(c), 255);   // ...without changing the painted coverage
+        QCOMPARE(alpha(right), 0); // transparent pixels stay transparent
+        // overlapping dabs in one stroke do not compound (constant application per stroke)
+        reset();
+        stroke(c - QPoint(15, 0), c + QPoint(15, 0));
+        QCOMPARE(canvas.pixel(c), burned);
+        // separate strokes build up
+        reset();
+        stroke(c, c);
+        stroke(c, c);
+        QVERIFY2(qRed(canvas.pixel(c)) < qRed(burned), "a second burn pass did not darken further");
         view->draw_burn_strength = 0;
         reset();
         stroke(c, c);
-        QCOMPARE(qRed(canvas.pixel(c)), 255); // burn 0 leaves the colour alone
+        QCOMPARE(canvas.pixel(c), base.rgb()); // burn 0 leaves the colour alone
+
+        view->SetDrawTool(MyView::DT_DODGE);
+        view->draw_dodge_strength = 100;
+        view->draw_dodge_range = MyView::TONE_MIDTONES;
+        reset();
+        QCOMPARE(qRed(canvas.pixel(c)), qRed(base.rgb()));
+        stroke(c, c);
+        const QRgb dodged = canvas.pixel(c);
+        QVERIFY2(qRed(dodged) > qRed(base.rgb()) && qRed(dodged) < 255,
+                 "dodge 100 painted flat white instead of lightening the midtones");
+        QVERIFY(qGreen(dodged) > qGreen(base.rgb()) && qBlue(dodged) > qBlue(base.rgb()));
+        QVERIFY(qRed(dodged) > qGreen(dodged) && qGreen(dodged) > qBlue(dodged));
+        QCOMPARE(alpha(c), 255);   // ...without changing the painted coverage
+        QCOMPARE(alpha(right), 0); // transparent pixels stay transparent
+        reset();
+        stroke(c - QPoint(15, 0), c + QPoint(15, 0));
+        QCOMPARE(canvas.pixel(c), dodged); // one stroke applies the exposure once
+        reset();
+        stroke(c, c);
+        stroke(c, c);
+        QVERIFY2(qRed(canvas.pixel(c)) > qRed(dodged), "a second dodge pass did not lighten further");
+        view->draw_dodge_strength = 0;
+        reset();
+        stroke(c, c);
+        QCOMPARE(canvas.pixel(c), base.rgb()); // dodge 0 leaves the colour alone
+
+        // the range picks which tones move: Shadows dodge lifts pure black; Midtones leaves it alone
+        view->draw_dodge_strength = 100;
+        view->draw_dodge_range = MyView::TONE_SHADOWS;
+        canvas.fill(Qt::transparent);
+        QPainter(&canvas).fillRect(square, Qt::black);
+        stroke(c, c);
+        QVERIFY2(qRed(canvas.pixel(c)) > 0 && qRed(canvas.pixel(c)) < 255,
+                 "shadows dodge did not lift black");
+        QCOMPARE(alpha(c), 255);
+        view->draw_dodge_range = MyView::TONE_MIDTONES;
+        canvas.fill(Qt::transparent);
+        QPainter(&canvas).fillRect(square, Qt::black);
+        stroke(c, c);
+        QCOMPARE(qRed(canvas.pixel(c)), 0); // midtones preserves both endpoints
+
+        // a semi-transparent pixel keeps its alpha while its colour is dodged
+        canvas.fill(Qt::transparent);
+        QPainter(&canvas).fillRect(square, QColor(base.red(), base.green(), base.blue(), 128));
+        stroke(c, c);
+        QCOMPARE(alpha(c), 128);
+        const QColor translucent = canvas.pixelColor(c);
+        QVERIFY(translucent.red() > base.red() && translucent.blue() > base.blue());
+        QVERIFY(translucent.blue() < 255);
 
         view->SetDrawTool(MyView::DT_MAGNET);
         view->draw_brush_size = 60; // a reach of 30 px: a 12 px drag does not fold the warp

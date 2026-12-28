@@ -356,12 +356,14 @@ th { background:var(--panel); }
 <li><img class="icon" src="images/36_transform.png" alt=""> <b>Transform</b>: moves, scales or rotates the selected pixels.</li>
 <li><img class="icon" src="images/36_smudge.png" alt=""> <b>Smudge</b>: drag the painted pixels with the brush. Set the <b>Force</b>.</li>
 <li><img class="icon" src="images/36_blur.png" alt=""> <b>Blur</b>: softens the pixels under the brush. Set the <b>Intensity</b>.</li>
+<li><img class="icon" src="images/36_burn.png" alt=""> <b>Burn</b>: darkens the pixels under the brush with an exposure-style tone curve (as in GIMP or Photoshop), without changing their opacity. Set the <b>Exposure</b> and the <b>Range</b> (Shadows, Midtones or Highlights). One pass applies the exposure once; separate passes build up.</li>
+<li><img class="icon" src="images/36_dodge.png" alt=""> <b>Dodge</b>: lightens the pixels under the brush with an exposure-style tone curve (as in GIMP or Photoshop), without changing their opacity. Set the <b>Exposure</b> and the <b>Range</b> (Shadows, Midtones or Highlights). One pass applies the exposure once; separate passes build up.</li>
 <li><img class="icon" src="images/36_magnet.png" alt=""> <b>Magnet</b>: drag to move the painted pixels around where you pressed; the closer to that point, the more they follow the cursor. <b>Intensity</b> sets how much they follow.</li>
 </ul>
-<p>The size and tip of the brush set the area of Smudge, Blur and Magnet. They work on the active layer and drop the pixel selection.</p>
+<p>The size and tip of the brush set the area of Smudge, Blur, Burn, Dodge and Magnet. They work on the active layer and drop the pixel selection.</p>
 
 <h3>Paint with a pattern</h3>
-<p>In the Style column, set the <b>Fill type</b> to <b>Pattern</b> (or <b>Image</b>) and pick a tile. The Brush then paints the pattern through its shape, and Fill fills with it. The <b>Pixel screentones</b> folder in the pattern library holds retro 1-bit screentones. Set the Fill type back to <b>Color</b> for normal painting. The Eraser, Smudge, Blur and Magnet ignore the pattern.</p>
+<p>In the Style column, set the <b>Fill type</b> to <b>Pattern</b> (or <b>Image</b>) and pick a tile. The Brush then paints the pattern through its shape, and Fill fills with it. The <b>Pixel screentones</b> folder in the pattern library holds retro 1-bit screentones. Set the Fill type back to <b>Color</b> for normal painting. The Eraser, Smudge, Blur, Burn, Dodge and Magnet ignore the pattern.</p>
 
 <h3>Select pixels</h3>
 <ul>

@@ -501,8 +501,8 @@ static QToolButton *NewToolButton(QWidget *parent, const QIcon &icon, const QStr
     return b;
 }
 
-/// @details A tool added to a panel after its first buttons (draw: wand, smudge, blur, magnet, morph;
-/// vector: magnet, smudge): the button <name>Btn at cell @p cell of a grid @p columns wide. Callers
+/// @details A tool added to a panel after its first buttons (draw: wand, smudge, blur, magnet, burn, dodge,
+/// morph; vector: magnet, smudge): the button <name>Btn at cell @p cell of a grid @p columns wide. Callers
 /// create these AFTER every other child of the panel, so the samctl Class[i] addresses of the older
 /// unnamed widgets don't shift (ControlServer::PathOf() counts siblings in creation order).
 static QToolButton *AddToolButton(QWidget *panel, QButtonGroup *group, QGridLayout *grid, int columns,
@@ -545,6 +545,24 @@ static QSpinBox *AddOptionSpin(QWidget *row, const char *name, const QString &la
     row->layout()->addWidget(spin);
     QObject::connect(spin, QOverload<int>::of(&QSpinBox::valueChanged), spin, [value](int v){ *value = v; });
     return spin;
+}
+
+/// @details The combo-box twin of AddOptionSpin() for a tool option that picks one of a few
+/// int-valued modes (item data written to @p value on change).
+static QComboBox *AddOptionCombo(QWidget *row, const char *name, const QString &label,
+                                 const QList<QPair<QString, int>> &items, int *value, const QString &tip)
+{
+    row->layout()->addWidget(new QLabel(label, row));
+    QComboBox *combo = new QComboBox(row);
+    combo->setObjectName(name);
+    for(const QPair<QString, int> &item : items)
+        combo->addItem(item.first, item.second);
+    combo->setCurrentIndex(qMax(0, combo->findData(*value)));
+    combo->setToolTip(tip);
+    row->layout()->addWidget(combo);
+    QObject::connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), combo,
+                     [combo, value](int){ *value = combo->currentData().toInt(); });
+    return combo;
 }
 
 Widget::Widget(QWidget *parent)
@@ -1140,8 +1158,8 @@ Widget::Widget(QWidget *parent)
         // paint bucket. The QButtonGroup keeps them exclusive; every click goes to
         // MyView::SetDrawTool(), which drops the selection when switching to a stroke tool.
         // 36x36 PNGs shown 1:1 in rows of five; the hover/pressed/checked look comes from ToolButtonStyle()
-        // (these nine buttons, then the magic wand, smudge, blur, magnet and burn created at the end of this
-        // block, fill four rows)
+        // (these nine buttons, then the magic wand, smudge, blur, magnet, burn and dodge created at the end of
+        // this block, fill four rows)
         QHBoxLayout *tool_row = new QHBoxLayout();
         tool_row->setSpacing(1);
         QGridLayout *tool_grid = new QGridLayout();
@@ -1501,8 +1519,8 @@ Widget::Widget(QWidget *parent)
         connect(undo_btn, &QPushButton::clicked, this, [this]{ view->DrawStrokeUndo(); });
         connect(redo_btn, &QPushButton::clicked, this, [this]{ view->DrawStrokeRedo(); });
 
-        // the tools added later (magic wand, smudge, blur, magnet, burn), created last (AddToolWithOptions()),
-        // the buttons in the cells after the first nine tools
+        // the tools added later (magic wand, smudge, blur, magnet, burn, dodge), created last
+        // (AddToolWithOptions()), the buttons in the cells after the first nine tools
         QList<QPair<int, QWidget*>> option_rows; // (draw tool, the row shown only while it is active)
         auto add_tool = [this, tool_group, tool_grid, col, &option_rows](const QString &name, const char *icon,
                                                                          const QString &tip, int id, int cell){
@@ -1533,8 +1551,22 @@ Widget::Widget(QWidget *parent)
         QWidget *burn_row = add_tool("drawBurn", ":/resources/36_burn_00001.png",
             tr("Burn: darken the pixel colour under the brush (a bigger brush burns wider)"),
             MyView::DT_BURN, 13);
-        AddOptionSpin(burn_row, "drawBurnStrength", tr("Intensity"), 0, 100, &view->draw_burn_strength,
-                      tr("How much each pass of the brush darkens the pixels"), tr("%"));
+        AddOptionSpin(burn_row, "drawBurnStrength", tr("Exposure"), 0, 100, &view->draw_burn_strength,
+                      tr("How strongly the burn tone curve darkens the pixels"), tr("%"));
+        QWidget *dodge_row = add_tool("drawDodge", ":/resources/36_dodge_00001.png",
+            tr("Dodge: lighten the pixel colour under the brush (a bigger brush dodges wider)"),
+            MyView::DT_DODGE, 14);
+        AddOptionSpin(dodge_row, "drawDodgeStrength", tr("Exposure"), 0, 100, &view->draw_dodge_strength,
+                      tr("How strongly the dodge tone curve lightens the pixels"), tr("%"));
+        const QList<QPair<QString, int>> tone_ranges = {
+            {tr("Shadows"), MyView::TONE_SHADOWS},
+            {tr("Midtones"), MyView::TONE_MIDTONES},
+            {tr("Highlights"), MyView::TONE_HIGHLIGHTS}
+        };
+        AddOptionCombo(burn_row, "drawBurnRange", tr("Range"), tone_ranges, &view->draw_burn_range,
+                       tr("Which tones the burn curve affects most"));
+        AddOptionCombo(dodge_row, "drawDodgeRange", tr("Range"), tone_ranges, &view->draw_dodge_range,
+                       tr("Which tones the dodge curve affects most"));
         // a row shows only while its tool is the active draw tool. Connected after the idClicked
         // handler above, so a click is read after SetDrawTool(); every draw-mode exit emits
         // DrawModeChanged(false), and an entry starts on the brush
@@ -1551,14 +1583,14 @@ Widget::Widget(QWidget *parent)
         QWidget *morph_row = AddToolWithOptions(advanced_draw_tab, tool_group, tool_grid, 5, col, "drawMorphAdd",
             ":/resources/36_pin_add_00001.png",
             tr("Add morph vertices: click starts a new rig (Ctrl+click continues the chain from the selected vertex); "
-               "shows the drawing at rest"), MORPH_TOOL_ID + MyView::VT_MORPH_ADD, 14);
+               "shows the drawing at rest"), MORPH_TOOL_ID + MyView::VT_MORPH_ADD, 15);
         AddToolButton(advanced_draw_tab, tool_group, tool_grid, 5, "drawMorphMove", ":/resources/36_pin_displace_00001.png",
             tr("Move morph vertices: drag turns a vertex about its parent and its chain follows, deforming "
                "the drawing (Ctrl+drag moves that vertex alone); Delete removes it and its chain"),
-            MORPH_TOOL_ID + MyView::VT_MORPH_MOVE, 15);
+            MORPH_TOOL_ID + MyView::VT_MORPH_MOVE, 16);
         AddToolButton(advanced_draw_tab, tool_group, tool_grid, 5, "drawMorphEdit", ":/resources/36_pin_transform_00001.png",
             tr("Edit morph vertices: move the rig's rest position without deforming the drawing"),
-            MORPH_TOOL_ID + MyView::VT_MORPH_EDIT, 16);
+            MORPH_TOOL_ID + MyView::VT_MORPH_EDIT, 17);
         QSpinBox *morph_weight_spin = AddOptionSpin(morph_row, "drawMorphWeight", tr("Weight"), 0, 100, &view->morph_weight,
             tr("How strongly the pixels around the selected vertex follow it"), tr("%"));
         QSpinBox *morph_size_spin = AddOptionSpin(morph_row, "drawMorphSize", tr("Size"), 1, 2000, &view->morph_size,

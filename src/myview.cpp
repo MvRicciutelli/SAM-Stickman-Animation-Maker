@@ -573,6 +573,14 @@ void MyView::mousePressEvent(QMouseEvent *event)
                 draw_stroking = true;
                 draw_last_pos = coord;
                 draw_smudge_carry = QImage(); // the smudge picks its paint up at the first dab
+                draw_tone_source = QImage();
+                draw_tone_mask = QImage();
+                if((draw_tool == DT_BURN || draw_tool == DT_DODGE) && draw_canvas){
+                    // the tone tools apply the curve to the press-time canvas, once per stroke
+                    draw_tone_source = draw_canvas->convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                    draw_tone_mask = QImage(draw_canvas->size(), QImage::Format_Grayscale8);
+                    draw_tone_mask.fill(0);
+                }
                 if(draw_tool == DT_MAGNET && draw_canvas){
                     // the magnet grabs the canvas as it is now; each move re-warps it by the whole drag
                     draw_magnet_source = draw_canvas->convertToFormat(QImage::Format_ARGB32_Premultiplied);
@@ -1763,18 +1771,69 @@ static void PullTowards(QImage &region, const QImage &target, const QImage &dab,
     }
 }
 
-/// @details The brush gives the footprint, the tools only differ in what they pull the pixels
-/// toward (PullTowards(), weighted by the dab's coverage and opacity, pen pressure included):
-/// - smudge: the paint it carries, the result of its previous dab (draw_smudge_carry), so with
-///   force 100 the pixels are dragged whole and with less they thin out along the stroke;
-/// - blur: their own blurred value (BlurImage(), the Blur layer option's), at a reach of an eighth
-///   of the dab, so a bigger brush blurs wider; the source is padded so the dab's rim does not fade;
-/// - burn: black at the same alpha, so only the colour darkens and the painted coverage stays put.
+/// @brief GIMP's Dodge/Burn transfer curve on one sRGB channel value (0..1); @p exposure is
+///        positive for dodge and negative for burn.
+/// @details The three ranges match GIMP's ('Shadows' lifts/crushes the dark end, 'Midtones'
+/// bends the gamma, 'Highlights' scales the bright end) and keep 0/1 fixed where the tool's
+/// range does not target them, so the tool tones the paint instead of painting white or black.
+static double ToneValue(double v, double exposure, int range)
+{
+    v = qBound(0.0, v, 1.0);
+    double out;
+    switch(range){
+    case MyView::TONE_SHADOWS:
+        if(exposure >= 0){
+            const double factor = exposure / 3.0;
+            out = factor + v - factor * v;
+        } else {
+            const double factor = -exposure / 3.0;
+            out = v < factor ? 0.0 : (v - factor) / (1.0 - factor);
+        }
+        break;
+    case MyView::TONE_HIGHLIGHTS:
+        out = v * (1.0 + exposure / 3.0);
+        break;
+    default: { // TONE_MIDTONES
+        const double factor = exposure < 0 ? 1.0 - exposure / 3.0 : 1.0 / (1.0 + exposure);
+        out = pow(v, factor);
+        break;
+    }
+    }
+    return qBound(0.0, out, 1.0);
+}
+
+/// @brief Applies ToneValue() to a premultiplied pixel's colour channels, keeping its alpha.
+static QRgb TonePixel(QRgb src, double exposure, int range)
+{
+    const int a = qAlpha(src);
+    if(a == 0)
+        return src;
+    auto channel = [a, exposure, range](int premul){
+        const double v = premul / double(a);
+        return qBound(0, qRound(ToneValue(v, exposure, range) * a), a);
+    };
+    return qRgba(channel(qRed(src)), channel(qGreen(src)), channel(qBlue(src)), a);
+}
+
+/// @details The brush gives the footprint, the tools only differ in what they do to the pixels
+/// under the dab, weighted by its coverage and opacity (pen pressure included):
+/// - smudge: pull toward the paint it carries, the result of its previous dab
+///   (draw_smudge_carry), so with force 100 the pixels are dragged whole and with less they thin
+///   out along the stroke;
+/// - blur: pull toward their own blurred value (BlurImage(), the Blur layer option's), at a reach
+///   of an eighth of the dab, so a bigger brush blurs wider; the source is padded so the dab's
+///   rim does not fade;
+/// - burn/dodge: apply the GIMP-style exposure curve (ToneValue()) from the press-time canvas
+///   snapshot (draw_tone_source) through the stroke's max brush coverage (draw_tone_mask).
+///   Overlapping dabs in one stroke do not compound (GIMP's constant application mode), so a
+///   stroke applies its exposure once and separate passes build up; the curve's range
+///   (Shadows/Midtones/Highlights) sets which tones move most. Alpha is untouched.
 /// The dab is placed on whole pixels (unlike StampBrush()), which a resampling tool does not show.
 QRect MyView::FilterDab(const QPointF &canvas_px)
 {
     double strength = draw_tool == DT_SMUDGE ? draw_smudge_force
-                    : draw_tool == DT_BLUR ? draw_blur_strength : draw_burn_strength;
+                    : draw_tool == DT_BLUR ? draw_blur_strength
+                    : draw_tool == DT_DODGE ? draw_dodge_strength : draw_burn_strength;
     strength = qBound(0.0, strength / 100.0, 1.0);
     qreal dab_opacity = 1.0;
     const QImage dab = BrushDab(DrawBrush(),
@@ -1785,6 +1844,47 @@ QRect MyView::FilterDab(const QPointF &canvas_px)
                      dab.size());
     if(dab.isNull() || strength <= 0 || !rect.intersects(draw_canvas->rect()))
         return QRect();
+    if(draw_tool == DT_BURN || draw_tool == DT_DODGE){
+        const bool dodge = draw_tool == DT_DODGE;
+        const double exposure = dodge ? strength : -strength;
+        const int range = dodge ? draw_dodge_range : draw_burn_range;
+        const QSize grid = draw_canvas->size();
+        if(draw_tone_source.size() != grid || draw_tone_mask.size() != grid){
+            draw_tone_source = draw_canvas->convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            draw_tone_mask = QImage(grid, QImage::Format_Grayscale8);
+            draw_tone_mask.fill(0);
+        }
+        const QRect area = rect & draw_canvas->rect();
+        const QImage source = draw_tone_source.copy(area);
+        QImage region = draw_canvas->copy(area).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        const int dx0 = area.left() - rect.left();
+        const int dy0 = area.top() - rect.top();
+        for(int y = 0; y < area.height(); y++){
+            uchar *mask_line = draw_tone_mask.scanLine(area.top() + y) + area.left();
+            const QRgb *dab_line = reinterpret_cast<const QRgb*>(dab.constScanLine(dy0 + y)) + dx0;
+            const QRgb *src_line = reinterpret_cast<const QRgb*>(source.constScanLine(y));
+            QRgb *out_line = reinterpret_cast<QRgb*>(region.scanLine(y));
+            for(int x = 0; x < area.width(); x++){
+                const int cov = qBound(0, qRound(qAlpha(dab_line[x]) * dab_opacity), 255);
+                const int cover = qMax(int(mask_line[x]), cov);
+                if(cover <= 0)
+                    continue;
+                mask_line[x] = uchar(cover);
+                const QRgb s = src_line[x];
+                const QRgb toned = TonePixel(s, exposure, range);
+                const int w = cover * 256 / 255; // 256 = all the way
+                auto mix = [w](int a, int b){ return a + (b - a) * w / 256; };
+                const int alpha = qAlpha(s);
+                out_line[x] = qRgba(qMin(alpha, mix(qRed(s), qRed(toned))),
+                                    qMin(alpha, mix(qGreen(s), qGreen(toned))),
+                                    qMin(alpha, mix(qBlue(s), qBlue(toned))), alpha);
+            }
+        }
+        QPainter p(draw_canvas);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.drawImage(area.topLeft(), region);
+        return area;
+    }
     QImage region = draw_canvas->copy(rect).convertToFormat(QImage::Format_ARGB32_Premultiplied);
     QImage target;
     if(draw_tool == DT_SMUDGE){
@@ -1794,13 +1894,6 @@ QRect MyView::FilterDab(const QPointF &canvas_px)
             draw_smudge_carry = draw_smudge_carry.scaled(region.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
                                     .convertToFormat(QImage::Format_ARGB32_Premultiplied);
         target = draw_smudge_carry;
-    } else if(draw_tool == DT_BURN){
-        target = region;
-        for(int y = 0; y < target.height(); y++){
-            QRgb *line = reinterpret_cast<QRgb*>(target.scanLine(y));
-            for(int x = 0; x < target.width(); x++)
-                line[x] = qRgba(0, 0, 0, qAlpha(line[x])); // same coverage, black colour
-        }
     } else {
         const double reach = qMax(1.0, qMax(dab.width(), dab.height()) / 8.0);
         const int pad = int(reach) + 2;
@@ -1809,8 +1902,6 @@ QRect MyView::FilterDab(const QPointF &canvas_px)
         target = padded.copy(pad, pad, rect.width(), rect.height());
     }
     PullTowards(region, target, dab, strength * dab_opacity);
-    if(draw_tool == DT_SMUDGE)
-        draw_smudge_carry = region; // what the brush now holds
     QPainter p(draw_canvas);
     p.setCompositionMode(QPainter::CompositionMode_Source);
     p.drawImage(rect.topLeft(), region);
@@ -1913,9 +2004,9 @@ void MyView::PaintStrokeSegment(const QPointF &from_scene, const QPointF &to_sce
     double size_factor = draw_pressure_size ? PressureFactor() : 1.0;
     // spacing tracks the actual (pressured) dab size, scaled by the user's spacing percentage
     double spacing = qMax(1.0, draw_brush_size * size_factor * (draw_brush_spacing / 100.0));
-    // smudge, blur and burn read the canvas under each dab and write it back themselves (FilterDab()),
+    // smudge, blur, burn and dodge read the canvas under each dab and write it back themselves (FilterDab()),
     // so they cannot share a painter open on the canvas
-    const bool filter = draw_tool == DT_SMUDGE || draw_tool == DT_BLUR || draw_tool == DT_BURN;
+    const bool filter = draw_tool == DT_SMUDGE || draw_tool == DT_BLUR || draw_tool == DT_BURN || draw_tool == DT_DODGE;
     QRect dirty; // canvas pixels the dabs of this segment touched
     {
         QPainter p; // brush and eraser: one painter for the whole segment, not one per dab
@@ -2663,6 +2754,8 @@ void MyView::ExitDrawMode()
     draw_canvas = nullptr;
     draw_stroking = false;
     draw_magnet_source = QImage();
+    draw_tone_source = QImage();
+    draw_tone_mask = QImage();
     draw_undo.clear();
     draw_undo_idx = -1;
     draw_layer_canvas = QImage(); // the active layer holds the pixels now (SyncDrawCanvas() above)
@@ -3162,8 +3255,8 @@ void MyView::MagicWandSelect(const QPointF &scene, Qt::KeyboardModifiers mods)
         viewport()->update();
 }
 
-/// @details Switch draw sub-tool. Choosing a stroke tool (brush, eraser, smudge, blur, burn, magnet)
-/// discards the pixel selection (spec); switching between the selection tools and the transform
+/// @details Switch draw sub-tool. Choosing a stroke tool (brush, eraser, smudge, blur, burn, dodge,
+/// magnet) discards the pixel selection (spec); switching between the selection tools and the transform
 /// tool keeps it, so add/subtract can continue, and leaving the transform tool bakes its transform
 /// (BakePixelTransform()). The bucket keeps the selection too: it is what it fills.
 /// draw_eraser stays in sync for the paint path.
@@ -3172,7 +3265,7 @@ void MyView::SetDrawTool(int t)
     if(draw_sel_gesture == 6)
         FinishPolySelection(false);
     const bool stroke_tool = t == DT_BRUSH || t == DT_ERASER || t == DT_SMUDGE || t == DT_BLUR || t == DT_BURN
-                          || t == DT_MAGNET;
+                          || t == DT_DODGE || t == DT_MAGNET;
     if(stroke_tool && draw_tool != t)
         DiscardPixelSelection();
     else if(draw_tool == DT_TRANSFORM && t != DT_TRANSFORM)
@@ -5914,6 +6007,8 @@ void MyView::mouseReleaseEvent(QMouseEvent *event)
             is_pressed = false;
             draw_stroking = false;
             draw_magnet_source = QImage(); // a canvas-sized copy once the magnet has written
+            draw_tone_source = QImage();
+            draw_tone_mask = QImage();
             draw_pressure_val = 1.0; // reset: the next mouse stroke (no tabletEvent) stays at full pressure
             PushDrawUndo(); // every COMPLETED stroke/erase = one local undo/redo step
         }
