@@ -1140,8 +1140,8 @@ Widget::Widget(QWidget *parent)
         // paint bucket. The QButtonGroup keeps them exclusive; every click goes to
         // MyView::SetDrawTool(), which drops the selection when switching to a stroke tool.
         // 36x36 PNGs shown 1:1 in rows of five; the hover/pressed/checked look comes from ToolButtonStyle()
-        // (these nine buttons, then the magic wand, smudge, blur and magnet created at the end of this
-        // block, fill three rows)
+        // (these nine buttons, then the magic wand, smudge, blur, magnet and burn created at the end of this
+        // block, fill four rows)
         QHBoxLayout *tool_row = new QHBoxLayout();
         tool_row->setSpacing(1);
         QGridLayout *tool_grid = new QGridLayout();
@@ -1501,7 +1501,7 @@ Widget::Widget(QWidget *parent)
         connect(undo_btn, &QPushButton::clicked, this, [this]{ view->DrawStrokeUndo(); });
         connect(redo_btn, &QPushButton::clicked, this, [this]{ view->DrawStrokeRedo(); });
 
-        // the tools added later (magic wand, smudge, blur, magnet), created last (AddToolWithOptions()),
+        // the tools added later (magic wand, smudge, blur, magnet, burn), created last (AddToolWithOptions()),
         // the buttons in the cells after the first nine tools
         QList<QPair<int, QWidget*>> option_rows; // (draw tool, the row shown only while it is active)
         auto add_tool = [this, tool_group, tool_grid, col, &option_rows](const QString &name, const char *icon,
@@ -1530,6 +1530,11 @@ Widget::Widget(QWidget *parent)
             MyView::DT_MAGNET, 12);
         AddOptionSpin(magnet_row, "drawMagnetStrength", tr("Intensity"), 0, 100, &view->draw_magnet_strength,
                       tr("How much of the drag the pixel under the press follows"), tr("%"));
+        QWidget *burn_row = add_tool("drawBurn", ":/resources/36_burn_00001.png",
+            tr("Burn: darken the pixel colour under the brush (a bigger brush burns wider)"),
+            MyView::DT_BURN, 13);
+        AddOptionSpin(burn_row, "drawBurnStrength", tr("Intensity"), 0, 100, &view->draw_burn_strength,
+                      tr("How much each pass of the brush darkens the pixels"), tr("%"));
         // a row shows only while its tool is the active draw tool. Connected after the idClicked
         // handler above, so a click is read after SetDrawTool(); every draw-mode exit emits
         // DrawModeChanged(false), and an entry starts on the brush
@@ -1546,14 +1551,14 @@ Widget::Widget(QWidget *parent)
         QWidget *morph_row = AddToolWithOptions(advanced_draw_tab, tool_group, tool_grid, 5, col, "drawMorphAdd",
             ":/resources/36_pin_add_00001.png",
             tr("Add morph vertices: click starts a new rig (Ctrl+click continues the chain from the selected vertex); "
-               "shows the drawing at rest"), MORPH_TOOL_ID + MyView::VT_MORPH_ADD, 13);
+               "shows the drawing at rest"), MORPH_TOOL_ID + MyView::VT_MORPH_ADD, 14);
         AddToolButton(advanced_draw_tab, tool_group, tool_grid, 5, "drawMorphMove", ":/resources/36_pin_displace_00001.png",
             tr("Move morph vertices: drag turns a vertex about its parent and its chain follows, deforming "
                "the drawing (Ctrl+drag moves that vertex alone); Delete removes it and its chain"),
-            MORPH_TOOL_ID + MyView::VT_MORPH_MOVE, 14);
+            MORPH_TOOL_ID + MyView::VT_MORPH_MOVE, 15);
         AddToolButton(advanced_draw_tab, tool_group, tool_grid, 5, "drawMorphEdit", ":/resources/36_pin_transform_00001.png",
             tr("Edit morph vertices: move the rig's rest position without deforming the drawing"),
-            MORPH_TOOL_ID + MyView::VT_MORPH_EDIT, 15);
+            MORPH_TOOL_ID + MyView::VT_MORPH_EDIT, 16);
         QSpinBox *morph_weight_spin = AddOptionSpin(morph_row, "drawMorphWeight", tr("Weight"), 0, 100, &view->morph_weight,
             tr("How strongly the pixels around the selected vertex follow it"), tr("%"));
         QSpinBox *morph_size_spin = AddOptionSpin(morph_row, "drawMorphSize", tr("Size"), 1, 2000, &view->morph_size,

@@ -1768,11 +1768,13 @@ static void PullTowards(QImage &region, const QImage &target, const QImage &dab,
 /// - smudge: the paint it carries, the result of its previous dab (draw_smudge_carry), so with
 ///   force 100 the pixels are dragged whole and with less they thin out along the stroke;
 /// - blur: their own blurred value (BlurImage(), the Blur layer option's), at a reach of an eighth
-///   of the dab, so a bigger brush blurs wider; the source is padded so the dab's rim does not fade.
+///   of the dab, so a bigger brush blurs wider; the source is padded so the dab's rim does not fade;
+/// - burn: black at the same alpha, so only the colour darkens and the painted coverage stays put.
 /// The dab is placed on whole pixels (unlike StampBrush()), which a resampling tool does not show.
 QRect MyView::FilterDab(const QPointF &canvas_px)
 {
-    double strength = draw_tool == DT_SMUDGE ? draw_smudge_force : draw_blur_strength;
+    double strength = draw_tool == DT_SMUDGE ? draw_smudge_force
+                    : draw_tool == DT_BLUR ? draw_blur_strength : draw_burn_strength;
     strength = qBound(0.0, strength / 100.0, 1.0);
     qreal dab_opacity = 1.0;
     const QImage dab = BrushDab(DrawBrush(),
@@ -1792,6 +1794,13 @@ QRect MyView::FilterDab(const QPointF &canvas_px)
             draw_smudge_carry = draw_smudge_carry.scaled(region.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
                                     .convertToFormat(QImage::Format_ARGB32_Premultiplied);
         target = draw_smudge_carry;
+    } else if(draw_tool == DT_BURN){
+        target = region;
+        for(int y = 0; y < target.height(); y++){
+            QRgb *line = reinterpret_cast<QRgb*>(target.scanLine(y));
+            for(int x = 0; x < target.width(); x++)
+                line[x] = qRgba(0, 0, 0, qAlpha(line[x])); // same coverage, black colour
+        }
     } else {
         const double reach = qMax(1.0, qMax(dab.width(), dab.height()) / 8.0);
         const int pad = int(reach) + 2;
@@ -1904,9 +1913,9 @@ void MyView::PaintStrokeSegment(const QPointF &from_scene, const QPointF &to_sce
     double size_factor = draw_pressure_size ? PressureFactor() : 1.0;
     // spacing tracks the actual (pressured) dab size, scaled by the user's spacing percentage
     double spacing = qMax(1.0, draw_brush_size * size_factor * (draw_brush_spacing / 100.0));
-    // smudge and blur read the canvas under each dab and write it back themselves (FilterDab()),
+    // smudge, blur and burn read the canvas under each dab and write it back themselves (FilterDab()),
     // so they cannot share a painter open on the canvas
-    const bool filter = draw_tool == DT_SMUDGE || draw_tool == DT_BLUR;
+    const bool filter = draw_tool == DT_SMUDGE || draw_tool == DT_BLUR || draw_tool == DT_BURN;
     QRect dirty; // canvas pixels the dabs of this segment touched
     {
         QPainter p; // brush and eraser: one painter for the whole segment, not one per dab
@@ -3153,7 +3162,7 @@ void MyView::MagicWandSelect(const QPointF &scene, Qt::KeyboardModifiers mods)
         viewport()->update();
 }
 
-/// @details Switch draw sub-tool. Choosing a stroke tool (brush, eraser, smudge, blur, magnet)
+/// @details Switch draw sub-tool. Choosing a stroke tool (brush, eraser, smudge, blur, burn, magnet)
 /// discards the pixel selection (spec); switching between the selection tools and the transform
 /// tool keeps it, so add/subtract can continue, and leaving the transform tool bakes its transform
 /// (BakePixelTransform()). The bucket keeps the selection too: it is what it fills.
@@ -3162,7 +3171,8 @@ void MyView::SetDrawTool(int t)
 {
     if(draw_sel_gesture == 6)
         FinishPolySelection(false);
-    const bool stroke_tool = t == DT_BRUSH || t == DT_ERASER || t == DT_SMUDGE || t == DT_BLUR || t == DT_MAGNET;
+    const bool stroke_tool = t == DT_BRUSH || t == DT_ERASER || t == DT_SMUDGE || t == DT_BLUR || t == DT_BURN
+                          || t == DT_MAGNET;
     if(stroke_tool && draw_tool != t)
         DiscardPixelSelection();
     else if(draw_tool == DT_TRANSFORM && t != DT_TRANSFORM)

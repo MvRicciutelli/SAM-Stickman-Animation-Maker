@@ -513,7 +513,7 @@ public:
     // brush/eraser, or Ctrl+D discards it. Shift adds to / Alt subtracts from the current selection.
     /// @brief Draw-mode sub-tools, selected by SetDrawTool() (draw-mode panel buttons,
     /// widget.cpp). DT_SEL_* and DT_WAND select pixels, DT_TRANSFORM drives the gizmo; DT_BRUSH/DT_ERASER paint,
-    /// DT_SMUDGE/DT_BLUR/DT_MAGNET rework the painted pixels under the brush (FilterDab()).
+    /// DT_SMUDGE/DT_BLUR/DT_BURN/DT_MAGNET rework the painted pixels under the brush (FilterDab()).
     enum DrawTool {
         DT_BRUSH = 0,   ///< paint dabs with the current brush (StampBrush)
         DT_ERASER,      ///< erase (brush composited DestinationOut)
@@ -528,7 +528,8 @@ public:
         DT_WAND,        ///< magic wand: a click selects the connected area of similar colour (MagicWandSelect)
         DT_SMUDGE,      ///< drag painted pixels along the stroke (the brush carries what it passes over)
         DT_BLUR,        ///< blur the pixels under the brush along the stroke
-        DT_MAGNET       ///< drag: the pixels around the press follow the drag, less the farther they lay (MagnetDrag())
+        DT_MAGNET,      ///< drag: the pixels around the press follow the drag, less the farther they lay (MagnetDrag())
+        DT_BURN         ///< darken the pixel colour under the brush along the stroke (alpha unchanged)
     };
     int draw_tool = DT_BRUSH;               ///< active draw-mode sub-tool (a DrawTool value)
     int draw_wand_tolerance = 32;           ///< magic wand: max per-channel difference (0..255) from the clicked pixel
@@ -536,6 +537,7 @@ public:
     int draw_smudge_force = 50;             ///< smudge: 0..100, how much of the carried paint each dab lays down
     int draw_blur_strength = 50;            ///< blur: 0..100, how far each dab moves the pixels toward their blurred value
     int draw_magnet_strength = 50;          ///< magnet: 0..100, how much of the drag the pixel under the press follows
+    int draw_burn_strength = 50;            ///< burn: 0..100, how far each dab darkens the pixel colour
     bool draw_shaping = false;              ///< DT_RECT/DT_ELLIPSE drag in progress: its box runs from starting_coord to coord
     QRegion draw_selection;                 ///< selected pixels in canvas space (empty = no selection)
     QRect   draw_sel_bounds;                ///< bbox of draw_selection at (re)definition, canvas px

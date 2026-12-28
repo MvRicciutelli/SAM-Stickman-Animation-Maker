@@ -7338,11 +7338,12 @@ private slots:
         view->SetTool(NOTOOL);
     }
 
-    // Smudge, blur and magnet rework the painted pixels under the brush, one draw-local undo step
-    // per stroke, and choosing one drops the pixel selection like the brush. Real mouse events on a
-    // red square: the smudge drags red out past its edge, the blur softens the edge both ways, the
-    // magnet drags the edge along with the cursor and, held still, changes nothing (it used to keep
-    // pinching toward the press until the paint collapsed into a point).
+    // Smudge, blur, burn and magnet rework the painted pixels under the brush, one draw-local undo
+    // step per stroke, and choosing one drops the pixel selection like the brush. Real mouse events
+    // on a red square: the smudge drags red out past its edge, the blur softens the edge both ways,
+    // the burn darkens the red without touching its alpha, the magnet drags the edge along with the
+    // cursor and, held still, changes nothing (it used to keep pinching toward the press until the
+    // paint collapsed into a point).
     void SmudgeBlurAndMagnetReworkPaintedPixels()
     {
         AddFrame();
@@ -7350,11 +7351,12 @@ private slots:
         StickData *stick = DrawStick(QPointF(100, 100), QPointF(200, 100));
         view->EnterDrawMode(stick, false);
         struct Restore {
-            MyView *v; int size, force, blur, magnet; bool pressure;
+            MyView *v; int size, force, blur, burn, magnet; bool pressure;
             ~Restore(){ v->draw_brush_size = size; v->draw_smudge_force = force; v->draw_blur_strength = blur;
-                        v->draw_magnet_strength = magnet; v->draw_pressure_size = pressure; }
+                        v->draw_burn_strength = burn; v->draw_magnet_strength = magnet;
+                        v->draw_pressure_size = pressure; }
         } restore{view, view->draw_brush_size, view->draw_smudge_force, view->draw_blur_strength,
-                  view->draw_magnet_strength, view->draw_pressure_size};
+                  view->draw_burn_strength, view->draw_magnet_strength, view->draw_pressure_size};
         view->draw_brush_size = 30;
         view->draw_pressure_size = false; // the dab is the dialled size
         QImage &canvas = *view->draw_canvas;
@@ -7402,6 +7404,19 @@ private slots:
         stroke(edge_in, edge_in);
         QVERIFY2(alpha(edge_in) < 255 && alpha(edge_out) > 0, "the blur did not soften the edge");
         QVERIFY(alpha(c) == 255); // out of the brush
+
+        view->SetDrawTool(MyView::DT_BURN);
+        view->draw_burn_strength = 100;
+        reset();
+        QCOMPARE(qRed(canvas.pixel(c)), 255);
+        stroke(c, c);
+        QCOMPARE(qRed(canvas.pixel(c)), 0);   // burn 100 takes the colour to black
+        QCOMPARE(alpha(c), 255);              // ...without changing the painted coverage
+        QCOMPARE(alpha(right), 0);            // transparent pixels stay transparent
+        view->draw_burn_strength = 0;
+        reset();
+        stroke(c, c);
+        QCOMPARE(qRed(canvas.pixel(c)), 255); // burn 0 leaves the colour alone
 
         view->SetDrawTool(MyView::DT_MAGNET);
         view->draw_brush_size = 60; // a reach of 30 px: a 12 px drag does not fold the warp

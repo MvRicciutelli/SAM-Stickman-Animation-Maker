@@ -179,17 +179,19 @@ the active one shows the mask as of the last undo step until the stroke ends; th
 `Frame::Refresh()` in draw mode, so a new depth item tying another stick's depth stacks last until the
 next frame refresh.
 
-### Smudge, blur and magnet
+### Smudge, blur, burn and magnet
 
-`DT_SMUDGE`, `DT_BLUR`, `DT_MAGNET` (appended after `DT_WAND`; buttons `drawSmudgeBtn`, `drawBlurBtn`,
-`drawMagnetBtn`) are stroke tools like brush/eraser: `SetDrawTool()` discards the pixel selection, they
+`DT_SMUDGE`, `DT_BLUR`, `DT_BURN`, `DT_MAGNET` (appended after `DT_WAND`; buttons `drawSmudgeBtn`,
+`drawBlurBtn`, `drawBurnBtn`, `drawMagnetBtn`) are stroke tools like brush/eraser: `SetDrawTool()`
+discards the pixel selection, they
 paint the ACTIVE layer's canvas, and one stroke = one draw-local undo step (`PushDrawUndo()` at release).
 Each has an option row shown only while it is the tool (`drawSmudgeOptions`/`drawSmudgeForce` 0..100,
-`drawBlurOptions`/`drawBlurStrength` 0..100, `drawMagnetOptions`/`drawMagnetStrength` 0..100;
-`draw_smudge_force`, `draw_blur_strength`, `draw_magnet_strength`, all default 50). The rows are synced on
-the tool group's `idClicked` AND on `DrawModeChanged`, so any exit hides them.
+`drawBlurOptions`/`drawBlurStrength` 0..100, `drawBurnOptions`/`drawBurnStrength` 0..100,
+`drawMagnetOptions`/`drawMagnetStrength` 0..100;
+`draw_smudge_force`, `draw_blur_strength`, `draw_burn_strength`, `draw_magnet_strength`, all default 50).
+The rows are synced on the tool group's `idClicked` AND on `DrawModeChanged`, so any exit hides them.
 
-Smudge and blur (not the magnet, below) run through `PaintStrokeSegment()` (the brush's
+Smudge, blur and burn (not the magnet, below) run through `PaintStrokeSegment()` (the brush's
 spacing/interpolation), which for them calls `MyView::FilterDab(canvas_px)` per dab instead of `StampBrush()`
 and **opens no `QPainter` on the canvas**:
 `FilterDab()` reads the canvas under the dab and writes it back with its own painter. The brush is the
@@ -199,6 +201,8 @@ pulled toward a target by coverage x opacity x strength (file static `PullToward
   each press, the first dab only picks up; resized when pressure/jitter change the dab size).
 - Blur: target = the area through `BlurImage()` (the Blur layer option's blur, declared in
   `layeroptions.h`), reach 1/8 of the dab, source padded so the rim does not fade.
+- Burn: target = black at the pixel's own alpha, so only the colour darkens and the painted coverage
+  stays put.
 
 The magnet (`DT_MAGNET`) is a grab-and-pull on the DRAG and does not go through `PaintStrokeSegment()` or
 `FilterDab()`. The press stores `MyView::draw_magnet_source` (the active canvas, premultiplied; a copy-on-write
@@ -225,8 +229,8 @@ leaves the canvas identical).
 
 The Style column's Fill type combo (`fill_type_combo`) picks it: a `Qt::TexturePattern` brush ("Pattern" from
 `PatternLibrary`, or "Image") makes the brush dab a stencil and the pixels come from the texture; "Color"
-paints one colour as before. A gradient still tints with its first stop (`FillColor()`). Eraser, smudge, blur
-and magnet ignore the pattern. `Animation::UpdateSliders()` and `MyView::EnterDrawMode()` enable the combo for
+paints one colour as before. A gradient still tints with its first stop (`FillColor()`). Eraser, smudge, blur,
+burn and magnet ignore the pattern. `Animation::UpdateSliders()` and `MyView::EnterDrawMode()` enable the combo for
 FREEHAND (a stick just turned FREEHAND by `DrawCmd()` was last synced as a LINE).
 
 `MyView::CanvasPaint(origin)` (next to `FillColor()`) returns the texture placed on the canvas. The pattern
@@ -244,7 +248,7 @@ stencil source.
 
 ### Panel
 
-The wand, smudge, blur and magnet buttons and option rows are created at the END of the tab through the
+The wand, smudge, blur, magnet and burn buttons and option rows are created at the END of the tab through the
 shared `add_tool` lambda (`AddOptionSpin()` for spin boxes, `NewToolButton()` for buttons, both also used by
 the vector panel), so samctl `Class[i]` addresses of older unnamed widgets do not shift.
 
