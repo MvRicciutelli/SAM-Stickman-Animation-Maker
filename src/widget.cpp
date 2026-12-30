@@ -502,8 +502,8 @@ static QToolButton *NewToolButton(QWidget *parent, const QIcon &icon, const QStr
 }
 
 /// @details A tool added to a panel after its first buttons (draw: wand, smudge, blur, magnet, burn, dodge,
-/// morph; vector: magnet, smudge): the button <name>Btn at cell @p cell of a grid @p columns wide. Callers
-/// create these AFTER every other child of the panel, so the samctl Class[i] addresses of the older
+/// sponge, morph; vector: magnet, smudge): the button <name>Btn at cell @p cell of a grid @p columns wide.
+/// Callers create these AFTER every other child of the panel, so the samctl Class[i] addresses of the older
 /// unnamed widgets don't shift (ControlServer::PathOf() counts siblings in creation order).
 static QToolButton *AddToolButton(QWidget *panel, QButtonGroup *group, QGridLayout *grid, int columns,
                                   const QString &name, const char *icon, const QString &tip, int id, int cell)
@@ -1158,8 +1158,8 @@ Widget::Widget(QWidget *parent)
         // paint bucket. The QButtonGroup keeps them exclusive; every click goes to
         // MyView::SetDrawTool(), which drops the selection when switching to a stroke tool.
         // 36x36 PNGs shown 1:1 in rows of five; the hover/pressed/checked look comes from ToolButtonStyle()
-        // (these nine buttons, then the magic wand, smudge, blur, magnet, burn and dodge created at the end of
-        // this block, fill four rows)
+        // (these nine buttons, then the magic wand, smudge, blur, magnet, burn, dodge, sponge and morph buttons
+        // created at the end of this block, fill four rows)
         QHBoxLayout *tool_row = new QHBoxLayout();
         tool_row->setSpacing(1);
         QGridLayout *tool_grid = new QGridLayout();
@@ -1519,7 +1519,7 @@ Widget::Widget(QWidget *parent)
         connect(undo_btn, &QPushButton::clicked, this, [this]{ view->DrawStrokeUndo(); });
         connect(redo_btn, &QPushButton::clicked, this, [this]{ view->DrawStrokeRedo(); });
 
-        // the tools added later (magic wand, smudge, blur, magnet, burn, dodge), created last
+        // the tools added later (magic wand, smudge, blur, magnet, burn, dodge, sponge), created last
         // (AddToolWithOptions()), the buttons in the cells after the first nine tools
         QList<QPair<int, QWidget*>> option_rows; // (draw tool, the row shown only while it is active)
         auto add_tool = [this, tool_group, tool_grid, col, &option_rows](const QString &name, const char *icon,
@@ -1567,6 +1567,17 @@ Widget::Widget(QWidget *parent)
                        tr("Which tones the burn curve affects most"));
         AddOptionCombo(dodge_row, "drawDodgeRange", tr("Range"), tone_ranges, &view->draw_dodge_range,
                        tr("Which tones the dodge curve affects most"));
+        QWidget *sponge_row = add_tool("drawSponge", ":/resources/36_sponge_00001.png",
+            tr("Sponge: saturate or desaturate the pixel colour under the brush (alpha unchanged)"),
+            MyView::DT_SPONGE, 15);
+        AddOptionSpin(sponge_row, "drawSpongeFlow", tr("Flow"), 0, 100, &view->draw_sponge_flow,
+                      tr("How much saturation each dab adds or removes"), tr("%"));
+        const QList<QPair<QString, int>> sponge_modes = {
+            {tr("Desaturate"), MyView::SPONGE_DESATURATE},
+            {tr("Saturate"), MyView::SPONGE_SATURATE}
+        };
+        AddOptionCombo(sponge_row, "drawSpongeMode", tr("Mode"), sponge_modes, &view->draw_sponge_mode,
+                       tr("Whether the sponge removes or boosts saturation"));
         // a row shows only while its tool is the active draw tool. Connected after the idClicked
         // handler above, so a click is read after SetDrawTool(); every draw-mode exit emits
         // DrawModeChanged(false), and an entry starts on the brush
@@ -1583,14 +1594,14 @@ Widget::Widget(QWidget *parent)
         QWidget *morph_row = AddToolWithOptions(advanced_draw_tab, tool_group, tool_grid, 5, col, "drawMorphAdd",
             ":/resources/36_pin_add_00001.png",
             tr("Add morph vertices: click starts a new rig (Ctrl+click continues the chain from the selected vertex); "
-               "shows the drawing at rest"), MORPH_TOOL_ID + MyView::VT_MORPH_ADD, 15);
+               "shows the drawing at rest"), MORPH_TOOL_ID + MyView::VT_MORPH_ADD, 16);
         AddToolButton(advanced_draw_tab, tool_group, tool_grid, 5, "drawMorphMove", ":/resources/36_pin_displace_00001.png",
             tr("Move morph vertices: drag turns a vertex about its parent and its chain follows, deforming "
                "the drawing (Ctrl+drag moves that vertex alone); Delete removes it and its chain"),
-            MORPH_TOOL_ID + MyView::VT_MORPH_MOVE, 16);
+            MORPH_TOOL_ID + MyView::VT_MORPH_MOVE, 17);
         AddToolButton(advanced_draw_tab, tool_group, tool_grid, 5, "drawMorphEdit", ":/resources/36_pin_transform_00001.png",
             tr("Edit morph vertices: move the rig's rest position without deforming the drawing"),
-            MORPH_TOOL_ID + MyView::VT_MORPH_EDIT, 17);
+            MORPH_TOOL_ID + MyView::VT_MORPH_EDIT, 18);
         QSpinBox *morph_weight_spin = AddOptionSpin(morph_row, "drawMorphWeight", tr("Weight"), 0, 100, &view->morph_weight,
             tr("How strongly the pixels around the selected vertex follow it"), tr("%"));
         QSpinBox *morph_size_spin = AddOptionSpin(morph_row, "drawMorphSize", tr("Size"), 1, 2000, &view->morph_size,

@@ -179,22 +179,24 @@ the active one shows the mask as of the last undo step until the stroke ends; th
 `Frame::Refresh()` in draw mode, so a new depth item tying another stick's depth stacks last until the
 next frame refresh.
 
-### Smudge, blur, burn, dodge and magnet
+### Smudge, blur, burn, dodge, sponge and magnet
 
-`DT_SMUDGE`, `DT_BLUR`, `DT_BURN`, `DT_DODGE`, `DT_MAGNET` (appended after `DT_WAND`; buttons
-`drawSmudgeBtn`, `drawBlurBtn`, `drawBurnBtn`, `drawDodgeBtn`, `drawMagnetBtn`) are stroke tools like
+`DT_SMUDGE`, `DT_BLUR`, `DT_BURN`, `DT_DODGE`, `DT_SPONGE`, `DT_MAGNET` (appended after `DT_WAND`; buttons
+`drawSmudgeBtn`, `drawBlurBtn`, `drawBurnBtn`, `drawDodgeBtn`, `drawSpongeBtn`, `drawMagnetBtn`) are stroke tools like
 brush/eraser: `SetDrawTool()` discards the pixel selection, they paint the ACTIVE layer's canvas, and
 one stroke = one draw-local undo step (`PushDrawUndo()` at release).
 Each has an option row shown only while it is the tool (`drawSmudgeOptions`/`drawSmudgeForce` 0..100,
 `drawBlurOptions`/`drawBlurStrength` 0..100, `drawBurnOptions`/`drawBurnStrength` 0..100 +
 `drawBurnRange` combo, `drawDodgeOptions`/`drawDodgeStrength` 0..100 + `drawDodgeRange` combo,
+`drawSpongeOptions`/`drawSpongeFlow` 0..100 + `drawSpongeMode` combo,
 `drawMagnetOptions`/`drawMagnetStrength` 0..100; `draw_smudge_force`, `draw_blur_strength`,
-`draw_burn_strength`, `draw_dodge_strength`, `draw_magnet_strength` all default 50; the tone
-ranges `draw_burn_range`/`draw_dodge_range` are `MyView::TONE_SHADOWS`/`TONE_MIDTONES`/`TONE_HIGHLIGHTS`,
-default `TONE_MIDTONES`). The rows are synced on the tool group's `idClicked` AND on
+`draw_burn_strength`, `draw_dodge_strength`, `draw_sponge_flow`, `draw_magnet_strength` all default 50;
+the tone ranges `draw_burn_range`/`draw_dodge_range` are `MyView::TONE_SHADOWS`/`TONE_MIDTONES`/`TONE_HIGHLIGHTS`,
+default `TONE_MIDTONES`; `draw_sponge_mode` is `MyView::SPONGE_DESATURATE`/`SPONGE_SATURATE`, default
+`SPONGE_DESATURATE`). The rows are synced on the tool group's `idClicked` AND on
 `DrawModeChanged`, so any exit hides them.
 
-Smudge, blur, burn and dodge (not the magnet, below) run through `PaintStrokeSegment()` (the brush's
+Smudge, blur, burn, dodge and sponge (not the magnet, below) run through `PaintStrokeSegment()` (the brush's
 spacing/interpolation), which for them calls `MyView::FilterDab(canvas_px)` per dab instead of `StampBrush()`
 and **opens no `QPainter` on the canvas**:
 `FilterDab()` reads the canvas under the dab and writes it back with its own painter. The brush is the
@@ -215,7 +217,19 @@ footprint (`BrushDab(DrawBrush(), ...)`: size, tip, hardness, opacity, pen press
   and clears a canvas-sized coverage mask (`draw_tone_mask`, Grayscale8); each dab raises the mask to
   the max of `dab alpha * dab_opacity`, and the canvas is recomputed from the source through the curve
   weighted by the mask. Overlapping dabs in one stroke therefore do not compound; repeated strokes
-  do. Both images are cleared at release and in `ExitDrawMode()`.
+  do. Both images are cleared at release, in `ExitDrawMode()` and in `LoadDrawCanvas()` (Ctrl+Z with the
+  button down replaces the canvas: the old snapshot would paint undone pixels back; the next dab takes a
+  new one).
+- Sponge (`SpongePixel()`) works in HSL and keeps hue, lightness and alpha. Each dab multiplies a per-pixel
+  `keep` by `1 - dab alpha * dab_opacity * flow` (half that weight for Saturate). Desaturate multiplies the
+  saturation by `keep`; Saturate divides its odds `s / (1 - s)` by it, so a barely tinted pixel stays barely
+  tinted. A neutral pixel is left alone: it has no hue, and hue 0 turned it red.
+  `keep` accumulates in `draw_sponge_keep` (Grayscale16) over a snapshot, `draw_sponge_source`, and the canvas is
+  recomputed from the two. Never apply a dab to the 8-bit canvas itself: changes under half a level are rounded
+  away, so a low Flow or a soft rim stalls. Unlike burn/dodge the pair outlives the stroke, so strokes build up
+  without re-rounding; it starts over when the canvas `cacheKey()` is not the one the last dab left
+  (`draw_sponge_key`: undo, another tool, a layer switch) or the mode changed, and is freed by `SetDrawTool()`
+  (any other tool) and `ExitDrawMode()`.
 
 The magnet (`DT_MAGNET`) is a grab-and-pull on the DRAG and does not go through `PaintStrokeSegment()` or
 `FilterDab()`. The press stores `MyView::draw_magnet_source` (the active canvas, premultiplied; a copy-on-write
@@ -243,7 +257,7 @@ leaves the canvas identical).
 The Style column's Fill type combo (`fill_type_combo`) picks it: a `Qt::TexturePattern` brush ("Pattern" from
 `PatternLibrary`, or "Image") makes the brush dab a stencil and the pixels come from the texture; "Color"
 paints one colour as before. A gradient still tints with its first stop (`FillColor()`). Eraser, smudge, blur,
-burn, dodge and magnet ignore the pattern. `Animation::UpdateSliders()` and `MyView::EnterDrawMode()` enable the combo for
+burn, dodge, sponge and magnet ignore the pattern. `Animation::UpdateSliders()` and `MyView::EnterDrawMode()` enable the combo for
 FREEHAND (a stick just turned FREEHAND by `DrawCmd()` was last synced as a LINE).
 
 `MyView::CanvasPaint(origin)` (next to `FillColor()`) returns the texture placed on the canvas. The pattern
@@ -261,10 +275,10 @@ stencil source.
 
 ### Panel
 
-The wand, smudge, blur, magnet, burn and dodge buttons and option rows are created at the END of the tab through the
+The wand, smudge, blur, magnet, burn, dodge and sponge buttons and option rows are created at the END of the tab through the
 shared `add_tool` lambda (`AddOptionSpin()` for spin boxes, `AddOptionCombo()` for mode combos,
-`NewToolButton()` for buttons, all also used by the vector panel), so samctl `Class[i]` addresses of
-older unnamed widgets do not shift.
+`NewToolButton()` for buttons; `AddOptionSpin()` and `NewToolButton()` are also used by the vector panel),
+so samctl `Class[i]` addresses of older unnamed widgets do not shift.
 
 `LayerPanelOps<Layer>` and `BuildLayerSection<Layer>()` (anonymous namespace, `widget.cpp`) build the
 layer section: the list (top first, row `r` = layer `count-1-r`), New (freehand only), Up / Down /

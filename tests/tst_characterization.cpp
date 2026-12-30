@@ -7352,14 +7352,16 @@ private slots:
         StickData *stick = DrawStick(QPointF(100, 100), QPointF(200, 100));
         view->EnterDrawMode(stick, false);
         struct Restore {
-            MyView *v; int size, force, blur, burn, dodge, magnet, burn_range, dodge_range; bool pressure;
+            MyView *v; int size, force, blur, burn, dodge, magnet, burn_range, dodge_range, sponge_flow, sponge_mode; bool pressure;
             ~Restore(){ v->draw_brush_size = size; v->draw_smudge_force = force; v->draw_blur_strength = blur;
                         v->draw_burn_strength = burn; v->draw_dodge_strength = dodge;
                         v->draw_magnet_strength = magnet; v->draw_burn_range = burn_range;
-                        v->draw_dodge_range = dodge_range; v->draw_pressure_size = pressure; }
+                        v->draw_dodge_range = dodge_range; v->draw_sponge_flow = sponge_flow;
+                        v->draw_sponge_mode = sponge_mode; v->draw_pressure_size = pressure; }
         } restore{view, view->draw_brush_size, view->draw_smudge_force, view->draw_blur_strength,
                   view->draw_burn_strength, view->draw_dodge_strength, view->draw_magnet_strength,
-                  view->draw_burn_range, view->draw_dodge_range, view->draw_pressure_size};
+                  view->draw_burn_range, view->draw_dodge_range, view->draw_sponge_flow,
+                  view->draw_sponge_mode, view->draw_pressure_size};
         view->draw_brush_size = 30;
         view->draw_pressure_size = false; // the dab is the dialled size
         QImage &canvas = *view->draw_canvas;
@@ -7400,6 +7402,14 @@ private slots:
         reset();
         stroke(c + QPoint(10, 0), c + QPoint(50, 0));
         QCOMPARE(alpha(right), 0); // force 0 carries nothing
+        // in between, the carried paint thins out: the brush holds the result of its last dab, not
+        // the paint of the press (which laid the same trail however long the stroke)
+        view->draw_smudge_force = 50;
+        reset();
+        stroke(c + QPoint(10, 0), c + QPoint(150, 0));
+        QVERIFY(alpha(right) > 0);
+        QVERIFY2(alpha(c + QPoint(80, 0)) < alpha(right) && alpha(c + QPoint(140, 0)) < 32,
+                 "the smudge trail did not fade");
 
         view->SetDrawTool(MyView::DT_BLUR);
         view->draw_blur_strength = 100;
@@ -7483,6 +7493,76 @@ private slots:
         const QColor translucent = canvas.pixelColor(c);
         QVERIFY(translucent.red() > base.red() && translucent.blue() > base.blue());
         QVERIFY(translucent.blue() < 255);
+
+        // sponge: Desaturate pulls HSL saturation to zero (grey of the same lightness), Saturate
+        // raises it, both keep alpha; flow 0 changes nothing
+        view->SetDrawTool(MyView::DT_SPONGE);
+        view->draw_sponge_flow = 100;
+        view->draw_sponge_mode = MyView::SPONGE_DESATURATE;
+        reset();
+        stroke(c, c);
+        const QRgb desaturated = canvas.pixel(c);
+        QVERIFY2(qRed(desaturated) == qGreen(desaturated) && qGreen(desaturated) == qBlue(desaturated),
+                 "sponge Desaturate did not turn the midtone grey");
+        QVERIFY(qRed(desaturated) > 0 && qRed(desaturated) < 255);
+        QCOMPARE(alpha(c), 255);
+        QCOMPARE(alpha(right), 0);
+        view->draw_sponge_flow = 0;
+        reset();
+        stroke(c, c);
+        QCOMPARE(canvas.pixel(c), base.rgb());
+        view->draw_sponge_flow = 100;
+        view->draw_sponge_mode = MyView::SPONGE_SATURATE;
+        reset();
+        stroke(c, c);
+        const QRgb saturated = canvas.pixel(c);
+        QVERIFY2(qRed(saturated) > qRed(base.rgb()) && qBlue(saturated) < qBlue(base.rgb()),
+                 "sponge Saturate did not boost the saturation");
+        QCOMPARE(alpha(c), 255);
+        canvas.fill(Qt::transparent);
+        QPainter(&canvas).fillRect(square, QColor(base.red(), base.green(), base.blue(), 128));
+        stroke(c, c);
+        QCOMPARE(alpha(c), 128);
+        QVERIFY(canvas.pixelColor(c).red() > base.red());
+        // a grey has no hue to boost (it used to turn red), and a barely tinted one stays barely tinted
+        auto click = [&]{ // one dab (stroke(c, c) stamps one more at each of its moves)
+            QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(c));
+            QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(c));
+        };
+        view->draw_sponge_flow = 50;
+        canvas.fill(QColor(128, 128, 128));
+        click();
+        QCOMPARE(canvas.pixel(c), qRgb(128, 128, 128));
+        canvas.fill(QColor(129, 128, 128));
+        click();
+        QVERIFY2(qRed(canvas.pixel(c)) < 135, "Saturate blew a near-grey up");
+        // a low flow adds up across strokes instead of being rounded away at each dab
+        view->draw_sponge_mode = MyView::SPONGE_DESATURATE;
+        view->draw_sponge_flow = 1;
+        reset();
+        for(int i = 0; i < 60; i++)
+            click();
+        QVERIFY2(qRed(canvas.pixel(c)) < 150 && qBlue(canvas.pixel(c)) > 106, "a flow of 1% never adds up");
+        QVERIFY(qRed(canvas.pixel(c)) > 128); // ...and is not all the way either
+
+        // Ctrl+Z with the button still down: the rest of a burn/dodge stroke works on the canvas the
+        // undo left, it does not paint the undone stroke back from its press-time snapshot
+        view->draw_burn_strength = view->draw_dodge_strength = 100; // at 0 the dabs do nothing
+        for(int tone_tool : {int(MyView::DT_BURN), int(MyView::DT_DODGE)}){
+            view->SetDrawTool(MyView::DT_BRUSH);
+            canvas.fill(Qt::transparent);
+            stroke(c + QPoint(0, 120), c + QPoint(0, 120)); // an undo step with nothing around c
+            stroke(c - QPoint(60, 0), c + QPoint(60, 0));
+            QVERIFY(alpha(right) > 0);
+            view->SetDrawTool(tone_tool);
+            QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(c));
+            view->Undo();
+            QCOMPARE(alpha(right), 0);
+            for(int x = 5; x <= 60; x += 5)
+                QTest::mouseMove(view->viewport(), at(c + QPoint(x, 0)));
+            QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, at(c + QPoint(60, 0)));
+            QVERIFY2(alpha(right) == 0, "the tone stroke painted undone pixels back");
+        }
 
         view->SetDrawTool(MyView::DT_MAGNET);
         view->draw_brush_size = 60; // a reach of 30 px: a 12 px drag does not fold the warp

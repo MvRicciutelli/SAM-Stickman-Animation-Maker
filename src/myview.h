@@ -513,7 +513,7 @@ public:
     // brush/eraser, or Ctrl+D discards it. Shift adds to / Alt subtracts from the current selection.
     /// @brief Draw-mode sub-tools, selected by SetDrawTool() (draw-mode panel buttons,
     /// widget.cpp). DT_SEL_* and DT_WAND select pixels, DT_TRANSFORM drives the gizmo; DT_BRUSH/DT_ERASER paint,
-    /// DT_SMUDGE/DT_BLUR/DT_BURN/DT_DODGE/DT_MAGNET rework the painted pixels under the brush (FilterDab()).
+    /// DT_SMUDGE/DT_BLUR/DT_BURN/DT_DODGE/DT_SPONGE/DT_MAGNET rework the painted pixels under the brush (FilterDab()).
     enum DrawTool {
         DT_BRUSH = 0,   ///< paint dabs with the current brush (StampBrush)
         DT_ERASER,      ///< erase (brush composited DestinationOut)
@@ -530,13 +530,19 @@ public:
         DT_BLUR,        ///< blur the pixels under the brush along the stroke
         DT_MAGNET,      ///< drag: the pixels around the press follow the drag, less the farther they lay (MagnetDrag())
         DT_BURN,        ///< darken the pixel colour under the brush along the stroke (alpha unchanged)
-        DT_DODGE        ///< lighten the pixel colour under the brush along the stroke (alpha unchanged)
+        DT_DODGE,       ///< lighten the pixel colour under the brush along the stroke (alpha unchanged)
+        DT_SPONGE       ///< saturate or desaturate the pixel colour under the brush (alpha unchanged)
     };
     /// @brief Tone range of the Burn and Dodge tools (GIMP/Photoshop's Shadows/Midtones/Highlights).
     enum ToneRange {
         TONE_SHADOWS = 0,  ///< darkest values move most
         TONE_MIDTONES,     ///< average values move most
         TONE_HIGHLIGHTS     ///< lightest values move most
+    };
+    /// @brief Mode of the Sponge tool (Photoshop's Desaturate / Saturate).
+    enum SpongeMode {
+        SPONGE_DESATURATE = 0,  ///< move saturation toward gray
+        SPONGE_SATURATE         ///< move saturation toward fully saturated
     };
     int draw_tool = DT_BRUSH;               ///< active draw-mode sub-tool (a DrawTool value)
     int draw_wand_tolerance = 32;           ///< magic wand: max per-channel difference (0..255) from the clicked pixel
@@ -548,6 +554,8 @@ public:
     int draw_dodge_strength = 50;           ///< dodge: 0..100 exposure (how strongly the tone curve lightens)
     int draw_burn_range = TONE_MIDTONES;    ///< burn: which tonal range the exposure curve targets
     int draw_dodge_range = TONE_MIDTONES;   ///< dodge: which tonal range the exposure curve targets
+    int draw_sponge_flow = 50;              ///< sponge: 0..100, how much saturation each dab adds or removes
+    int draw_sponge_mode = SPONGE_DESATURATE; ///< sponge: desaturate or saturate
     bool draw_shaping = false;              ///< DT_RECT/DT_ELLIPSE drag in progress: its box runs from starting_coord to coord
     QRegion draw_selection;                 ///< selected pixels in canvas space (empty = no selection)
     QRect   draw_sel_bounds;                ///< bbox of draw_selection at (re)definition, canvas px
@@ -2054,11 +2062,12 @@ private:
      */
     QRect StampBrush(QPainter &canvas_painter, const QPointF &canvas_px);
     /**
-     * @brief One dab of the smudge, blur, burn or dodge tool on draw_canvas.
+     * @brief One dab of the smudge, blur, burn, dodge or sponge tool on draw_canvas.
      * @details Smudge and blur pull the pixels toward the carried paint or their blurred value,
      *          weighted by the dab's coverage, opacity and the tool's strength. Burn and dodge
      *          apply the GIMP-style exposure curve from the press-time snapshot through the
-     *          stroke's max brush coverage (constant per stroke); alpha is preserved.
+     *          stroke's max brush coverage (constant per stroke); alpha is preserved. Sponge
+     *          lowers or raises the HSL saturation, every dab adding to the ones before.
      * @param canvas_px dab centre in canvas pixels.
      * @return the canvas-pixel rect the dab covered (empty when nothing was touched).
      */
@@ -2066,6 +2075,10 @@ private:
     QImage draw_smudge_carry;     ///< DT_SMUDGE: the paint the brush carries, the pixels of the last dab; null at a stroke start
     QImage draw_tone_source;      ///< DT_BURN/DT_DODGE: the active canvas at the press (constant application per stroke)
     QImage draw_tone_mask;        ///< DT_BURN/DT_DODGE: per-pixel stroke coverage (Grayscale8), max over the dabs
+    QImage draw_sponge_source;    ///< DT_SPONGE: the canvas before the dabs counted in draw_sponge_keep
+    QImage draw_sponge_keep;      ///< DT_SPONGE: per-pixel product of (1 - weight) over the dabs (Grayscale16, 65535 = 1)
+    qint64 draw_sponge_key = 0;   ///< DT_SPONGE: the canvas cacheKey() the last dab left; another key = start over
+    int draw_sponge_key_mode = SPONGE_DESATURATE; ///< DT_SPONGE: the SpongeMode draw_sponge_keep was built with
     /** @brief Stamps the brush along a scene-space segment (interpolated by brush spacing). */
     void PaintStrokeSegment(const QPointF &from_scene, const QPointF &to_scene);
     QImage draw_magnet_source;    ///< DT_MAGNET: the canvas at the press (premultiplied); null outside a magnet stroke
