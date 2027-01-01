@@ -63,6 +63,7 @@ HEADERS += \
     ../src/stick.h \
     ../src/stickdata.h \
     ../src/stickfiguredata.h \
+    ../src/toolpalette.h \
     ../src/mfvideo.h \
     ../src/avimjpeg.h \
     ../src/imageexport.h \

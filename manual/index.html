@@ -84,7 +84,8 @@ th { background:var(--panel); }
 <li><b>Frame list</b>: all frames of your animation.</li>
 <li><b>Layer list</b>: one layer for each stick figure in the current frame.</li>
 <li><b>Tool tabs</b>: Animate, Transform, Edit and Libraries.</li>
-<li><b>Style panel</b>: colours and depth. It has a Paint tab and a Depth tab.</li>
+<li><b>Drawing tools</b>: a panel of buttons between the tool tabs and the canvas. It appears when a freehand or vector stick is selected. It shows two buttons per row. Drag its right edge to change its width. The options of a tool are in the <b>Draw Mode</b> or <b>Vector Shapes</b> tab. Brush settings are in the <b>Brush</b> tab of the Style panel.</li>
+<li><b>Style panel</b>: colours and depth. It has a Paint tab and a Depth tab. A Brush tab appears when a freehand stick is selected.</li>
 </ul>
 <p>The Edit area shows a tab for the type of the selected stick. For example: Line Editing, Circle Editing, Taper Editing, Text Editing, Vector Shapes or Draw Mode. You also see Stick Transform and IK properties when they apply.</p>
 <p>Hover over any button to see a tooltip with help.</p>
@@ -331,7 +332,7 @@ th { background:var(--panel); }
 </ul>
 
 <h3>Brush border</h3>
-<p>A brush border stamps the border with a brush tip, not a plain pen. You can import Photoshop <b>.abr</b> files and Krita <b>.bundle</b> files, or save your own brush. Settings: size jitter, angle jitter, spacing, roundness and hardness.</p>
+<p>A brush border stamps the border with a brush tip, not a plain pen. You can import Photoshop <b>.abr</b> files and Krita <b>.bundle</b> files, or save your own brush. The buttons to import, refresh, save and delete brushes are the icons under the brush list; hover over one to see what it does. Settings: size jitter, angle jitter, spacing, roundness and hardness.</p>
 
 <h3>Depth</h3>
 <p>The Depth tab sets the drawing order. A higher depth value is in front.</p>
@@ -348,9 +349,10 @@ th { background:var(--panel); }
 <p>Select a freehand stick and click any paint tool below, or edit one of its layers: Draw Mode starts. To leave, press <kbd>Esc</kbd> or <kbd>Enter</kbd>, pick another toolbar tool, or select another stick.</p>
 
 <h3>Paint tools</h3>
+<p>The tool buttons are in the drawing tools panel, between the tool tabs and the canvas. The panel appears when a freehand stick is selected. It shows two buttons per row. Drag its right edge to change its width. The options of a tool, such as <b>Force</b> or <b>Tolerance</b>, are in the <b>Draw Mode</b> tab. The brush settings are in the <b>Brush</b> tab. <img class="icon" src="images/undo.png" alt=""> <b>Undo</b> and <img class="icon" src="images/redo.png" alt=""> <b>Redo</b> are at the top of the panel. They undo and redo strokes and layer changes.</p>
 <ul>
-<li><img class="icon" src="images/36_brush.png" alt=""> <b>Brush</b>. Pen pressure can change size and opacity.</li>
-<li><img class="icon" src="images/36_eraser.png" alt=""> <b>Eraser</b>. Set its softness.</li>
+<li><img class="icon" src="images/36_brush.png" alt=""> <b>Brush</b> (<kbd>B</kbd>). Pen pressure can change size and opacity.</li>
+<li><img class="icon" src="images/36_eraser.png" alt=""> <b>Eraser</b> (<kbd>E</kbd>). Set its softness.</li>
 <li><img class="icon" src="images/36_rect.png" alt=""> <b>Rectangle</b> and <img class="icon" src="images/36_ellipse.png" alt=""> <b>Ellipse</b>.</li>
 <li><img class="icon" src="images/36_fill.png" alt=""> <b>Fill</b>.</li>
 <li><img class="icon" src="images/36_transform.png" alt=""> <b>Transform</b>: moves, scales or rotates the selected pixels.</li>
@@ -361,10 +363,19 @@ th { background:var(--panel); }
 <li><img class="icon" src="images/36_sponge.png" alt=""> <b>Sponge</b>: raises or lowers the saturation of the pixels under the brush, like Photoshop's sponge, without changing their hue, lightness or opacity. Set the <b>Mode</b> (<b>Desaturate</b> or <b>Saturate</b>) and the <b>Flow</b>.</li>
 <li><img class="icon" src="images/36_magnet.png" alt=""> <b>Magnet</b>: drag to move the painted pixels around where you pressed; the closer to that point, the more they follow the cursor. <b>Intensity</b> sets how much they follow.</li>
 </ul>
+<p>To change the brush size on the canvas, hold <kbd>Ctrl</kbd> and drag: right makes the brush bigger, left makes it smaller. The outline of the brush tip shows the new size. Hold <kbd>Alt</kbd> and drag to change the brush opacity in the same way: right makes it more opaque, left more transparent. This works with Brush, Eraser, Smudge, Blur, Burn, Dodge, Sponge and Magnet.</p>
 <p>The size and tip of the brush set the area of Smudge, Blur, Burn, Dodge, Sponge and Magnet. They work on the active layer and drop the pixel selection.</p>
 
+<h3>The Brush tab</h3>
+<p>The <b>Brush</b> tab is in the Style panel, next to Paint and Depth. It appears only when a freehand stick is selected, and SAM opens it then. SAM also opens it when Draw Mode starts.</p>
+<ul>
+<li><b>Colour</b>: choose the kind of paint and click the colour square. It is the same as <b>Fill</b> in the Paint tab.</li>
+<li><b>Options</b>: Size, Opacity, Hardness, Roundness, Spacing, Angle, Eraser softness, Size jitter and Angle jitter. <b>Pen size</b> and <b>Pen opacity</b> let pen pressure change them.</li>
+<li><b>Brush library</b>: pick a brush tip. You can import, refresh, save and delete brushes with the icons.</li>
+</ul>
+
 <h3>Paint with a pattern</h3>
-<p>In the Style column, set the <b>Fill type</b> to <b>Pattern</b> (or <b>Image</b>) and pick a tile. The Brush then paints the pattern through its shape, and Fill fills with it. The <b>Pixel screentones</b> folder in the pattern library holds retro 1-bit screentones. Set the Fill type back to <b>Color</b> for normal painting. The Eraser, Smudge, Blur, Burn, Dodge, Sponge and Magnet ignore the pattern.</p>
+<p>In the Brush tab (or in the Paint tab, under Fill), set the <b>Fill type</b> to <b>Pattern</b> (or <b>Image</b>) and pick a tile. The Brush then paints the pattern through its shape, and Fill fills with it. The <b>Pixel screentones</b> folder in the pattern library holds retro 1-bit screentones. Set the Fill type back to <b>Color</b> for normal painting. The Eraser, Smudge, Blur, Burn, Dodge, Sponge and Magnet ignore the pattern.</p>
 
 <h3>Select pixels</h3>
 <ul>
@@ -376,7 +387,7 @@ th { background:var(--panel); }
 <p>In Draw Mode, the Selection menu has: Deselect pixels (<kbd>Ctrl</kbd>+<kbd>D</kbd>), Select inverse pixels, Smooth selection, Grow selection and Shrink selection.</p>
 
 <h3>Layers and masks</h3>
-<p>A freehand stick has its own layers.</p>
+<p>A freehand stick has its own layers. The buttons to add, delete, move, copy, paste and flip layers are the icons under the layer list; hover over one to see what it does.</p>
 <ul>
 <li>Check a layer to show it.</li>
 <li>Double-click a layer to rename it.</li>
@@ -386,7 +397,7 @@ th { background:var(--panel); }
 </ul>
 
 <h3>Morph vertices (bending a drawing)</h3>
-<p>Morph vertices are a small skeleton inside a freehand drawing. When you pose it in a frame, the drawing bends with it. You can build several separate skeletons in one stick. The Draw Mode tab has three buttons for them:</p>
+<p>Morph vertices are a small skeleton inside a freehand drawing. When you pose it in a frame, the drawing bends with it. You can build several separate skeletons in one stick. The drawing tools panel has three buttons for them:</p>
 <ul>
 <li><b>Add morph vertices</b>: click to place a vertex that starts a new, separate skeleton. <kbd>Ctrl</kbd>+click places a vertex linked to the selected one. Click a vertex to select it, then <kbd>Ctrl</kbd>+click to branch from it.</li>
 <li><b>Move morph vertices</b>: drag a vertex to turn it around its parent. The vertices after it follow, and the drawing bends. <kbd>Ctrl</kbd>+drag moves that vertex alone.</li>
@@ -395,7 +406,7 @@ th { background:var(--panel); }
 <p>Add and Edit show the drawing unbent, so you place the vertices on the original picture. Move shows the bent drawing.</p>
 <figure class="ba"><img src="images/shots/morph-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/morph-after.png" alt="After"><figcaption>Three vertices in a chain on a painted bar (Bones). Move the last vertex up: the drawing bends at the middle vertex.</figcaption></figure>
 <p>Tip (<b>Circles</b> weights): if the drawing creases sharply in front of a vertex you moved far, raise that vertex's <b>Size</b>. A vertex that travels more than about two thirds of its Size folds the drawing ahead of it. With <b>Bones</b> nothing folds at the edge of a circle.</p>
-<p>For the selected vertex, the row under the buttons has <b>Weight</b> and <b>Size</b>. <b>Weight</b> is how strongly the pixels follow the vertex (the inner dashed circle). <b>Size</b> is how far its reach goes (the outer circle).</p>
+<p>For the selected vertex, a row in the <b>Draw Mode</b> tab has <b>Weight</b> and <b>Size</b>. <b>Weight</b> is how strongly the pixels follow the vertex (the inner dashed circle). <b>Size</b> is how far its reach goes (the outer circle).</p>
 <p>With the <b>Bones</b> option, every pixel follows its nearest bone, the line from a vertex to its parent. The outlines are then a capsule around each bone instead of a circle. To keep part of the drawing still, add a separate vertex there (a plain click) and leave it unmoved. A vertex left unmoved also keeps still the drawing behind it, away from its bone.</p>
 <p>You choose the method for each drawing with the <b>Circles</b> and <b>Bones</b> buttons (<b>Weights</b>), shown under the options of the morph tools. Each drawing keeps its own choice, and it is saved with the animation.</p>
 <p><kbd>Delete</kbd> removes the selected vertex and the ones after it. <kbd>Esc</kbd> leaves the tool.</p>
@@ -409,9 +420,10 @@ th { background:var(--panel); }
 <h2>Vector shapes</h2>
 
 <h3>The Vector Shapes tab</h3>
-<p>The tab lists the shapes of a vector stick, like layers. Select a shape to edit it.</p>
+<p>The tab lists the shapes of a vector stick, like layers. Select a shape to edit it. The buttons to delete, move, copy, paste and flip shapes are the icons under the list; hover over one to see what it does.</p>
 
 <h3>Draw and paint</h3>
+<p>The tool buttons are in the drawing tools panel, between the tool tabs and the canvas. The panel appears when a vector stick is selected. It shows two buttons per row. Drag its right edge to change its width. The options of the tool are in the <b>Vector Shapes</b> tab.</p>
 <ul>
 <li><img class="icon" src="images/36_pen.png" alt=""> <b>Pen</b>: draw more shapes.</li>
 <li><b>Rectangle</b> and <b>Ellipse</b>: draw basic shapes.</li>
@@ -638,6 +650,9 @@ th { background:var(--panel); }
 <tr><td><kbd>Enter</kbd></td><td>Finish a polygon or multi-line, leave Draw Mode</td></tr>
 <tr><td><kbd>Space</kbd> (hold)</td><td>Drag the selected figures</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>D</kbd></td><td>Deselect pixels (Draw Mode)</td></tr>
+<tr><td><kbd>Ctrl</kbd>+drag</td><td>Change the brush size (Draw Mode, brush tools)</td></tr>
+<tr><td><kbd>Alt</kbd>+drag</td><td>Change the brush opacity (Draw Mode, brush tools)</td></tr>
+<tr><td><kbd>B</kbd> / <kbd>E</kbd></td><td>Brush / Eraser (when a freehand stick is selected; starts Draw Mode if needed)</td></tr>
 <tr><td><kbd>Alt</kbd>+click</td><td>Delete a vertex or point</td></tr>
 <tr><td><kbd>Shift</kbd> with Zoom View</td><td>10% steps</td></tr>
 <tr><td><kbd>Shift</kbd> with Rotate View</td><td>15 degree steps</td></tr>

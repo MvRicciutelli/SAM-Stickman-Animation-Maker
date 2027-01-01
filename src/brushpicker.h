@@ -12,6 +12,7 @@ class QLabel;
 class QListWidget;
 class QPushButton;
 class QSpinBox;
+class QToolButton;
 
 /**
  * @file brushpicker.h
@@ -64,8 +65,10 @@ public:
      * @brief Builds the picker over a folder of .abr files.
      * @param brushes_path the Brushes folder (Widget's brush_folder); imports are copied into it.
      * @param parent Qt parent.
+     * @param name objectName prefix of the buttons (samctl), one per picker in the window.
      */
-    explicit BrushPicker(const QString &brushes_path, QWidget *parent = nullptr);
+    explicit BrushPicker(const QString &brushes_path, QWidget *parent = nullptr,
+                         const QString &name = QStringLiteral("drawBrush"));
 
     /**
      * @brief Regenerates the selected BUILT-IN tip in place, stamp and thumbnail.
@@ -128,8 +131,8 @@ private:
     QString brushes_path;
     QComboBox *folder_combo = nullptr;
     QListWidget *brush_list = nullptr;
-    QPushButton *save_btn = nullptr;
-    QPushButton *delete_btn = nullptr;
+    QToolButton *save_btn = nullptr;
+    QToolButton *delete_btn = nullptr;
     std::function<BrushPreset()> params_provider;
 };
 

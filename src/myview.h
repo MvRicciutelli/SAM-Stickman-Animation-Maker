@@ -1343,7 +1343,8 @@ public:
     bool FrameHasIkChain() const;
     /**
      * @brief Scene rect of the foreground overlays drawForeground() paints outside draw mode
-     *        (IK markers, selection and vector boxes, lassos, displace handles, texture arrows).
+     *        (IK markers, selection and vector boxes, lassos, displace handles, texture arrows),
+     *        plus draw mode's brush silhouette (draw_adjusting).
      * @return the padded bounds, or an empty rect when there is no overlay.
      */
     QRectF OverlayBounds() const;
@@ -1390,6 +1391,9 @@ signals:
      *        the draw panel's Edit/Exit button label and state in sync.
      */
     void DrawModeChanged(bool active);
+
+    /// @brief Fired when a drag on the canvas changes the brush size (Ctrl) or opacity (Alt), so the Brush tab follows.
+    void BrushAdjusted();
 
     /// @brief Fired when the vector tool changes (SetVectorTool()), however it changes; the
     ///        vector panel keeps its tool buttons in sync with it.
@@ -2034,6 +2038,15 @@ private:
     void EndLayerEdit();
     int draw_undo_idx = -1;       ///< current position in draw_undo (-1 = empty)
     bool draw_stroking = false;   ///< true between brush press and release
+    /// @brief What a modifier+drag with a brush tool is changing (draw_adjusting); nothing is painted meanwhile.
+    enum BrushAdjust {
+        ADJUST_NONE = 0,
+        ADJUST_SIZE,              ///< Ctrl+drag: draw_brush_size
+        ADJUST_OPACITY            ///< Alt+drag: draw_brush_opacity
+    };
+    int draw_adjusting = ADJUST_NONE; ///< the BrushAdjust drag in progress
+    int draw_adjust_press_x = 0;  ///< draw_adjusting: viewport x of the press
+    int draw_adjust_start = 0;    ///< draw_adjusting: the value at the press
     QPointF draw_last_pos;        ///< last stamped scene position, for stroke interpolation
     double draw_dab_carry = 0;    ///< canvas distance walked since the last dab, carried across segments so spacing is measured along the whole stroke instead of restarting at every mouse-move
     QLineF draw_orig_line;        ///< the stick's skeleton (the 2-click line) stashed on entry, restored on exit so the freehand keeps a normal-stick origin/rotation

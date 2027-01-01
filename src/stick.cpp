@@ -2565,6 +2565,15 @@ void StickGraphicsItem::Scale(float scale_factor){
     float true_scale = scale_buffer*scale_factor;
     float DX = 0;
     float DY = 0;
+    // the placement offsets are lengths too: unscaled, a drawing drifts away from its stick's origin.
+    // Ratio to the current length, not scale_factor: a drag calls this repeatedly.
+    const qreal old_len = data->my_line.length();
+    if(old_len > 0){
+        const qreal k = true_scale/old_len;
+        data->img_offset *= k;
+        data->local_xf.offset *= k;
+        data->global_xf.offset *= k;
+    }
     data->my_line.setLength(true_scale);
     DX = oldEndPos.x()-data->my_line.p2().x(); //traslazione dei nodi figli
     DY = oldEndPos.y()-data->my_line.p2().y();

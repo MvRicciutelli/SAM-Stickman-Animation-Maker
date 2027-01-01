@@ -30,8 +30,8 @@ diagonal. Picking a style only
 sets the *current* `my_brush`/`my_pen`, exactly like the historical colour
 buttons — the Apply buttons still push it onto the selection.
 
-The Style column itself is a two-tab widget built by `Widget::BuildStyleTabs()`
-(right after `BuildStyleCombos()`, whose check boxes it groups): **"Paint"**
+The Style column itself is a tab widget built by `Widget::BuildStyleTabs()`
+(right after `BuildStyleCombos()`, whose check boxes it groups; `BuildBrushTab()` adds a third tab, "Brush", see below): **"Paint"**
 holds the Fill and Border groups plus a **"Display options"** group with the
 four texture check boxes, **"Depth"** holds the depth/Z-order group — which
 used to sit UNDER Fill and Border and made the column taller than a short
@@ -40,6 +40,31 @@ screen, so the rest of it fell off the window. Everything there is
 enablement from `Animation::UpdateSliders()`/`UpdateStyleControls()`. The tab
 labels are short because the column is 150 px wide — anything longer and the
 tab bar switches to scroll arrows.
+
+**The Brush tab** (`Widget::BuildBrushTab()`, object name `drawBrushTab`) holds the freehand brush: a paint
+type combo (`drawFillTypeCombo`) and colour swatch (`drawFillColorBtn`), the options Size, Opacity,
+Hardness, Roundness, Spacing, Angle, Eraser softness, Size jitter, Angle jitter and Pen size / Pen opacity
+(pen pressure), two per row with the caption above the field, and the brush library (`drawBrushPicker`).
+- It is visible only while a freehand stick is selected: `SyncModeTools()` calls `ShowBrushTab()` through
+  `show_brush_tab`. It becomes current when it appears, and again when draw mode starts
+  (`DrawModeChanged(true)`). While it stays visible (an undo, an edit, going from one freehand stick to
+  another) the tab the user picked stays current.
+  When it hides while current, the tab used before comes back (`tab_before_brush`; left to itself Qt would
+  pick the neighbour, Depth).
+- The paint controls are a second view of the Style FILL (`my_brush`), which `DrawBrush()` and the bucket
+  use: the combo shares `fill_type_combo`'s model, `RefreshStyleSwatch(true)` keeps both in step, and a
+  cancelled dialog puts the combo back.
+- The page must fit the Style column at its default width, vertical scroll bar included. So the two widest
+  cells (Eraser softness, pen check boxes) share a column, and the scroll area has size policy *Ignored*
+  and minimum width 162: it does not widen the column, and `BottomRowSplitter::resizeEvent()` does not
+  shrink the column below it.
+- `.QWidget { border: none; }` on the option grid cancels the window stylesheet's `* { border }` rule.
+
+Two window stylesheet margin traps:
+- `QFrame { margin-top: 6px }`: Qt counts it on every side of a scroll area (12 px unused), so
+  `#drawBrushTab { margin: 0px; }` cancels it.
+- `QLabel` had `margin: 0px -6px`, which cut the first letter of labels all over the window. It is now
+  `margin: 0px`. Keep the explicit 0: with no margin the text sits a few pixels lower.
 
 The bottom row (tools column | canvas | Style column | layers column) is one
 `QSplitter` built by `Widget::BuildResizableSidebars()`, with each side column inside
@@ -63,12 +88,29 @@ the window edge in 10 px steps, 1920 -> 1500 -> 1920: no drift.
 viewport still fits 130% of the frame's on-screen width afterwards. Height is not checked, since
 the column takes only width. The column never gets wider than the tab bar's `sizeHint()`. The fit
 runs on a resize and on a `LayoutRequest` to `toolsTabWidget`, which a tab insert or remove posts,
-so selecting another stick type triggers it. While a mouse button is held it waits, because the
-press that selects a stick is the one that changes the tabs, and widening then would slide the
-canvas under the drag it starts. It only grows: a shorter tab set doesn't shrink the column back,
+so selecting another stick type triggers it. It waits while `CanvasBusy()`: a mouse button is
+down (the press that selects a stick is the one that changes the tabs, and widening then would
+slide the canvas under the drag it starts), a stick is between its two clicks, or the animation is
+playing. It only grows: a shorter tab set doesn't shrink the column back,
 or the canvas would shift on every selection. Once the user drags that column's handle, it stops
 for good. Measured at 1900 px: the trapezoid tab set took the column from 201 to 370 px. At
 1350 px the canvas is under 130% and the column returns to scroll arrows.
+
+**The mode tools' buttons stand between the tools column and the canvas.** `Widget::mode_tools`
+(a `QStackedWidget`, `modeTools`) has two `ToolPalette` pages (`toolpalette.h`, a `QScrollArea`):
+`drawToolPalette` (freehand, page 0) and `vectorToolPalette` (page 1). The first row of the freehand
+palette is stroke Undo/Redo (`drawUndoBtn`, `drawRedoBtn`). Option rows, layer lists and
+the other controls stay in the tabs, so clicking a palette button brings up the tool's tab
+(`ShowToolOptions()`, which adds it if missing). Rows hold two buttons at the default width;
+dragging the palette's right edge gives more or one, and a short window gets a vertical scroll bar,
+whose room is always left out of the column count. The canvas's entry in the bottom row is a nested
+`QSplitter` (`canvasSplitter`: `mode_tools` | `viewFrame`) where only the canvas stretches, so
+dragging the tools column's edge carries the palette along at its own width.
+`BottomRowSplitter::SyncModeTools()` shows the palette of the SELECTED stick (`MyView::MorphStick()`
+or `VectorStick()`), none otherwise. It does not follow the tabs: `ChangeTool()` puts up the tab of
+the tool being left even without such a stick. It runs on the same timer as the fit (restarted also
+by `selectionChanged` and `UndoIndexChanged`) and waits on `CanvasBusy()` too, because showing or
+hiding the palette moves the canvas. `ToolPaletteFlowsItsButtonsAndScrolls` pins the palette.
 
 The .ui's icon buttons paint their 50 px PNGs through the stylesheet **`image:`** property,
 never `background-image:`. A background image is never scaled, so a button the layout
@@ -142,8 +184,8 @@ drawing and library tabs (389 px):
   now).
 
 The old 500 px minimum on `toolsTabWidget` sat below the image panel's 614 and clipped it.
-The draw-mode panel (499 px, built in code) is still the tallest page while a FREEHAND stick
-is selected.
+The draw-mode panel (built in code) was the tallest page while a FREEHAND stick is selected
+(499 px, measured before the brush controls moved to the Brush tab).
 
 What .ui options cannot do: Qt shares a shortage evenly at each layout level, so the Style
 column's nested groups end up with buttons of different sizes (25 to 50 px side by side at
@@ -549,12 +591,17 @@ and the combo entry: a text stick's "stroke" is its glyph fill, not a contour.
 
 `BrushPicker` (`brushpicker.h/cpp`) is the library grid — collection combo over the
 `Brushes` folder, thumbnails, import/refresh, the seven built-in round presets — lifted
-verbatim out of `Widget`'s constructor when the border needed the same thing. Draw mode
+verbatim out of `Widget`'s constructor when the border needed the same thing. The Brush tab
 keeps its own size/opacity/hardness/pressure controls (they write live drawing state a
-border has no equivalent of) and now embeds a `BrushPicker` for the library half;
+border has no equivalent of) and embeds a `BrushPicker` for the library half;
 `BrushStrokeDialog` (same file) embeds a second one plus the five stored numbers and a
 live preview painted with `StampAlongPath()` itself, so spacing and jitter cannot look
-one way in the dialog and another on the canvas. `Widget::ApplyStyleBrush()` clears
+one way in the dialog and another on the canvas. Import, Refresh, Save and Delete are one row
+of icon buttons (`NewIconButton()`, `toolpalette.h`). The collection combo does not size itself to the
+longest file name (its open list still shows full names). The four library buttons take their
+objectName from a constructor prefix (`drawBrushImportBtn`, `drawBrushRefreshBtn`,
+`drawBrushSaveBtn`, `drawBrushDeleteBtn` in the Brush tab, `borderBrush...` in the dialog); old
+samctl scripts using `BrushPicker[0]/QPushButton[i]` must use these names. `Widget::ApplyStyleBrush()` clears
 `my_stroke_brush.stamp` for any stroke kind other than `STYLE_BRUSH` — one border at a
 time, the same rule the fills follow, or the dabs would stay on top of the new pen and
 the pick would look as though it had done nothing.
@@ -567,7 +614,7 @@ outright when the last one goes, so the combo never keeps an empty entry. It is 
 our own rather than a write-back into the `.abr` because **an `.abr` carries a shape and no
 parameters** — which is the whole thing being saved — so `.abr`/built-in collections stay
 read-only and Save falls back to `My brushes.mbrush`. The picker holds no live parameters of
-its own (draw mode's spin boxes write `MyView`'s state, `BrushStrokeDialog`'s write a
+its own (the Brush tab's spin boxes write `MyView`'s state, `BrushStrokeDialog`'s write a
 `BrushStroke`), so it asks its host for them through `SetParamsProvider()`; a saved tip then
 re-emits them on selection exactly like a built-in preset does, which is why `BrushPreset`
 grew `angle`/`opacity_jitter` and became `qint32`-typed. Both buttons connect through

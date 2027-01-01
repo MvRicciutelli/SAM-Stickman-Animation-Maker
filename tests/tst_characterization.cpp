@@ -27,6 +27,7 @@
 #include "kritabundle.h"
 #include "contentseed.h"
 #include "controlserver.h"
+#include "toolpalette.h"
 #include <QInputDialog>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -4161,6 +4162,25 @@ private slots:
         view->SetTool(NOTOOL);
     }
 
+    // the placement offsets scale with the stick, also across the repeated calls of one drag
+    void ScaleKeepsDrawingOnItsTransformOrigin()
+    {
+        StickData d;
+        d.stick_type = StickData::FREEHAND;
+        d.my_line = QLineF(0, 0, 0, 100);
+        d.img_offset = QPointF(10, 20);
+        d.local_xf.offset = QPointF(4, 6);
+        d.global_xf.offset = QPointF(-8, 2);
+        StickGraphicsItem item(&d);
+        item.scale_buffer = 100;
+        item.width_buffer = d.pen.widthF();
+        item.Scale(3.0f);
+        item.Scale(2.0f);
+        QCOMPARE(d.img_offset, QPointF(20, 40));
+        QCOMPARE(d.local_xf.offset, QPointF(8, 12));
+        QCOMPARE(d.global_xf.offset, QPointF(-16, 4));
+    }
+
     // multi-selection plumbing: selection set + center handle, global color change on
     // every selected figure without breaking the selection, and undo restoring both
     // the model AND the selection (tracked as row indices inside FrameUndoCommand)
@@ -7266,6 +7286,116 @@ private slots:
         view->SetTool(NOTOOL);
     }
 
+    // Ctrl+drag with a brush tool changes the brush size (right bigger, left smaller, 1..500) and
+    // paints nothing; the silhouette shows during the drag only, inside OverlayBounds().
+    void CtrlDragInDrawModeResizesTheBrush()
+    {
+        AddFrame();
+        view->resize(800, 600);
+        StickData *stick = DrawStick(QPointF(100, 100), QPointF(200, 100));
+        view->EnterDrawMode(stick, false);
+        struct Restore {
+            MyView *v; int size; QTransform xf;
+            ~Restore(){ v->ExitDrawMode(); v->SetTool(NOTOOL); v->setTransform(xf); v->draw_brush_size = size; }
+        } restore{view, view->draw_brush_size, view->transform()};
+        QWidget *port = view->viewport();
+        const QPoint c = port->rect().center();
+        auto move = [&](int dx, Qt::KeyboardModifiers mods){
+            QMouseEvent e(QEvent::MouseMove, QPointF(c + QPoint(dx, 0)), port->mapToGlobal(QPointF(c + QPoint(dx, 0))),
+                          Qt::NoButton, Qt::LeftButton, mods);
+            QApplication::sendEvent(port, &e);
+        };
+        view->setTransform(QTransform());
+        view->draw_brush_size = 40;
+        view->draw_canvas->fill(Qt::transparent);
+        QSignalSpy resized(view, &MyView::BrushAdjusted);
+        for(int tool : { int(MyView::DT_BRUSH), int(MyView::DT_ERASER), int(MyView::DT_MAGNET) }){
+            view->SetDrawTool(tool);
+            view->draw_brush_size = 40;
+            const QImage idle = port->grab().toImage();
+            QTest::mousePress(port, Qt::LeftButton, Qt::ControlModifier, c);
+            move(30, Qt::ControlModifier);
+            QCOMPARE(view->draw_brush_size, 70);
+            const QImage shown = port->grab().toImage();
+            const QRect bounds = view->mapFromScene(view->OverlayBounds()).boundingRect().adjusted(-2, -2, 2, 2);
+            int changed = 0, outside = 0;
+            for(int y = 0; y < shown.height(); y++)
+                for(int x = 0; x < shown.width(); x++)
+                    if(shown.pixel(x, y) != idle.pixel(x, y)){
+                        changed++;
+                        outside += !bounds.contains(x, y);
+                    }
+            QVERIFY2(changed > 500, "no silhouette during the drag");
+            for(int dx = -25; dx <= 25; dx++) // the outline is the tip's edge only, its inside stays clear
+                QVERIFY2(qGray(shown.pixel(c + QPoint(dx, 0))) > 60, "outline drawn inside the tip");
+            QCOMPARE(outside, 0);
+            move(-15, Qt::NoModifier); // Ctrl let go first: still the same gesture
+            QCOMPARE(view->draw_brush_size, 25);
+            move(-300, Qt::ControlModifier);
+            QCOMPARE(view->draw_brush_size, 1);
+            move(5000, Qt::ControlModifier);
+            QCOMPARE(view->draw_brush_size, 500);
+            QTest::mouseRelease(port, Qt::LeftButton, Qt::ControlModifier, c);
+            QCOMPARE(port->grab().toImage(), idle); // the silhouette is gone
+        }
+        QCOMPARE(resized.count(), 12);
+        QCOMPARE(OpaqueBounds(*view->draw_canvas), QRect()); // nothing painted
+        // zoomed in, a drag counts in scene units
+        view->SetDrawTool(MyView::DT_BRUSH);
+        view->draw_brush_size = 40;
+        view->setTransform(QTransform::fromScale(2, 2));
+        QTest::mousePress(port, Qt::LeftButton, Qt::ControlModifier, c);
+        move(30, Qt::ControlModifier);
+        QTest::mouseRelease(port, Qt::LeftButton, Qt::ControlModifier, c);
+        QCOMPARE(view->draw_brush_size, 55);
+        // without Ctrl the same press paints
+        QTest::mouseClick(port, Qt::LeftButton, Qt::NoModifier, c);
+        QVERIFY(!OpaqueBounds(*view->draw_canvas).isEmpty());
+    }
+
+    // Alt+drag with a brush tool changes the brush opacity (1% per screen pixel, 0..100) and paints
+    // nothing; the silhouette's tint fades with it.
+    void AltDragInDrawModeChangesTheBrushOpacity()
+    {
+        AddFrame();
+        view->resize(800, 600);
+        StickData *stick = DrawStick(QPointF(100, 100), QPointF(200, 100));
+        view->EnterDrawMode(stick, false);
+        struct Restore {
+            MyView *v; int size, opacity; bool pressure; QTransform xf;
+            ~Restore(){ v->ExitDrawMode(); v->SetTool(NOTOOL); v->setTransform(xf); v->draw_brush_size = size;
+                        v->draw_brush_opacity = opacity; v->draw_pressure_opacity = pressure; }
+        } restore{view, view->draw_brush_size, view->draw_brush_opacity, view->draw_pressure_opacity, view->transform()};
+        QWidget *port = view->viewport();
+        const QPoint c = port->rect().center();
+        auto move = [&](int dx){
+            QMouseEvent e(QEvent::MouseMove, QPointF(c + QPoint(dx, 0)), port->mapToGlobal(QPointF(c + QPoint(dx, 0))),
+                          Qt::NoButton, Qt::LeftButton, Qt::AltModifier);
+            QApplication::sendEvent(port, &e);
+            return qRed(port->grab().toImage().pixel(c)); // the tint is blue: the red fades as it gets opaque
+        };
+        view->setTransform(QTransform::fromScale(2, 2)); // the zoom does not change the step
+        view->draw_brush_size = 40;
+        view->draw_brush_opacity = 50;
+        view->draw_pressure_opacity = false;
+        view->draw_canvas->fill(Qt::transparent);
+        const QImage idle = port->grab().toImage();
+        QTest::mousePress(port, Qt::LeftButton, Qt::AltModifier, c);
+        const int more = move(30);
+        QCOMPARE(view->draw_brush_opacity, 80);
+        const int less = move(-30);
+        QCOMPARE(view->draw_brush_opacity, 20);
+        QVERIFY2(less > more + 50, qPrintable(QString("tint red %1 at 80%, %2 at 20%").arg(more).arg(less)));
+        move(-300);
+        QCOMPARE(view->draw_brush_opacity, 0);
+        move(300);
+        QCOMPARE(view->draw_brush_opacity, 100);
+        QTest::mouseRelease(port, Qt::LeftButton, Qt::AltModifier, c);
+        QCOMPARE(view->draw_brush_size, 40);
+        QCOMPARE(port->grab().toImage(), idle);
+        QCOMPARE(OpaqueBounds(*view->draw_canvas), QRect());
+    }
+
     // Colorize: a tile pixel's darkness becomes the tint and its lightness stays white, alpha kept,
     // so a black-on-transparent screentone becomes a coloured one.
     void ColorizeTileTintsDarkPixelsAndKeepsAlpha()
@@ -8094,6 +8224,10 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         BrushPicker picker(dir.path());
+        QAbstractButton *save = picker.findChild<QAbstractButton*>("drawBrushSaveBtn");
+        QAbstractButton *remove = picker.findChild<QAbstractButton*>("drawBrushDeleteBtn");
+        QVERIFY(save && remove);
+        QVERIFY(!save->isEnabled() && !remove->isEnabled()); // no parameters yet, built-in collection
 
         BrushPreset dialled;
         dialled.size = 33;
@@ -8107,7 +8241,9 @@ private slots:
         BrushPreset seen;
         QObject::connect(&picker, &BrushPicker::presetChosen, &picker,
                          [&seen](const BrushPreset &p){ seen = p; });
+        QVERIFY(save->isEnabled());
         picker.SaveBrush(QStringLiteral("Test tip"));
+        QVERIFY(remove->isEnabled()); // the user's own collection is showing
 
         const QString file = dir.path() + "/My brushes.mbrush";
         QVERIFY(QFile::exists(file));
@@ -14212,6 +14348,43 @@ private slots:
             QVERIFY(s->view != nullptr);
             QCOMPARE(s->view->scene(), scene);
         }
+    }
+
+    // The mode tools' palette (toolpalette.h): rows of two at its default width, more or fewer when it
+    // is resized, always in the order the tools were added, and a scroll bar only when they don't fit.
+    void ToolPaletteFlowsItsButtonsAndScrolls()
+    {
+        QWidget host; // a window of its own could not be this narrow (the system's minimum)
+        host.resize(400, 600);
+        ToolPalette palette("testToolPalette");
+        palette.setParent(&host);
+        QList<QWidget *> buttons;
+        for (int i = 0; i < 19; i++) { // the freehand palette's count
+            QWidget *button = new QWidget;
+            button->setFixedSize(ToolPalette::BUTTON, ToolPalette::BUTTON);
+            palette.AddTool(button);
+            buttons << button;
+        }
+        const int step = ToolPalette::BUTTON + 1;
+        auto check_rows = [&](int columns) {
+            QCoreApplication::processEvents();
+            for (int i = 0; i < buttons.size(); i++)
+                QCOMPARE(buttons[i]->pos(), QPoint((i % columns) * step, (i / columns) * step));
+        };
+        palette.resize(palette.sizeHint().width(), 10 * step);
+        host.show();
+        check_rows(2);
+        QVERIFY(!palette.verticalScrollBar()->isVisible());
+        palette.resize(palette.width(), 3 * step); // too short: scrolls, still two a row
+        check_rows(2);
+        QVERIFY(palette.verticalScrollBar()->isVisible());
+        palette.resize(palette.WidthFor(4), 3 * step);
+        check_rows(4);
+        palette.resize(palette.WidthFor(2) - 1, 3 * step);
+        check_rows(1);
+        palette.resize(palette.WidthFor(2), 10 * step); // back: the emptied rows leave no gap behind
+        check_rows(2);
+        QVERIFY(!palette.verticalScrollBar()->isVisible());
     }
 };
 

@@ -569,6 +569,14 @@ void MyView::mousePressEvent(QMouseEvent *event)
                 MagicWandSelect(coord, event->modifiers()); // one click, like the bucket
             } else if(draw_shaping){
                 if(viewport()) viewport()->update(); // the preview is drawn in drawForeground()
+            } else if(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier)){
+                // Ctrl+drag: the brush size, Alt+drag: its opacity; no stroke
+                draw_adjusting = event->modifiers() & Qt::ControlModifier ? ADJUST_SIZE : ADJUST_OPACITY;
+                draw_adjust_press_x = event->pos().x();
+                draw_adjust_start = draw_adjusting == ADJUST_SIZE ? draw_brush_size : draw_brush_opacity;
+                if(draw_pressure_val != 1.0)
+                    draw_pressure_val = 0.5; // a pen: show what a normal press paints
+                UpdateOverlay();
             } else {
                 draw_stroking = true;
                 draw_last_pos = coord;
@@ -1384,7 +1392,7 @@ void MyView::keyReleaseEvent(QKeyEvent *event)
  */
 void MyView::tabletEvent(QTabletEvent *event)
 {
-    if(draw_mode)
+    if(draw_mode && !draw_adjusting)
         draw_pressure_val = qBound(0.0, event->pressure(), 1.0);
     event->ignore(); // deliberately not accepted: Qt synthesizes the QMouseEvent that draws
 }
@@ -1614,8 +1622,8 @@ void MyView::DrawCmd(QPointF* point, int mode)
 //              by MyView::Undo()/Redo() while draw_mode is on — it NEVER touches the frame
 //              undo_stack (one frame-undo entry, taken at EnterDrawMode(), reverts the session).
 // Beneficiaries: the Freehand toolbar button (widget.cpp on_drawFreehandBtn_clicked) and the draw-mode
-//              panel (widget.cpp advanced_draw_tab: brush/eraser/size/opacity/colour/pressure,
-//              plus the pixel-selection tools documented in the next section).
+//              controls (widget.cpp: the tool palette with the pixel-selection tools documented in
+//              the next section, advanced_draw_tab's layers, BuildBrushTab()'s size/opacity/colour/pressure).
 //
 // ponytail: 1px == 1 scene unit (draw_px_scale stick units) unless a global transform rotates,
 // shears or scales non-uniformly: then a pixel is only roughly 1 scene unit; screen-DPI-independent,
@@ -1666,7 +1674,7 @@ double MyView::PressureFactor() const
 
 /// @details The loose draw_brush_* fields as the one struct that describes a brush, so draw mode
 /// and a stick's brush BORDER stamp through the same BrushDab(). They stay loose fields because
-/// each is wired to its own control in the draw-mode panel; this is the assembly point.
+/// each is wired to its own control in the Brush tab; this is the assembly point.
 BrushStroke MyView::DrawBrush() const
 {
     BrushStroke brush;
@@ -2882,6 +2890,7 @@ void MyView::ExitDrawMode()
     draw_target = nullptr;
     draw_canvas = nullptr;
     draw_stroking = false;
+    draw_adjusting = ADJUST_NONE;
     draw_magnet_source = QImage();
     draw_tone_source = QImage();
     draw_tone_mask = QImage();
@@ -4527,8 +4536,8 @@ void MyView::UpdateIkOverlay()
     UpdateOverlay();
 }
 
-/// @details Mirrors what drawForeground() paints outside draw mode, piece by piece; the draw-mode
-/// overlays are left out because their callers repaint the whole viewport.
+/// @details Mirrors what drawForeground() paints outside draw mode, piece by piece; of the draw-mode
+/// overlays only the brush silhouette is here, the callers of the others repaint the whole viewport.
 QRectF MyView::OverlayBounds() const
 {
     QPolygonF points;
@@ -4554,6 +4563,12 @@ QRectF MyView::OverlayBounds() const
     for(bool for_fill : { true, false })
         if(TextureArrowPoints(for_fill, &a, &b))
             points << a << b;
+    if(draw_mode && draw_adjusting){
+        // 0.75 of the diameter: half the diagonal of the dab's square, whatever its angle
+        const double r = draw_brush_size * (draw_pressure_size ? PressureFactor() : 1.0) * 0.75 + 1;
+        const QPointF c = draw_disp_inv.map(starting_coord);
+        points << draw_disp.map(QPolygonF(QRectF(c - QPointF(r, r), c + QPointF(r, r))));
+    }
     if(points.isEmpty())
         return QRectF();
     const double m = handle_size * 1.5; // the IK cross is handle_size * 1.1 in scene units
@@ -4626,6 +4641,34 @@ void MyView::drawForeground(QPainter *painter, const QRectF &rect)
             painter->drawEllipse(box);
         else
             painter->drawRect(box);
+        painter->restore();
+    }
+
+    // --- draw mode's brush size (Ctrl) or opacity (Alt) being dragged: the tip as it would be stamped at the press ---
+    if(draw_mode && draw_adjusting){
+        BrushStroke tip = DrawBrush();
+        tip.color = QColor(0, 120, 255);
+        tip.size_jitter = tip.angle_jitter = 0;
+        qreal dab_opacity = 1.0;
+        const QImage dab = BrushDab(tip, draw_pressure_size ? PressureFactor() : 1.0,
+                                    draw_pressure_opacity ? PressureFactor() : 1.0, &dab_opacity);
+        const QPointF top_left = draw_disp_inv.map(starting_coord) - QPointF(dab.width()/2.0, dab.height()/2.0);
+        painter->save();
+        painter->setTransform(QTransform::fromTranslate(top_left.x(), top_left.y()) * draw_disp, true);
+        painter->setRenderHint(QPainter::SmoothPixmapTransform);
+        painter->setOpacity(draw_adjusting == ADJUST_OPACITY ? dab_opacity : 0.5);
+        painter->drawImage(0, 0, dab);
+        // the tip's edge pixels (those with a neighbour outside it), black in a white rim: readable over any drawing
+        painter->setOpacity(1.0);
+        const QRegion shape(QBitmap::fromImage(dab.createAlphaMask()));
+        const QRegion edge = shape - (shape.translated(1, 0) & shape.translated(-1, 0)
+                                      & shape.translated(0, 1) & shape.translated(0, -1));
+        for(QPen pen : { QPen(Qt::white, 3), QPen(Qt::black, 1) }){
+            pen.setCosmetic(true);
+            painter->setPen(pen);
+            painter->setBrush(pen.color());
+            painter->drawRects(edge.begin(), edge.rectCount());
+        }
         painter->restore();
     }
 
@@ -6138,6 +6181,11 @@ void MyView::mouseReleaseEvent(QMouseEvent *event)
             draw_shaping = false;
             StrokeDrawShape(QRectF(starting_coord, coord).normalized(), draw_tool == DT_ELLIPSE);
             if(viewport()) viewport()->update(); // the preview goes
+        } else if(event->button()==Qt::LeftButton && draw_adjusting){
+            is_pressed = false;
+            draw_adjusting = ADJUST_NONE;
+            draw_pressure_val = 1.0; // as at the end of a stroke
+            UpdateOverlay(); // the silhouette goes
         } else if(event->button()==Qt::LeftButton && draw_stroking){
             is_pressed = false;
             draw_stroking = false;
@@ -6257,6 +6305,16 @@ void MyView::mouseMoveEvent(QMouseEvent *event)
                 DrawSelMove(coord);
         } else if(draw_shaping && (event->buttons() & Qt::LeftButton)){
             if(viewport()) viewport()->update(); // the preview follows coord
+        } else if(draw_adjusting && (event->buttons() & Qt::LeftButton)){
+            // right = more, left = less: one size unit per scene unit, 1% of opacity per screen pixel
+            const int dx = event->pos().x() - draw_adjust_press_x;
+            if(draw_adjusting == ADJUST_SIZE){
+                const double zoom = std::hypot(transform().m11(), transform().m12());
+                draw_brush_size = qBound(1, draw_adjust_start + qRound(dx / zoom), 500);
+            } else
+                draw_brush_opacity = qBound(0, draw_adjust_start + dx, 100);
+            emit BrushAdjusted();
+            UpdateOverlay();
         } else if(draw_stroking && (event->buttons() & Qt::LeftButton)){
             if(draw_tool == DT_MAGNET)
                 MagnetDrag(coord);

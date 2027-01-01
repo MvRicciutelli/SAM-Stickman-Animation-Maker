@@ -212,6 +212,10 @@ void Widget::on_someBtn_clicked(){
   `StrokeWithBrush()`; the onion render goes through it too. Colour, size and opacity come from the pen.
 - Icon buttons paint through the stylesheet `image:` property, never `background-image:`. Sidebar and
   shrink behaviour is set in `widget.ui` plus `BottomRowSplitter`; read the doc before changing sizes.
+- Mode tool palettes (same doc) follow the selected stick through `SyncModeTools()`: never show/hide them from an event
+  handler (it moves the canvas under a drag). A new mode tool goes through `AddToolButton()`/`AddToolWithOptions()`.
+- The Brush tab is shown only through `ShowBrushTab()`, its paint controls mirror the fill via
+  `RefreshStyleSwatch(true)`, and its page must stay within 156 px of minimum width.
 
 **Layer options (opacity, shadows, glow, outline, colorize, blur, pixelate)** (`docs/ARCH_LAYER_OPTIONS.md`)
 - Options live per figure per frame in the `StickFigureData` v2 trailer; `StickFigure::version` must default to `CURRENT_VERSION` or a save drops them.

@@ -317,7 +317,7 @@ QSlider::sub-page:vertical, QSlider::add-page:horizontal {
 
 QLabel {
 	border: none;
-	margin: 0px -6px 0px -6px;
+	margin: 0px;
 }
 
 QProgressBar {

@@ -11,7 +11,11 @@ namespace Ui { class Widget; }
 QT_END_NAMESPACE
 
 class QCheckBox;
+class QComboBox;
 class QTabBar;
+class QTabWidget;
+class QToolButton;
+class QStackedWidget;
 class GradientDialog; // gradientdialog.h — opened by ChooseStyle() for the two gradient kinds
 class PatternLibrary; // patternlibrary.h — the floating .pat picker, likewise
 class TextureOptionsDialog; // textureoptionsdialog.h — the image fill's numeric options, likewise
@@ -446,17 +450,36 @@ private:
     /**
      * @brief Re-parents the Style column into a two-tab widget ("Paint" = Fill + Border +
      *        the "Display options" group of texture check boxes, "Depth" = the Depth group).
+     *        BuildBrushTab() adds the third.
      *
      * Must run after BuildStyleCombos(), which creates the four check boxes it groups.
      */
     void BuildStyleTabs();
 
     /**
-     * @brief Builds advanced_vector_tab, the VECTOR panel: the pen/lasso/fill/border tools, the
-     *        shape layer list (visibility, rename, thumbnail) and its Up/Down/Delete/Copy/Paste
-     *        buttons, and assigns refresh_vector_panel.
+     * @brief Builds the "Brush" tab of the Style column: the paint selector, the freehand brush's
+     *        options and the brush library.
+     *
+     * Must run after BuildStyleTabs(), which creates the tab widget. ShowBrushTab() shows it.
+     */
+    void BuildBrushTab();
+    /// @brief Shows the "Brush" tab and makes it current (a freehand stick is selected), or hides it.
+    void ShowBrushTab(bool shown);
+    QTabWidget *style_tabs = nullptr;       ///< the Style column's tabs: Paint, Depth, Brush
+    QWidget *brush_tab = nullptr;           ///< the Brush page of style_tabs
+    int tab_before_brush = 0;               ///< the tab to go back to when the current Brush tab is hidden
+    QComboBox *brush_type_combo = nullptr;  ///< the Brush tab's copy of fill_type_combo
+    QToolButton *brush_color_btn = nullptr; ///< the Brush tab's copy of the fill swatch
+
+    /**
+     * @brief Builds advanced_vector_tab, the VECTOR panel, and its palette in mode_tools: the
+     *        pen/lasso/fill/border tools, the shape layer list (visibility, rename, thumbnail) and
+     *        its Up/Down/Delete/Copy/Paste buttons, and assigns refresh_vector_panel.
      */
     void BuildVectorPanel();
+    /// @brief The tool palettes between the tools column and the canvas, one page per drawing mode
+    ///        (freehand, vector); shown only while a stick of such a type is selected.
+    QStackedWidget *mode_tools = nullptr;
 
     /// @brief The parameter set the "Stick Transform" tab edits on @p cs: local_xf or global_xf.
     StickXf &EditedXf(StickData *cs) const;

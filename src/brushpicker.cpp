@@ -1,5 +1,6 @@
 #include "brushpicker.h"
 #include "kritabundle.h"
+#include "toolpalette.h"     // NewIconButton()
 #include <myview.h>          // MakeRoundBrush(): il generatore della punta tonda integrata
 #include <QColorDialog>
 #include <QComboBox>
@@ -136,7 +137,7 @@ int ImportKritaBundle(const QString &bundle_path, const QString &mbrush_path, in
     return tips.size();
 }
 
-BrushPicker::BrushPicker(const QString &brushes_path, QWidget *parent)
+BrushPicker::BrushPicker(const QString &brushes_path, QWidget *parent, const QString &name)
     : QWidget(parent), brushes_path(brushes_path)
 {
     QVBoxLayout *col = new QVBoxLayout(this);
@@ -148,6 +149,8 @@ BrushPicker::BrushPicker(const QString &brushes_path, QWidget *parent)
     folder_row->addWidget(new QLabel(tr("Collection"), this));
     folder_combo = new QComboBox(this);
     folder_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    folder_combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    folder_combo->setMinimumContentsLength(5); // or the longest file name sets the panel's width
     folder_row->addWidget(folder_combo, 1);
     col->addLayout(folder_row);
 
@@ -180,29 +183,34 @@ BrushPicker::BrushPicker(const QString &brushes_path, QWidget *parent)
         emit presetChosen(saved.value<BrushPreset>()); // punta salvata: torna com'era stata regolata
     });
 
-    // import (.abr copiati nella cartella) + refresh, nel pannello inferiore dello splitter;
-    // salva/elimina su una riga a parte, quattro bottoni in fila non ci stanno nel pannello
-    QHBoxLayout *btn_row = new QHBoxLayout();
-    QPushButton *import_btn = new QPushButton(tr("Import brush"), this);
-    QPushButton *refresh_btn = new QPushButton(tr("Refresh"), this);
-    btn_row->addWidget(import_btn);
-    btn_row->addWidget(refresh_btn);
-    QHBoxLayout *edit_row = new QHBoxLayout();
-    save_btn = new QPushButton(tr("Save brush"), this);
-    save_btn->setToolTip(tr("Store the selected tip with the parameters as they are now, in your "
-                            "own brush collection."));
-    save_btn->setEnabled(false);   // finché nessuno fornisce i parametri non c'è nulla da salvare
-    delete_btn = new QPushButton(tr("Delete brush"), this);
-    delete_btn->setToolTip(tr("Remove the selected brush. Only your own saved collections can be "
-                              "edited; an imported .abr pack cannot."));
-    edit_row->addWidget(save_btn);
-    edit_row->addWidget(delete_btn);
+    // import (.abr files copied into the folder), refresh, save and delete, below the splitter's handle
+    auto icon_button = [this, &name](const char *icon, const QString &text, const QString &suffix, const QString &tip){
+        QToolButton *b = NewIconButton(this, QIcon(icon), text, tip);
+        b->setObjectName(name + suffix);
+        return b;
+    };
+    QToolButton *import_btn = icon_button(":/resources/36_brush_import_00001.png", tr("Import brush"), "ImportBtn",
+        tr("Import brush: add Photoshop .abr files or Krita .bundle files to the library"));
+    QToolButton *refresh_btn = icon_button(":/resources/36_brush_refresh_00001.png", tr("Refresh"), "RefreshBtn",
+        tr("Refresh: look again for brush files in the Brushes folder"));
+    save_btn = icon_button(":/resources/36_brush_save_00001.png", tr("Save brush"), "SaveBtn",
+        tr("Save brush: store the selected tip with the parameters as they are now, in your "
+           "own brush collection."));
+    save_btn->setEnabled(false);   // nothing to save until someone supplies the parameters
+    delete_btn = icon_button(":/resources/36_brush_delete_00001.png", tr("Delete brush"), "DeleteBtn",
+        tr("Delete brush: remove the selected brush. Only your own saved collections can be "
+           "edited; an imported .abr pack cannot."));
+    QHBoxLayout *button_row = new QHBoxLayout();
+    button_row->setSpacing(1);
+    for(QToolButton *b : { import_btn, refresh_btn, save_btn, delete_btn })
+        button_row->addWidget(b);
+    button_row->addStretch();
     // lambda e non puntatore a metodo: clicked(bool) si aggancerebbe a DeleteBrush(bool confirm)
     // passandogli il "checked" del bottone, cioè saltando la conferma
-    connect(save_btn, &QPushButton::clicked, this, [this]{ SaveBrush(); });
-    connect(delete_btn, &QPushButton::clicked, this, [this]{ DeleteBrush(); });
-    connect(import_btn, &QPushButton::clicked, this, &BrushPicker::Import);
-    connect(refresh_btn, &QPushButton::clicked, this, [this]{
+    connect(save_btn, &QToolButton::clicked, this, [this]{ SaveBrush(); });
+    connect(delete_btn, &QToolButton::clicked, this, [this]{ DeleteBrush(); });
+    connect(import_btn, &QToolButton::clicked, this, &BrushPicker::Import);
+    connect(refresh_btn, &QToolButton::clicked, this, [this]{
         Rescan();
         Populate(folder_combo->currentData().toString());
     });
@@ -216,8 +224,7 @@ BrushPicker::BrushPicker(const QString &brushes_path, QWidget *parent)
     QWidget *below = new QWidget(this);
     QVBoxLayout *below_col = new QVBoxLayout(below);
     below_col->setContentsMargins(0, 0, 0, 0);
-    below_col->addLayout(btn_row);
-    below_col->addLayout(edit_row);
+    below_col->addLayout(button_row);
     split->addWidget(below);
     split->setStretchFactor(0, 1);
     split->setStretchFactor(1, 0);
@@ -297,6 +304,9 @@ void BrushPicker::Rescan()
     int idx = folder_combo->findData(prev);
     folder_combo->setCurrentIndex(idx >= 0 ? idx : 0);
     folder_combo->blockSignals(false);
+    // the open list shows the names in full, however narrow the combo is
+    folder_combo->view()->setMinimumWidth(folder_combo->view()->sizeHintForColumn(0)
+                                          + style()->pixelMetric(QStyle::PM_ScrollBarExtent));
 }
 
 /// @details Importing means copying into the folder, the same rule the pattern library follows.
@@ -452,7 +462,7 @@ BrushStrokeDialog::BrushStrokeDialog(const QString &brushes_path, QWidget *paren
     setWindowTitle(tr("Brush border"));
     QVBoxLayout *col = new QVBoxLayout(this);
 
-    picker = new BrushPicker(brushes_path, this);
+    picker = new BrushPicker(brushes_path, this, "borderBrush");
     col->addWidget(picker, 1);
     connect(picker, &BrushPicker::brushChosen, this, [this](const QImage &stamp){
         brush.stamp = stamp;

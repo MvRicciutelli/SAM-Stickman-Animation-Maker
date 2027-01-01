@@ -50,7 +50,7 @@ extern AdvancedTab* advanced_rect_tab;
 extern QTabWidget* my_tab_widget;
 extern QWidget * advanced_img_tab;      ///< IMAGE panel: the image variants list and its swap/add/remove buttons
 extern QWidget * advanced_transform_tab; ///< "Stick Transform" panel (every type): offset, scale and rotation sliders, built in Widget's ctor
-extern QWidget * advanced_draw_tab;     ///< freehand draw-mode panel (brush/eraser/size/opacity/color), built in Widget's ctor
+extern QWidget * advanced_draw_tab;     ///< freehand draw-mode panel (layers, tool options), built in Widget's ctor
 extern QWidget * advanced_vertex_tab;   ///< POLYGON/MULTILINE vertex panel (built in Widget's ctor)
 extern QWidget * advanced_text_tab;     ///< TEXT panel: content, font, justification, size, line spacing, word wrap (built in Widget's ctor)
 /**

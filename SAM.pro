@@ -114,6 +114,7 @@ HEADERS += \
     src/stkformat.h \
     src/style.h \
     src/textureoptionsdialog.h \
+    src/toolpalette.h \
     src/updatecheck.h \
     src/uiItems.h \
     src/variations.h \

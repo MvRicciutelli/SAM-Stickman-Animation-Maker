@@ -358,6 +358,13 @@
         <file>resources/unfreeze_stick_1_00002.png</file>
         <file>resources/unfreeze_stick_1_00003.png</file>
         <file>resources/36_pin_add_00001.png</file>
+        <file>resources/36_flip_h_00001.png</file>
+        <file>resources/36_flip_v_00001.png</file>
+        <file>resources/36_depth_reset_00001.png</file>
+        <file>resources/36_brush_import_00001.png</file>
+        <file>resources/36_brush_refresh_00001.png</file>
+        <file>resources/36_brush_save_00001.png</file>
+        <file>resources/36_brush_delete_00001.png</file>
         <file>resources/36_pin_displace_00001.png</file>
         <file>resources/36_pin_transform_00001.png</file>
     </qresource>

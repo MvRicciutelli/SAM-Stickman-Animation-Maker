@@ -179,6 +179,18 @@ the active one shows the mask as of the last undo step until the stroke ends; th
 `Frame::Refresh()` in draw mode, so a new depth item tying another stick's depth stacks last until the
 next frame refresh.
 
+**Brush size by Ctrl+drag, opacity by Alt+drag.** With a stroke tool, a Ctrl or Alt press starts a
+`draw_adjusting` drag (`BrushAdjust`) instead of a stroke: the horizontal drag changes `draw_brush_size` (1..500,
+in scene units) or `draw_brush_opacity` (0..100, 1% per screen pixel) until the button is released, even if the key
+goes up first. `BrushAdjusted` refreshes the Brush tab. `drawForeground()` paints the silhouette at the press
+point with the real `BrushDab()` (pressure factors included, jitters off; its tint has the dab's opacity during an
+Alt drag), and its area is in `OverlayBounds()`. `tabletEvent()` leaves `draw_pressure_val` alone meanwhile, so a
+pen shows what a normal press paints.
+
+**B and E** (brush, eraser) are window `QShortcut`s in `widget.cpp`. They emit the tool group's `idClicked`, so they
+do all a click on the button does (draw mode included), but only with a freehand selected, and not during a drag or
+playback. Emitting the signal instead of calling `click()` keeps a samctl recording to the one `key` line.
+
 ### Smudge, blur, burn, dodge, sponge and magnet
 
 `DT_SMUDGE`, `DT_BLUR`, `DT_BURN`, `DT_DODGE`, `DT_SPONGE`, `DT_MAGNET` (appended after `DT_WAND`; buttons
@@ -254,7 +266,7 @@ leaves the canvas identical).
 
 ### Pattern mode (brush and bucket)
 
-The Style column's Fill type combo (`fill_type_combo`) picks it: a `Qt::TexturePattern` brush ("Pattern" from
+The Style column's Fill type combo (`fill_type_combo`, mirrored in the Brush tab) picks it: a `Qt::TexturePattern` brush ("Pattern" from
 `PatternLibrary`, or "Image") makes the brush dab a stencil and the pixels come from the texture; "Color"
 paints one colour as before. A gradient still tints with its first stop (`FillColor()`). Eraser, smudge, blur,
 burn, dodge, sponge and magnet ignore the pattern. `Animation::UpdateSliders()` and `MyView::EnterDrawMode()` enable the combo for
@@ -275,14 +287,17 @@ stencil source.
 
 ### Panel
 
-The wand, smudge, blur, magnet, burn, dodge and sponge buttons and option rows are created at the END of the tab through the
+The tool buttons are in the freehand palette beside the canvas, not in the tab; the brush settings and
+brush library are in the Style column's Brush tab (`ARCH_STYLE_PAINT.md`).
+The wand, smudge, blur, magnet, burn, dodge and sponge buttons and option rows are created LAST through the
 shared `add_tool` lambda (`AddOptionSpin()` for spin boxes, `AddOptionCombo()` for mode combos,
 `NewToolButton()` for buttons; `AddOptionSpin()` and `NewToolButton()` are also used by the vector panel),
 so samctl `Class[i]` addresses of older unnamed widgets do not shift.
 
 `LayerPanelOps<Layer>` and `BuildLayerSection<Layer>()` (anonymous namespace, `widget.cpp`) build the
-layer section: the list (top first, row `r` = layer `count-1-r`), New (freehand only), Up / Down /
-Delete / Copy / Paste / Flip H / Flip V, the Mask combo plus Invert, and the depth controls. The layer
+layer section: the list (top first, row `r` = layer `count-1-r`), one row of small icon buttons (New
+(freehand only), Delete, Up, Down, Copy, Paste, Flip H, Flip V), the Mask combo plus Invert, and the depth
+controls ("Set depth" and "Reset depths" are icons at the end of the slider row). The layer
 thumbnail (`FreehandLayerIcon(const StickData*, int)`, `widget.cpp`) draws the layer at its origin on a
 grid-shaped thumbnail. BOTH
 `Widget::BuildVectorPanel()` and the draw panel use it, so a panel fix goes there once.

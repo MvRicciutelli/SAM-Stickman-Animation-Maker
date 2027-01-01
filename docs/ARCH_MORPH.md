@@ -206,7 +206,8 @@ the deferred `StoreUndo()`, `PolyPickRadius()`.
 
 ### Panel (`widget.cpp`, draw panel)
 
-Buttons `drawMorphAddBtn`, `drawMorphMoveBtn`, `drawMorphEditBtn` (cells 16-18), created last so samctl `Class[i]`
+Buttons `drawMorphAddBtn`, `drawMorphMoveBtn`, `drawMorphEditBtn` (last in the freehand palette beside the canvas,
+`ARCH_STYLE_PAINT.md`; the option rows are in the draw panel), created last so samctl `Class[i]`
 addresses do not shift (`AddToolButton()` was split out of `AddToolWithOptions()`). Ids `MORPH_TOOL_ID (100) +
 VT_MORPH_*` in the draw tool group; a morph click ends draw mode, then `SetVectorTool()`. One option row
 `drawMorphAddOptions` with `drawMorphWeight` (0..100 %) and `drawMorphSize` (1..2000 px), shown while any morph tool

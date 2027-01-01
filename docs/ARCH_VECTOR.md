@@ -362,11 +362,12 @@ VECTOR (`TextureArrowPoints`, `UpdateStyleControls`): v1 scope.
 `Widget::BuildVectorPanel()` builds the code-built `advanced_vector_tab` ("Vector
 Shapes", inserted by `Animation::UpdateTab`). Its layer section (list, buttons, mask row, depth
 controls) is `BuildLayerSection<Layer>()` in `widget.cpp`, shared with the freehand draw panel;
-the description below applies to both. Tool buttons in a NON-exclusive
+the description below applies to both. The tool buttons are not in the tab but in
+`vectorToolPalette` beside the canvas (`ARCH_STYLE_PAINT.md`), in a NON-exclusive
 `QButtonGroup` (so "no tool" is possible, synced by `VectorToolChanged`), and a
 layer `QListWidget` listing the TOP shape first (row `r` = shape `count-1-r`)
 with a check box for visibility, an editable name, a 32px thumbnail
-(`VectorShapeIcon`, plain `QPainter`) and Up/Down/Delete/Copy/Paste/Flip H/Flip V.
+(`VectorShapeIcon`, plain `QPainter`) and one row of icon buttons: Delete/Up/Down/Copy/Paste/Flip H/Flip V.
 The flips run `MyView::FlipVectorShapes(indices, horizontal)`: one undo step that mirrors the
 selected rows together on SCREEN (about their joint scene bounding-box centre, conjugated
 through `PolygonTransform()` like `ApplyVectorTransform()`), handles via `MapNode()`. Textures
@@ -375,14 +376,14 @@ and masks are not mirrored. `FlipVectorShapesMirrorsOnScreen` pins it.
 `VectorShapesChanged` and on `undo_stack` `indexChanged`. **Both connections are
 QUEUED**: a rename or visibility edit fires from inside the list's own
 `itemChanged`, and rebuilding there deletes the item being reported.
-Both tool rows (vector and freehand draw panel) use 36x36 `:/resources/36_*.png`
-icons shown 1:1 in 42x42 buttons; `ToolButtonStyle` (a shared file-level static)
-draws the hover/pressed/checked look, so each tool needs one image only. The magnet button
-(`vectorMagnetBtn`, the tenth in the 4-wide grid) is created at the END of the panel so samctl `Class[i]`
+Both tool palettes (vector and freehand) use 36x36 `:/resources/36_*.png`
+icons shown 1:1 in 42x42 buttons; `ToolButtonStyle` (`toolpalette.h`, shared with the panels' small
+icon buttons) draws the hover/pressed/checked look, so each tool needs one image only. The magnet button
+(`vectorMagnetBtn`, the tenth in the palette) is created LAST, with its option row, so samctl `Class[i]`
 addresses do not shift. Its option row `vectorMagnetOptions` ("Intensity" `vectorMagnetStrength`, "Radius"
 `vectorMagnetRadius`) shows only while `vector_tool == VT_MAGNET`, synced on `VectorToolChanged`, so every
 exit (Esc, Enter, its button, another tool, a real frame change, `ExitDrawMode()`) hides it.
-The smudge button (`vectorSmudgeBtn`, `36_smudge` icon, the eleventh cell) and its row `vectorSmudgeOptions`
+The smudge button (`vectorSmudgeBtn`, `36_smudge` icon, the eleventh in the palette) and its row `vectorSmudgeOptions`
 ("Size" `vectorSmudgeSize`, 1..500 px; "Opacity" `vectorSmudgeOpacity`, 0..100 %) work the same way, on the
 same `VectorToolChanged` connection. The spin boxes write the FREEHAND brush's own state
 (`draw_brush_size`, `draw_brush_opacity`), so both panels share one brush: the vector row re-reads them on
@@ -404,9 +405,9 @@ the "Depth N" line when per-shape depth is on).
 Below that are the depth controls: the check box "Own depth per
 shape" (off by default; it enables the rest), a slider and spin box with the
 range and resolution of the stick Depth tab's `depthSlider`/`depthSpinbox`
-(0..99.99, two decimals, slider x100) that only hold a value, "Set depth"
-(applies it to the SELECTED shapes) and "Reset depths" (all offsets to 0; the
-switch stays on). `refresh_vector_panel` echoes the switch, enables the
+(0..99.99, two decimals, slider x100) that only hold a value, then two icon
+buttons at the end of the slider row: "Set depth" (applies it to the SELECTED
+shapes) and "Reset depths" (all offsets to 0; the switch stays on). `refresh_vector_panel` echoes the switch, enables the
 controls, shows the current shape's depth in the spin box and puts "Depth N" in
 each row's tooltip.
 
