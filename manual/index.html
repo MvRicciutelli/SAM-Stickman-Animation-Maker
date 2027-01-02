@@ -146,6 +146,7 @@ th { background:var(--panel); }
 <li>Click an edge to insert a vertex.</li>
 <li>Drag a vertex to move it.</li>
 <li><kbd>Alt</kbd>+click a vertex to delete it.</li>
+<li>Hold <kbd>Ctrl</kbd> to edit existing polygons only. A click then never starts a new polygon.</li>
 </ul>
 <figure class="ba"><img src="images/shots/polygon-before.png" alt="Before"> <span>&rarr;</span> <img src="images/shots/polygon-after.png" alt="After"><figcaption>Polygon: the base stick, four vertices, then <kbd>Enter</kbd>.</figcaption></figure>
 
@@ -153,7 +154,8 @@ th { background:var(--panel); }
 <p><img class="icon" src="images/add_multiline.png" alt=""> <b>Multi-line</b>: each click adds a point.</p>
 <ul>
 <li><kbd>Enter</kbd> or a double click finishes. <kbd>Esc</kbd> cancels.</li>
-<li>Click a segment, or hold <kbd>Ctrl</kbd>, to insert a point.</li>
+<li>Click a segment to insert a point.</li>
+<li>Hold <kbd>Ctrl</kbd> to edit existing lines only. A click then never starts a new line.</li>
 <li><kbd>Alt</kbd>+click a point to delete it.</li>
 <li>With the Select tool, <kbd>Ctrl</kbd>+click or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+click vertices. Then use the taper sliders to set the width and curve of each vertex.</li>
 </ul>
@@ -189,6 +191,9 @@ th { background:var(--panel); }
 <p><img class="icon" src="images/freccia.png" alt=""> <b>Select &amp; Move</b>: drag the end of a stick to turn it around its start.</p>
 <ul>
 <li>Drag on an empty part of the canvas to select several figures with a rubber band.</li>
+<li><kbd>Shift</kbd>+click a figure to add it to the selection. <kbd>Alt</kbd>+click a selected figure to take it out.</li>
+<li><kbd>Ctrl</kbd>+drag on an empty part of the canvas to move the pivot. The selected figures turn and scale around the pivot.</li>
+<li>Turn the mouse wheel to select the next or previous stick of the current figure, in drawing order. This helps with a stick hidden behind another.</li>
 <li>The <b>Selection</b> menu has: Deselect, Select inverse, Rectangle selection and Lasso selection.</li>
 <li>Hold <kbd>Space</kbd> and drag to move the selected figures.</li>
 <li><kbd>Del</kbd> deletes the selected stick. If it is the master stick, <kbd>Del</kbd> deletes the whole figure.</li>
@@ -326,9 +331,9 @@ th { background:var(--panel); }
 
 <h3>Texture options</h3>
 <ul>
-<li><b>Tile</b>: repeat the texture, or not. Set the tile size.</li>
-<li><b>Texture follows stick</b>: the texture moves with the stick.</li>
-<li><b>Show texture handle</b>: shows an arrow on the canvas. Use it to aim and scale the texture.</li>
+<li><b>Tile texture</b>: repeat the texture, or not. Set the tile size.</li>
+<li><b>Texture follows stick</b>: the texture moves with the stick. Turning it on or off does not move a pattern that is already applied.</li>
+<li><b>Fill texture handle</b> and <b>Border texture handle</b>: each shows an arrow on the canvas. Use it to aim and scale the texture of the fill or of the border. On a vector stick, the handle works on the selected shape.</li>
 </ul>
 
 <h3>Brush border</h3>
@@ -349,6 +354,10 @@ th { background:var(--panel); }
 <p>Select a freehand stick and click any paint tool below, or edit one of its layers: Draw Mode starts. To leave, press <kbd>Esc</kbd> or <kbd>Enter</kbd>, pick another toolbar tool, or select another stick.</p>
 
 <h3>Paint tools</h3>
+<figure>
+<img src="images/shots/drawing-tools.png" alt="The drawing tools panel">
+<figcaption>The drawing tools panel for a freehand stick.</figcaption>
+</figure>
 <p>The tool buttons are in the drawing tools panel, at the right of the <b>Draw Tools</b> group. The panel appears when a freehand stick is selected. It shows the buttons in two rows. The buttons become smaller when the window is small. The options of a tool, such as <b>Force</b> or <b>Tolerance</b>, are in the <b>Draw Mode</b> tab. The brush settings are in the <b>Brush</b> tab. <img class="icon" src="images/undo.png" alt=""> <b>Undo</b> and <img class="icon" src="images/redo.png" alt=""> <b>Redo</b> in the top bar undo and redo strokes and layer changes while you draw.</p>
 <ul>
 <li><img class="icon" src="images/36_brush.png" alt=""> <b>Brush</b> (<kbd>B</kbd>). Pen pressure can change size and opacity.</li>
@@ -367,6 +376,10 @@ th { background:var(--panel); }
 <p>The size and tip of the brush set the area of Smudge, Blur, Burn, Dodge, Sponge and Magnet. They work on the active layer and drop the pixel selection.</p>
 
 <h3>The Brush tab</h3>
+<figure>
+<img src="images/shots/brush-tab.png" alt="The Style panel, Brush tab">
+<figcaption>The Style panel, Brush tab.</figcaption>
+</figure>
 <p>The <b>Brush</b> tab is in the Style panel, next to Paint and Depth. It appears only when a freehand stick is selected, and SAM opens it then. SAM also opens it when Draw Mode starts.</p>
 <ul>
 <li><b>Colour</b>: choose the kind of paint and click the colour square. It is the same as <b>Fill</b> in the Paint tab.</li>
@@ -429,7 +442,7 @@ th { background:var(--panel); }
 <li><b>Rectangle</b> and <b>Ellipse</b>: draw basic shapes.</li>
 <li><b>Lasso</b> and <b>Rectangle select</b>: select points.</li>
 <li><img class="icon" src="images/36_fill.png" alt=""> <b>Fill</b>, <img class="icon" src="images/36_border.png" alt=""> <b>Border</b> and <img class="icon" src="images/36_fillandstroke.png" alt=""> <b>Fill and border</b>: paint a shape.</li>
-<li><b>Transform</b>: move, scale or rotate the selected shape.</li>
+<li><b>Transform</b>: move, scale or rotate the selected shape. <kbd>Shift</kbd>+click adds or removes a shape. Hold <kbd>Shift</kbd> while you drag a corner to keep the proportions, or while you turn to use 15 degree steps.</li>
 <li><img class="icon" src="images/36_magnet.png" alt=""> <b>Magnet</b>: press near the selected shape and drag to move its points around where you pressed; the closer to that point, the more they follow the cursor. <b>Intensity</b> sets how much they follow. <b>Radius</b> sets the reach.</li>
 <li><img class="icon" src="images/36_smudge.png" alt=""> <b>Smudge</b>: drag across the selected shape to push its points along. <b>Size</b> and <b>Opacity</b> are the freehand brush's; Opacity sets how far the points follow the cursor.</li>
 </ul>
@@ -437,7 +450,10 @@ th { background:var(--panel); }
 <h3>Edit points</h3>
 <ul>
 <li><b>Sharp</b> and <b>Curved</b>: change the selected points.</li>
+<li><kbd>Ctrl</kbd>+click selects a point. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+click adds a point to the selection. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+click takes a point out.</li>
+<li>With <b>Lasso</b> and <b>Rectangle select</b>, hold <kbd>Shift</kbd> to add points.</li>
 <li><kbd>Ctrl</kbd>+drag moves points and curve handles.</li>
+<li>While you drag a curve handle, hold <kbd>Alt</kbd> to move that handle alone. This makes a corner.</li>
 <li><kbd>Del</kbd> deletes the selected points.</li>
 </ul>
 
@@ -619,11 +635,26 @@ th { background:var(--panel); }
 </ul>
 
 <h3>Settings</h3>
-<p>Open <b>File</b> &gt; <b>Settings</b> to change:</p>
+<p>Open <b>File</b> &gt; <b>Settings</b>. The window has two tabs: <b>General</b> and <b>Keyboard shortcuts</b>.</p>
+<p>In the <b>General</b> tab you can change:</p>
 <ul>
 <li><b>Handles size</b>: the size of the stick handles on the canvas (3 to 99).</li>
 <li><b>Colour scheme</b>: the colours of the program window: <b>Dark</b>, <b>Light</b> or <b>Midtone</b>. The change shows at once. Your drawing does not change.</li>
 </ul>
+<p>The <b>Keyboard shortcuts</b> tab has two groups side by side: <b>Keys</b> and <b>Held with the mouse</b>.</p>
+<p>In <b>Keys</b> you can change the keys for these actions: Undo, Redo, Close animation, User manual, Brush, Eraser, Deselect pixels, Delete, Cancel or leave a tool, Finish drawing, and Drag the selection (hold).</p>
+<p>In <b>Held with the mouse</b> you choose which of <kbd>Ctrl</kbd>, <kbd>Shift</kbd>, <kbd>Alt</kbd>, or a combination of them, you hold for these actions: Edit vertices and points, Add to the selection, Remove from the selection, Delete a vertex or an IK chain, Fixed steps and proportions, Curve handle: make a corner, Plastic Move: keep the shape, Plastic Move: move the chain, Brush size, Brush opacity, and Morph: link or move one vertex.</p>
+<ul>
+<li>To change a key in <b>Keys</b>, click its field. Then press the new key or key combination.</li>
+<li>To change a held key, pick it from the list.</li>
+<li>Two actions in <b>Keys</b> cannot have the same key.</li>
+<li>Held actions that work together in the same tool cannot share a key. For example, Brush size and Brush opacity. Actions of different tools can use the same key.</li>
+<li>If there is a clash, a message shows the names of the two actions, and you cannot click <b>OK</b> until you fix it.</li>
+<li><b>Reset to default</b> puts all the default keys back, in both groups.</li>
+<li>Your changes, also a reset, take effect when you click <b>OK</b>. <b>Cancel</b> drops them.</li>
+<li>You cannot change <kbd>Shift</kbd>+click to select a block of frames, <kbd>Ctrl</kbd>+click or <kbd>Shift</kbd>+click in the lists of shapes and layers, or what the mouse wheel does.</li>
+</ul>
+<p>Installing a new version of SAM keeps your changed keys. A key goes back to its default only if the new version removes the action, gives it a different default key, or uses your key for another action.</p>
 <p>SAM saves settings in <b>config.json</b> in the <b>SAM</b> folder in your Documents folder. If the file is missing or damaged, SAM uses the default settings and writes a new file.</p>
 
 <h3>Export images</h3>
@@ -633,7 +664,7 @@ th { background:var(--panel); }
 <ul>
 <li>Windows and Linux: <b>Export video as AVI file</b> works directly, with no FFmpeg. A dialog asks for the <b>frames per second</b>, the <b>quality</b> (1 to 100, higher is sharper and gives a bigger file), the <b>size</b> in % of the canvas (the resulting size in pixels is shown) and the <b>first</b> and <b>last</b> frame to export (all frames by default). Then choose where to save. Most video players and editors open the file; web browsers do not. A video over 4 GB cannot be saved: lower the quality or the size, or export fewer frames.</li>
 <li>Windows: <b>Export video as MP4</b> works directly.</li>
-<li><b>Export video using FFMPEG</b>: formats are MP4 (H264), AVI (MPEG-4), WMV and GIF. Set the frames per second. Click <b>Select Folder</b> to choose where to save.</li>
+<li><b>Export video using FFMPEG</b>: formats are AVI (MPEG-4), WMV and GIF. On Windows there is also MP4 (H264). Set the frames per second. Click <b>Select Folder</b> to choose where to save.</li>
 <li>The FFMPEG and MP4 exports show a progress bar: first the frames are rendered, then the video is encoded. You can keep working meanwhile. Closing the bar does not stop the export.</li>
 <li>If FFmpeg is missing, click <b>Install FFmpeg...</b>. On Windows it is installed with winget, with no administrator rights. On Linux you are asked for your password. If you already have FFmpeg somewhere else, click <b>Locate FFmpeg...</b> and pick it.</li>
 <li>Linux: FFmpeg is needed for WMV, GIF and FFmpeg's MPEG-4 AVI, not for the AVI file export above. If there is no <b>Install FFmpeg...</b> button, install it with your package manager.</li>
@@ -641,6 +672,7 @@ th { background:var(--panel); }
 <figure><img src="images/shots/avi-export-dialog.png" alt="The Export video as AVI file dialog"><figcaption>The AVI export options.</figcaption></figure>
 
 <h2>Keyboard and mouse shortcuts</h2>
+<p>These are the default keys, and this manual always names the default ones. The tooltips and menus in SAM show the keys you use now. You can change them in <b>File</b> &gt; <b>Settings</b> &gt; <b>Keyboard shortcuts</b>, also the keys you hold with the mouse. You cannot change the clicks in the frame, shape and layer lists, or the mouse wheel.</p>
 
 <table>
 <tr><th>Keys</th><th>Action</th></tr>
@@ -659,6 +691,27 @@ th { background:var(--panel); }
 <tr><td><kbd>Shift</kbd> with Zoom View</td><td>10% steps</td></tr>
 <tr><td><kbd>Shift</kbd> with Rotate View</td><td>15 degree steps</td></tr>
 <tr><td><kbd>Shift</kbd>+click frames</td><td>Select a block of frames</td></tr>
+<tr><td><kbd>Ctrl</kbd>+click</td><td>Select a vertex or a vector point (Select &amp; Move, Clamp, Displace)</td></tr>
+<tr><td><kbd>Ctrl</kbd>+drag</td><td>Move the selected vertices, points and curve handles (Select &amp; Move, Clamp, Displace)</td></tr>
+<tr><td><kbd>Ctrl</kbd>+drag on the empty canvas</td><td>Move the pivot of the selected figures (Select &amp; Move, Clamp)</td></tr>
+<tr><td><kbd>Ctrl</kbd> (hold)</td><td>Edit existing shapes without starting a new one (Polygon, Multi-line)</td></tr>
+<tr><td><kbd>Shift</kbd>+click</td><td>Add a figure to the selection</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+click</td><td>Add or remove a vertex from the selection (a vector point: add only)</td></tr>
+<tr><td><kbd>Shift</kbd></td><td>Add pixels (pixel selection tools, magic wand)</td></tr>
+<tr><td><kbd>Shift</kbd></td><td>Add points (vector Lasso and Rectangle select)</td></tr>
+<tr><td><kbd>Shift</kbd>+click</td><td>Add or remove a shape (vector Transform)</td></tr>
+<tr><td><kbd>Shift</kbd>+drag</td><td>Keep the proportions on a corner, turn in 15 degree steps (vector Transform)</td></tr>
+<tr><td><kbd>Alt</kbd>+click</td><td>Take a selected figure out of the selection</td></tr>
+<tr><td><kbd>Alt</kbd>+click</td><td>Delete an IK chain (IK tool)</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+click</td><td>Take a vector point out of the selection</td></tr>
+<tr><td><kbd>Alt</kbd></td><td>Subtract pixels (pixel selection tools, magic wand)</td></tr>
+<tr><td><kbd>Alt</kbd> while dragging a curve handle</td><td>Move that handle alone, which makes a corner</td></tr>
+<tr><td><kbd>Alt</kbd>+drag</td><td>Keep the shape (Plastic Move)</td></tr>
+<tr><td><kbd>Ctrl</kbd>+drag</td><td>Move the chain (Plastic Move)</td></tr>
+<tr><td><kbd>Ctrl</kbd>+click</td><td>Add a linked morph vertex</td></tr>
+<tr><td><kbd>Ctrl</kbd>+drag</td><td>Move one morph vertex alone</td></tr>
+<tr><td><kbd>Ctrl</kbd>+click or <kbd>Shift</kbd>+click in lists</td><td>Select several shapes or layers</td></tr>
+<tr><td>Mouse wheel</td><td>Select the next or previous stick of the current figure</td></tr>
 </table>
 
 <h2>Help menu</h2>

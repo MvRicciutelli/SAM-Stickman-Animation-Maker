@@ -30,10 +30,14 @@
 #include "controlserver.h"
 #include "toolpalette.h"
 #include "theme.h"
+#include "shortcuts.h"
 #include <QInputDialog>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPushButton>
+#include <QAction>
+#include <QKeySequenceEdit>
+#include <QShortcut>
 #include <QScrollBar>
 #include <QComboBox>
 #include <QListWidget>
@@ -14600,6 +14604,209 @@ private slots:
             const QRegularExpressionMatch found = literal.match(QString::fromUtf8(file.readAll()));
             QVERIFY2(!found.hasMatch(), qPrintable(path + ": " + found.captured()));
         }
+    }
+
+    // the keys SAM had before they could be changed, alternatives and held modifiers included
+    void ShortcutsDefaultToTheOriginalKeys()
+    {
+        const auto press = [](int key, Qt::KeyboardModifiers held = Qt::NoModifier){
+            const QKeyEvent event(QEvent::KeyPress, key, held);
+            return ShortcutOf(&event);
+        };
+        QCOMPARE(press(Qt::Key_Delete), int(SC_DELETE));
+        QCOMPARE(press(Qt::Key_Cancel), int(SC_DELETE));
+        QCOMPARE(press(Qt::Key_Delete, Qt::ControlModifier), int(SC_DELETE));
+        QCOMPARE(press(Qt::Key_Escape), int(SC_CANCEL));
+        QCOMPARE(press(Qt::Key_Return), int(SC_FINISH));
+        QCOMPARE(press(Qt::Key_Enter, Qt::KeypadModifier), int(SC_FINISH));
+        QCOMPARE(press(Qt::Key_Space, Qt::ShiftModifier), int(SC_DRAG_SELECTION));
+        QCOMPARE(press(Qt::Key_D, Qt::ControlModifier), int(SC_DESELECT_PIXELS));
+        QCOMPARE(press(Qt::Key_D), -1);
+        QCOMPARE(ShortcutKeys(SC_BRUSH), QList<QKeySequence>{ QKeySequence("B") });
+        QCOMPARE(ShortcutKeys(SC_ERASER), QList<QKeySequence>{ QKeySequence("E") });
+        QCOMPARE(ShortcutKeys(SC_CLOSE_ANIMATION), QList<QKeySequence>{ QKeySequence("Ctrl+W") });
+        QCOMPARE(ShortcutKeys(SC_USER_MANUAL), QList<QKeySequence>{ QKeySequence("F1") });
+        for(const auto &pair : { qMakePair(SC_UNDO, QKeySequence::Undo), qMakePair(SC_REDO, QKeySequence::Redo) })
+            for(const QKeySequence &key : QKeySequence::keyBindings(pair.second))
+                QCOMPARE(ShortcutKeys(pair.first).count(key), 1);
+        QVERIFY(ShortcutsToJson().isEmpty()); // only changes are saved
+    }
+
+    // config.json survives an update: a change is kept only while its action still has the default it replaced
+    void SavedShortcutsSurviveAnUpdateOnlyIfTheDefaultIsTheSame()
+    {
+        struct Restore { ~Restore(){ ShortcutsFromJson({}); } } restore;
+        const auto entry = [](const char *key, const char *made_on){ return QJsonObject{ { "key", key }, { "default", made_on } }; };
+        const auto key_of = [](ShortcutId id){ return ShortcutKeys(id).first().toString(QKeySequence::PortableText); };
+
+        const QJsonObject kept{ { "undo", entry("Ctrl+U", "Ctrl+Z") } };
+        ShortcutsFromJson(kept);
+        QCOMPARE(ShortcutKeys(SC_UNDO), QList<QKeySequence>{ QKeySequence("Ctrl+U") });
+        QCOMPARE(ShortcutsToJson(), kept); // round trip
+
+        ShortcutsFromJson({ { "undo", entry("Ctrl+U", "Ctrl+J") },     // the default was another one
+                            { "goneAction", entry("X", "Y") },         // the action no longer exists
+                            { "eraser", entry("not a key", "E") },
+                            { "delete", entry("Ctrl+K, Ctrl+X", "Del") }, // a canvas key cannot be a sequence
+                            { "brush", entry("P", "B") } });
+        QCOMPARE(key_of(SC_UNDO), QString("Ctrl+Z"));
+        QCOMPARE(key_of(SC_ERASER), QString("E"));
+        QCOMPARE(key_of(SC_DELETE), QString("Del"));
+        QCOMPARE(key_of(SC_BRUSH), QString("P"));
+
+        // swapped keys do not clash
+        ShortcutsFromJson({ { "brush", entry("E", "B") }, { "eraser", entry("B", "E") } });
+        QCOMPARE(key_of(SC_BRUSH), QString("E"));
+        QCOMPARE(key_of(SC_ERASER), QString("B"));
+
+        // the key of an action this version has: back to the default, and so is the change that took that default
+        ShortcutsFromJson({ { "undo", entry("B", "Ctrl+Z") }, { "redo", entry("Ctrl+Z", "Ctrl+Y") } });
+        QCOMPARE(key_of(SC_UNDO), QString("Ctrl+Z"));
+        QCOMPARE(key_of(SC_REDO), QString("Ctrl+Y"));
+    }
+
+    void ShortcutsPageChangesRefusesAClashAndResets()
+    {
+        struct Restore { ~Restore(){ ShortcutsFromJson({}); } } restore;
+        QAction action;
+        BindShortcut(SC_CLOSE_ANIMATION, &action);
+        QPushButton ok;
+        ShortcutsPage page(&ok);
+        auto *close = page.findChild<QKeySequenceEdit*>("closeAnimationShortcutEdit");
+        auto *cancel = page.findChild<QKeySequenceEdit*>("cancelShortcutEdit");
+        auto *reset = page.findChild<QPushButton*>("resetShortcutsBtn");
+        QVERIFY(close && cancel && reset);
+
+        QTest::keyClick(close, Qt::Key_F4, Qt::ControlModifier); // typed, not set: one key ends the recording
+        QCOMPARE(close->keySequence(), QKeySequence("Ctrl+F4"));
+        QTest::keyClick(cancel, Qt::Key_Return); // the second default key of "finish"
+        QVERIFY(!ok.isEnabled());
+        QTest::keyClick(cancel, Qt::Key_Q);
+        QVERIFY(ok.isEnabled());
+        QCOMPARE(action.shortcut(), QKeySequence("Ctrl+W")); // nothing changes before Apply()
+        page.Apply();
+        QCOMPARE(action.shortcut(), QKeySequence("Ctrl+F4"));
+        QCOMPARE(ShortcutsToJson().size(), 2);
+
+        // the canvas follows: Q cancels a half-drawn IK chain, Esc no longer does
+        StickData *master, *child, *grandchild;
+        BuildIkChainFixture(&master, &child, &grandchild);
+        view->resize(800, 600);
+        view->SetTool(DRAW_IK);
+        QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, view->mapFromScene(QPointF(100, 100)));
+        QTest::keyClick(view, Qt::Key_Escape);
+        QCOMPARE(master->ik_role, (qint32)StickData::IK_START);
+        QTest::keyClick(view, Qt::Key_Q);
+        QCOMPARE(master->ik_role, (qint32)StickData::IK_NONE);
+        view->SetTool(NOTOOL);
+
+        reset->click();
+        QCOMPARE(close->keySequence(), QKeySequence("Ctrl+W"));
+        QCOMPARE(action.shortcut(), QKeySequence("Ctrl+F4")); // Cancel in the dialog would keep it
+        page.Apply();
+        QCOMPARE(action.shortcut(), QKeySequence("Ctrl+W"));
+        QVERIFY(ShortcutsToJson().isEmpty());
+
+        QTest::keyClick(page.findChild<QKeySequenceEdit*>("finishShortcutEdit"), Qt::Key_Return);
+        page.Apply();
+        QCOMPARE(ShortcutKeys(SC_FINISH).size(), 2); // choosing one default key keeps the other
+    }
+
+    void TooltipsNameTheCurrentKeys()
+    {
+        struct Restore { ~Restore(){ ShortcutsFromJson({}); } } restore;
+        QWidget root;
+        QLabel *plain = new QLabel(&root), *rich = new QLabel(&root), *other = new QLabel(&root);
+        QLabel held("{editPoints}+drag moves points"); // no parent, as the Edit tab's panels; a text, not a tooltip
+        plain->setToolTip("Brush ({brush}), {cancel} leaves");
+        rich->setToolTip("<html><p>Undo ({undo})</p></html>");
+        other->setToolTip("no {key} here");
+        BindShortcutTexts();
+        QCOMPARE(held.text(), QString("Ctrl+drag moves points"));
+        QCOMPARE(plain->toolTip(), QString("Brush (B), Esc leaves"));
+        ShortcutsFromJson({ { "brush", QJsonObject{ { "key", "P" }, { "default", "B" } } },
+                            { "undo", QJsonObject{ { "key", "<" }, { "default", "Ctrl+Z" } } } });
+        QCOMPARE(plain->toolTip(), QString("Brush (P), Esc leaves"));
+        QCOMPARE(rich->toolTip(), QString("<html><p>Undo (&lt;)</p></html>"));
+        QCOMPARE(other->toolTip(), QString("no {key} here"));
+
+        // a misspelled {name} would be shown as it is
+        QFile form(QStringLiteral(TESTS_SOURCE_DIR "/../ui/widget.ui"));
+        QVERIFY(form.open(QIODevice::ReadOnly));
+        const QString text = QString::fromUtf8(form.readAll());
+        auto names = QRegularExpression("\\{\\w+\\}").globalMatch(text);
+        QVERIFY(names.hasNext());
+        while(names.hasNext()){
+            QLabel *label = new QLabel(&root);
+            label->setToolTip(names.next().captured());
+            BindShortcutTexts();
+            QVERIFY2(!label->toolTip().startsWith('{'), qPrintable(label->toolTip()));
+        }
+    }
+
+    // other Ctrl/Shift/Alt keys: the canvas follows, the old ones no longer do it
+    void HeldKeysFollowTheSettings()
+    {
+        struct Restore { ~Restore(){ ShortcutsFromJson({}); } } restore;
+        const auto entry = [](const char *key, const char *made_on){ return QJsonObject{ { "key", key }, { "default", made_on } }; };
+        const QJsonObject keys{ { "editPoints", entry("Alt", "Ctrl") }, { "removeFromSelection", entry("Ctrl", "Alt") },
+                                { "breakCurve", entry("Ctrl", "Alt") }, { "deletePoint", entry("Ctrl+Shift", "Alt") } };
+        ShortcutsFromJson(keys);
+        QCOMPARE(ShortcutsToJson(), keys);
+        QVERIFY(IsHeld(HK_DELETE_POINT, Qt::ControlModifier | Qt::ShiftModifier));
+        QVERIFY(!IsHeld(HK_DELETE_POINT, Qt::ControlModifier));
+
+        AddFrame();
+        view->resize(800, 600);
+        view->SetTool(DRAWMULTI);
+        auto click = [this](QPointF p, Qt::KeyboardModifiers mods = Qt::NoModifier) {
+            QTest::mouseClick(view->viewport(), Qt::LeftButton, mods, view->mapFromScene(p));
+        };
+        for(int x : { 300, 400, 500, 600 })
+            click(QPointF(x, 300));
+        QTest::keyClick(view, Qt::Key_Return);
+        StickData *line = CurrentStickFigure()->stick_list.last();
+        QCOMPARE(line->view->SceneVertices().count(), 4);
+        click(QPointF(400, 300), Qt::AltModifier); // no longer deletes
+        QCOMPARE(line->view->SceneVertices().count(), 4);
+        click(QPointF(400, 300), Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(line->view->SceneVertices().count(), 3);
+
+        view->SetTool(NOTOOL);
+        click(QPointF(500, 300), Qt::AltModifier);
+        QCOMPARE(line->view->selected_vertices.count(), 1);
+        click(QPointF(600, 300), Qt::AltModifier | Qt::ShiftModifier); // "edit" combined with "add"
+        QCOMPARE(line->view->selected_vertices.count(), 2);
+    }
+
+    // two held keys of one tool cannot share a modifier, in the dialog or after an update
+    void HeldKeysOfOneToolNeverOverlap()
+    {
+        struct Restore { ~Restore(){ ShortcutsFromJson({}); } } restore;
+        QPushButton ok;
+        ShortcutsPage page(&ok);
+        const auto combo = [&page](const char *name){ return page.findChild<QComboBox*>(QString(name) + "ShortcutCombo"); };
+        for(const char *name : { "editPoints", "addToSelection", "removeFromSelection", "deletePoint", "snap", "breakCurve",
+                                 "keepShape", "rigidChain", "brushSize", "brushOpacity", "morphChain" })
+            QVERIFY2(combo(name), name);
+        combo("brushSize")->setCurrentText("Ctrl+Alt"); // Alt is the brush opacity
+        QVERIFY(!ok.isEnabled());
+        combo("brushOpacity")->setCurrentText("Shift");
+        QVERIFY(ok.isEnabled()); // Ctrl edits points with other tools: no clash
+        page.Apply();
+        QVERIFY(IsHeld(HK_BRUSH_SIZE, Qt::ControlModifier | Qt::AltModifier));
+        QVERIFY(!IsHeld(HK_BRUSH_SIZE, Qt::ControlModifier));
+        QCOMPARE(ShortcutsToJson().size(), 2);
+        page.findChild<QPushButton*>("resetShortcutsBtn")->click();
+        page.Apply();
+        QVERIFY(ShortcutsToJson().isEmpty());
+
+        const auto entry = [](const char *key, const char *made_on){ return QJsonObject{ { "key", key }, { "default", made_on } }; };
+        ShortcutsFromJson({ { "brushSize", entry("Alt", "Ctrl") },   // the key of the brush opacity
+                            { "snap", entry("Alt", "Ctrl") },        // the default was another one
+                            { "morphChain", entry("Meta", "Ctrl") }, // not a choice
+                            { "rigidChain", entry("Shift", "Ctrl") } });
+        QCOMPARE(ShortcutsToJson(), (QJsonObject{ { "rigidChain", entry("Shift", "Ctrl") } }));
     }
 };
 

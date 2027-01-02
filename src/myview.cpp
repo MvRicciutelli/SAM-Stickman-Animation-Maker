@@ -19,6 +19,7 @@
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QShortcut>
+#include "shortcuts.h"
 #include <QTabletEvent>
 #include <QRandomGenerator>
 #include <QApplication>
@@ -79,13 +80,16 @@ MyView::MyView(QWidget *parent) : QGraphicsView(parent)
     my_brush.setColor(Qt::gray);
     my_pen.setCapStyle(Qt::RoundCap);
     stick_library_buffer = new FrameData();
-    // Ctrl+Z / Ctrl+Y (QKeySequence::Undo/Redo — Ctrl+Y is the Redo default on Windows):
+    // Undo and Redo (Ctrl+Z / Ctrl+Y unless changed in the Settings, see shortcuts.h):
     // window-scoped shortcuts so undo/redo work from the keyboard regardless of which
     // canvas child has focus, same targets as the undo/redo toolbar buttons (widget.cpp).
     // In draw mode they drive the session-local image undo chain instead of undo_stack —
     // the shortcut consumes the key before keyPressEvent sees it, so the dispatch lives here.
-    connect(new QShortcut(QKeySequence::Undo, this), &QShortcut::activated, this, [this]{ Undo(); });
-    connect(new QShortcut(QKeySequence::Redo, this), &QShortcut::activated, this, [this]{ Redo(); });
+    QShortcut *undo_key = new QShortcut(this), *redo_key = new QShortcut(this);
+    BindShortcut(SC_UNDO, undo_key);
+    BindShortcut(SC_REDO, redo_key);
+    connect(undo_key, &QShortcut::activated, this, [this]{ Undo(); });
+    connect(redo_key, &QShortcut::activated, this, [this]{ Redo(); });
     draw_brush_stamp = MakeRoundBrush(128, draw_brush_hardness, draw_brush_roundness); // built-in round tip
     // the item cache of heavy sticks (StickGraphicsItem::SyncCacheMode()) lives in QPixmapCache,
     // whose 10 MiB default holds about one canvas-sized stick
@@ -569,9 +573,9 @@ void MyView::mousePressEvent(QMouseEvent *event)
                 MagicWandSelect(coord, event->modifiers()); // one click, like the bucket
             } else if(draw_shaping){
                 if(viewport()) viewport()->update(); // the preview is drawn in drawForeground()
-            } else if(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier)){
+            } else if(IsHeld(HK_BRUSH_SIZE, event->modifiers()) || IsHeld(HK_BRUSH_OPACITY, event->modifiers())){
                 // Ctrl+drag: the brush size, Alt+drag: its opacity; no stroke
-                draw_adjusting = event->modifiers() & Qt::ControlModifier ? ADJUST_SIZE : ADJUST_OPACITY;
+                draw_adjusting = IsHeld(HK_BRUSH_SIZE, event->modifiers()) ? ADJUST_SIZE : ADJUST_OPACITY;
                 draw_adjust_press_x = event->pos().x();
                 draw_adjust_start = draw_adjusting == ADJUST_SIZE ? draw_brush_size : draw_brush_opacity;
                 if(draw_pressure_val != 1.0)
@@ -621,12 +625,12 @@ void MyView::mousePressEvent(QMouseEvent *event)
                     }
                 }
                 // Ctrl: select a polygon's vertices (Shift = multi-selection; the drag that
-                // follows moves every selected vertex)
-                if(event->modifiers() & Qt::ControlModifier){
+                // follows moves every selected vertex). These comments name the default keys
+                if(IsHeld(HK_EDIT_POINTS, event->modifiers())){
                     int vertex_idx = -1;
                     StickData *hit = FindPolygonVertex(coord, &vertex_idx);
                     if(hit != nullptr){
-                        if(event->modifiers() & Qt::ShiftModifier){
+                        if(IsHeld(HK_ADD, event->modifiers())){
                             // Shift: add the vertex to the selection, or take it out
                             if(hit->view->selected_vertices.contains(vertex_idx))
                                 hit->view->selected_vertices.remove(vertex_idx);
@@ -648,7 +652,7 @@ void MyView::mousePressEvent(QMouseEvent *event)
                     else{
                         // Ctrl+click on nothing: deselect everything (Shift and Alt, which add
                         // and take out, keep the selection)
-                        if(!(event->modifiers() & (Qt::ShiftModifier | Qt::AltModifier)))
+                        if(!IsHeld(HK_ADD, event->modifiers()) && !IsHeld(HK_REMOVE, event->modifiers()))
                             DeselectAllVertices();
                         // Ctrl+click/drag on the empty canvas moves the selection's pivot to the
                         // cursor (replaces the old Space, spec). Not under DISPLACE, which shows
@@ -697,11 +701,11 @@ void MyView::mousePressEvent(QMouseEvent *event)
                             break;
                     }
                     StickFigure *hit_figure = FigureAtPoint(coord);
-                    if((event->modifiers() & Qt::ShiftModifier) && hit_figure != nullptr){
+                    if(IsHeld(HK_ADD, event->modifiers()) && hit_figure != nullptr){
                         AddToMultiSelection(hit_figure); // Shift+click: add to the selection
                         break;
                     }
-                    if((event->modifiers() & Qt::AltModifier) && hit_figure != nullptr
+                    if(IsHeld(HK_REMOVE, event->modifiers()) && hit_figure != nullptr
                             && multi_selection.contains(hit_figure)){
                         RemoveFromMultiSelection(hit_figure); // Alt+click: remove from the selection
                         break;
@@ -920,7 +924,7 @@ void MyView::mousePressEvent(QMouseEvent *event)
                 StickData *session = PolySessionStick(StickData::POLYGON);
                 if(poly_session_active && session != nullptr){
                     // Alt: delete the clicked vertex instead of adding one
-                    if(event->modifiers() & Qt::AltModifier){
+                    if(IsHeld(HK_DELETE_POINT, event->modifiers())){
                         float dist = 0;
                         int vertex_idx = session->view->SelectPolygonPoint(coord, &dist);
                         if(vertex_idx >= 0 && dist <= radius){
@@ -949,13 +953,13 @@ void MyView::mousePressEvent(QMouseEvent *event)
                 if(hit != nullptr){
                     StoreUndo();
                     my_animation->UpdateSelection(hit);
-                    if(event->modifiers() & Qt::AltModifier)
+                    if(IsHeld(HK_DELETE_POINT, event->modifiers()))
                         hit->view->DeletePolygonPoint(vertex_idx);
                     else
                         poly_drag_idx = vertex_idx;
                     break;
                 }
-                if(event->modifiers() & Qt::ControlModifier)
+                if(IsHeld(HK_EDIT_POINTS, event->modifiers()))
                     break; // Ctrl: the tool can only move existing vertices
                 // click on the edge of an existing polygon: insert ONE vertex and
                 // let it be dragged right away, exactly like the multiline (below).
@@ -1000,7 +1004,7 @@ void MyView::mousePressEvent(QMouseEvent *event)
                     // Alt+click on a handle: delete the vertex (with the branches leaving it)
                     // even with the session open, as outside a session. The indices change, so
                     // the next point resumes from the main line
-                    if(event->modifiers() & Qt::AltModifier){
+                    if(IsHeld(HK_DELETE_POINT, event->modifiers())){
                         if(vertex_idx >= 0 && dist <= radius){
                             StoreUndo();
                             session->view->ClearPolygonPreview();
@@ -1034,7 +1038,7 @@ void MyView::mousePressEvent(QMouseEvent *event)
                 int vertex_idx = -1;
                 StickData *hit = FindPolygonVertex(coord, &vertex_idx, StickData::MULTILINE);
                 if(hit != nullptr){
-                    if(event->modifiers() & Qt::AltModifier){
+                    if(IsHeld(HK_DELETE_POINT, event->modifiers())){
                         StoreUndo();
                         DeleteVertex(hit, vertex_idx);
                     }
@@ -1061,7 +1065,7 @@ void MyView::mousePressEvent(QMouseEvent *event)
                     poly_drag_idx = insert_idx; // the drag adjusts the position right away
                     break;
                 }
-                if(event->modifiers() & Qt::ControlModifier)
+                if(IsHeld(HK_EDIT_POINTS, event->modifiers()))
                     break; // Ctrl: only editing of existing multilines, no new drawing
                 // otherwise: first click of a new multiline
                 DrawCmd(&coord,(int)tool);
@@ -1114,7 +1118,7 @@ void MyView::mousePressEvent(QMouseEvent *event)
                 StickData *existing_target = FindIkTargetHandle(fig, coord);
                 if(existing_target != nullptr){
                     StoreUndo();
-                    if(event->modifiers() & Qt::AltModifier)
+                    if(IsHeld(HK_DELETE_POINT, event->modifiers()))
                         ClearIkChain(existing_target->ik_start);
                     else
                         ToggleIkChain(existing_target);
@@ -1178,16 +1182,18 @@ void MyView::mousePressEvent(QMouseEvent *event)
  */
 void MyView::keyPressEvent(QKeyEvent *event)
 {
+    // the keys below are the defaults: the user can change them (ShortcutOf())
+    const int shortcut = ShortcutOf(event);
     // draw mode: Esc/Enter leave the session. Ctrl+Z/Y are handled by the constructor's
     // QShortcuts (which consume the key before it gets here) and drive the session-local undo
     if(draw_mode){
-        if((event->modifiers() & Qt::ControlModifier) && event->key()==Qt::Key_D){
+        if(shortcut == SC_DESELECT_PIXELS){
             DiscardPixelSelection(); // discard the pixel selection (spec)
             return;
         }
-        if(event->key()==Qt::Key_Escape || event->key()==Qt::Key_Return || event->key()==Qt::Key_Enter){
+        if(shortcut == SC_CANCEL || shortcut == SC_FINISH){
             if(draw_sel_gesture == 6) // an open polygon selection: Enter closes it, Esc drops it
-                FinishPolySelection(event->key() != Qt::Key_Escape);
+                FinishPolySelection(shortcut == SC_FINISH);
             else
                 ExitDrawMode();
         }
@@ -1195,10 +1201,9 @@ void MyView::keyPressEvent(QKeyEvent *event)
     }
     if(VectorKeyPress(event))
         return;
-    switch(event->key())
+    switch(shortcut)
     {
-        case(Qt::Key_Cancel):
-        case(Qt::Key_Delete):
+        case SC_DELETE:
         {
             // selected vector anchors go first, then Ctrl-selected vertices: the stick only after them
             if(DeleteSelectedVectorNodes())
@@ -1258,7 +1263,7 @@ void MyView::keyPressEvent(QKeyEvent *event)
             }
             break;
         }
-        case(Qt::Key_Escape):
+        case SC_CANCEL:
         {
             if(MultiSelectionActive()){
                 ClearMultiSelection(); // Esc dissolves the multi-selection (spec)
@@ -1328,14 +1333,13 @@ void MyView::keyPressEvent(QKeyEvent *event)
             }
             break;
         }
-        case(Qt::Key_Return):
-        case(Qt::Key_Enter):
+        case SC_FINISH:
         {
             if((tool == DRAWPOLY || tool == DRAWMULTI) && poly_session_active)
                 FinishPolygonSession();
             break;
         }
-        case(Qt::Key_Space):
+        case SC_DRAG_SELECTION:
         {
             // Space held down: drags the selection (one or more figures) following the
             // cursor, as if it were grabbed by the master stick (spec). A single undo
@@ -1353,12 +1357,14 @@ void MyView::keyPressEvent(QKeyEvent *event)
 }
 
 /**
- * @details Only job: releasing Space ends the drag-by-master gesture and refreshes the
+ * @details Only job: releasing the SC_DRAG_SELECTION key (Space by default) ends the drag-by-master gesture and refreshes the
  * moved figures' icons and the selection decorations.
  */
 void MyView::keyReleaseEvent(QKeyEvent *event)
 {
-    if(event->key() == Qt::Key_Space && !event->isAutoRepeat() && space_dragging){
+    // any key but a modifier, and not the pressed one: "!" comes up as "1" when Shift is released first
+    const bool modifier = event->key() >= Qt::Key_Shift && event->key() <= Qt::Key_Alt;
+    if(space_dragging && !modifier && !event->isAutoRepeat()){
         space_dragging = false;
         for(StickFigure *S : SelectedFigures()){
             S->UpdateIcon();
@@ -3379,7 +3385,7 @@ void MyView::MagicWandSelect(const QPointF &scene, Qt::KeyboardModifiers mods)
         if(!smoothed.isEmpty())
             picked = smoothed;
     }
-    const int op = (mods & Qt::ShiftModifier) ? 1 : (mods & Qt::AltModifier) ? 2 : 0;
+    const int op = IsHeld(HK_ADD, mods) ? 1 : IsHeld(HK_REMOVE, mods) ? 2 : 0;
     SetPixelSelection(picked, op);
     if(draw_target && draw_target->view)
         draw_target->view->update();
@@ -3486,7 +3492,7 @@ void MyView::DrawSelPress(const QPointF &scene, Qt::KeyboardModifiers mods)
     }
 
     // new selection (replace, or add/subtract with Shift/Alt)
-    draw_sel_op = (mods & Qt::ShiftModifier) ? 1 : (mods & Qt::AltModifier) ? 2 : 0;
+    draw_sel_op = IsHeld(HK_ADD, mods) ? 1 : IsHeld(HK_REMOVE, mods) ? 2 : 0;
     if(draw_tool == DT_SEL_POLY){
         draw_sel_gesture = 6;
         draw_lasso.clear();
@@ -6592,10 +6598,10 @@ void MyView::mouseMoveEvent(QMouseEvent *event)
                     // down (latched then, so pressing it mid-drag works and nothing drifts). Not
                     // for the plain skeleton types (spec): there Alt is a normal Plastic Move.
                     // Ctrl: the whole chain below follows rigidly, any type, with or without Alt
-                    const bool keep_shape = (event->modifiers() & Qt::AltModifier)
+                    const bool keep_shape = IsHeld(HK_KEEP_SHAPE, event->modifiers())
                             && stick->stick_type != StickData::LINE && stick->stick_type != StickData::TAPER
                             && stick->stick_type != StickData::RECT && stick->stick_type != StickData::CIRCLE;
-                    const bool rigid_children = event->modifiers() & Qt::ControlModifier;
+                    const bool rigid_children = IsHeld(HK_RIGID_CHAIN, event->modifiers());
                     if(keep_shape && !manipulate_keep_shape){
                         manipulate_frame0 = stick->ShapeFrame();
                         manipulate_len0 = stick->my_line.length();
@@ -6705,7 +6711,7 @@ void MyView::mouseMoveEvent(QMouseEvent *event)
         {
             if(is_pressed){
                 qreal target = view_rotate_offset + AngleAround(view_pivot_screen, event->pos());
-                if(event->modifiers() & Qt::ShiftModifier)
+                if(IsHeld(HK_SNAP, event->modifiers()))
                     target = qRound(target / 15.0) * 15.0; // 15° steps of the ABSOLUTE angle
                 TurnAndZoomView(target - ViewAngle(), 1);
             }
@@ -6717,7 +6723,7 @@ void MyView::mouseMoveEvent(QMouseEvent *event)
                 // right/up = zoom in, left/down = zoom out; 200 px of dragging = x2
                 QPoint d = event->pos() - view_drag_last;
                 qreal target = view_zoom_start * pow(2.0, (d.x() - d.y()) / 200.0);
-                if(event->modifiers() & Qt::ShiftModifier)
+                if(IsHeld(HK_SNAP, event->modifiers()))
                     target = qRound(target * 10) / 10.0; // 10% steps of the ABSOLUTE level
                 target = qBound(0.1, target, 50.0); // ponytail: arbitrary limits, only to avoid degenerating
                 TurnAndZoomView(0, target / ViewZoom());
@@ -8344,9 +8350,9 @@ bool MyView::VectorMousePress(QMouseEvent *event)
 {
     if(IsMorphTool(vector_tool))
         return MorphMousePress(event);
-    const bool ctrl = event->modifiers() & Qt::ControlModifier;
+    const bool edit_points = IsHeld(HK_EDIT_POINTS, event->modifiers());
     const bool select_tool = tool == NOTOOL || tool == CLAMP || tool == DISPLACE;
-    if(vector_tool == VT_NONE && !(ctrl && select_tool))
+    if(vector_tool == VT_NONE && !(edit_points && select_tool))
         return false;
     StickData *s = VectorStick();
     if(s == nullptr){
@@ -8367,10 +8373,10 @@ bool MyView::VectorMousePress(QMouseEvent *event)
     vec_undo_taken = false;
     if(vector_tool == VT_TRANSFORM && viewport())
         viewport()->update(); // any press may change the selection the foreground box is drawn around
-    if(ctrl){
+    if(edit_points){
         if(!VectorEditPress(s, event->modifiers())){
             // Ctrl+click on no node: the node selection lapses (Shift and Alt keep it)
-            if(!(event->modifiers() & (Qt::ShiftModifier | Qt::AltModifier))
+            if(!IsHeld(HK_ADD, event->modifiers()) && !IsHeld(HK_REMOVE, event->modifiers())
                     && !s->view->selected_vector_nodes.isEmpty()){
                 s->view->selected_vector_nodes.clear();
                 s->view->Refresh(0);
@@ -8476,7 +8482,7 @@ void MyView::VectorTransformPress(StickData *s, Qt::KeyboardModifiers modifiers)
                 whole = whole && picked;
                 any = any || picked;
             }
-            const bool shift = modifiers & Qt::ShiftModifier;
+            const bool shift = IsHeld(HK_ADD, modifiers);
             if(shift)
                 SelectShapeNodes(selection, hit, count, !whole);
             else if(!any){
@@ -8893,13 +8899,13 @@ bool MyView::VectorEditPress(StickData *s, Qt::KeyboardModifiers modifiers)
     if(best_shape < 0)
         return false;
     const QPair<int,int> key(best_shape, best_node);
-    if(modifiers & Qt::AltModifier){
+    if(IsHeld(HK_REMOVE, modifiers)){
         // Alt takes the anchor out, the rest stays selected, and nothing moves (as Alt on figures)
         if(selection.remove(key))
             s->view->Refresh(0);
         return true;
     }
-    if(modifiers & Qt::ShiftModifier)
+    if(IsHeld(HK_ADD, modifiers))
         selection.insert(key); // Shift adds, keeping the rest: a selected anchor stays selected
     else if(!selection.contains(key)){
         selection.clear(); // a click on an unselected anchor: single selection
@@ -8992,7 +8998,7 @@ bool MyView::VectorMouseMove(QMouseEvent *event)
             QPointF &dragged = vec_edit_side == 0 ? node.in_handle : node.out_handle;
             QPointF &other = vec_edit_side == 0 ? node.out_handle : node.in_handle;
             dragged = handle;
-            if(event->modifiers() & Qt::AltModifier)
+            if(IsHeld(HK_BREAK_CURVE, event->modifiers()))
                 node.smooth = false; // Alt breaks the anchor into a corner
             else if(node.smooth){
                 // the other handle stays on the same line, keeping its own length
@@ -9003,7 +9009,7 @@ bool MyView::VectorMouseMove(QMouseEvent *event)
             }
         }
         else if(vec_gesture == VG_SCALE || vec_gesture == VG_ROTATE)
-            ApplyVectorTransform(s, VectorGestureTransform(coord, event->modifiers() & Qt::ShiftModifier));
+            ApplyVectorTransform(s, VectorGestureTransform(coord, IsHeld(HK_SNAP, event->modifiers())));
         else if(vec_gesture == VG_SHAPE && vec_edit_shape >= 0)
             s->vector_shapes[vec_edit_shape].nodes = BoxShapeNodes(QRectF(vec_press_scene, coord).normalized(),
                                                                    vector_tool == VT_ELLIPSE, to_local);
@@ -9046,7 +9052,7 @@ bool MyView::VectorMouseRelease(QMouseEvent *event)
     if(s == nullptr)
         return true;
     if(gesture == VG_LASSO){
-        LassoSelectVectorNodes(vec_lasso, event->modifiers() & Qt::ShiftModifier);
+        LassoSelectVectorNodes(vec_lasso, IsHeld(HK_ADD, event->modifiers()));
         vec_lasso.clear();
         if(viewport())
             viewport()->update();
@@ -9080,14 +9086,12 @@ bool MyView::VectorKeyPress(QKeyEvent *event)
 {
     if(vector_tool == VT_NONE)
         return false;
-    switch(event->key()){
-    case Qt::Key_Escape:
-    case Qt::Key_Return:
-    case Qt::Key_Enter:
+    switch(ShortcutOf(event)){
+    case SC_CANCEL:
+    case SC_FINISH:
         ExitVectorMode();
         return true;
-    case Qt::Key_Delete:
-    case Qt::Key_Cancel:
+    case SC_DELETE:
         if(IsMorphTool(vector_tool) ? DeleteSelectedMorphVertex() : DeleteSelectedVectorNodes())
             return true;
         ExitVectorMode();
@@ -9171,7 +9175,7 @@ bool MyView::MorphMousePress(QMouseEvent *event)
     QList<MorphVertex> &rig = s->morph_vertices;
     const int selected = s->view->morph_selected;
     MorphVertex v;
-    v.parent = (event->modifiers() & Qt::ControlModifier) && selected >= 0 && selected < rig.size() ? selected : -1;
+    v.parent = IsHeld(HK_MORPH_CHAIN, event->modifiers()) && selected >= 0 && selected < rig.size() ? selected : -1;
     v.rest = s->view->FreehandGridToScene().inverted().map(coord);
     v.pos = v.parent >= 0 ? MorphBoneTransform(rig, v.parent).map(v.rest) : v.rest;
     v.weight = qBound(0, morph_weight, 100) / 100.0;
@@ -9198,7 +9202,7 @@ bool MyView::MorphMouseMove(QMouseEvent *event)
         vec_needs_undo = false;
     }
     MoveMorphVertex(s->morph_vertices, vec_edit_node, s->view->FreehandGridToScene().inverted().map(coord),
-                    event->modifiers() & Qt::ControlModifier, vector_tool != VT_MORPH_MOVE);
+                    IsHeld(HK_MORPH_CHAIN, event->modifiers()), vector_tool != VT_MORPH_MOVE);
     vec_last = coord;
     s->view->Refresh(1);
     return true;

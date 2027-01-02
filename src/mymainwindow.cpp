@@ -33,6 +33,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include "framedata.h"
+#include "shortcuts.h"
 #include "stkformat.h"
 #include "uiItems.h"
 #include "updatecheck.h"
@@ -70,6 +71,10 @@ MyMainWindow::MyMainWindow(QWidget *parent, bool headless) :
 {
     ui->setupUi(this);
     setWindowTitle(windowTitle() + " V" APP_VERSION);
+    BindShortcut(SC_CLOSE_ANIMATION, ui->actionCloseAnimation);
+    BindShortcut(SC_USER_MANUAL, ui->actionUserManual);
+    ui->actionDeselectPixels->setShortcutContext(Qt::WidgetShortcut); // the menu only shows the key: the canvas reads it
+    BindShortcut(SC_DESELECT_PIXELS, ui->actionDeselectPixels);
 #ifndef Q_OS_WIN
     // Windows-only: mp4 is encoded by Media Foundation (mfvideo.h). The AVI entry stays: SAM
     // writes that file itself (avimjpeg.h). Other formats go through the user's ffmpeg.
@@ -781,7 +786,7 @@ void MyMainWindow::GetAnimationParams(int option_val){
     my_options->deleteLater();
 }
 /**
- * @details Opens the Settings dialog (handle size, colour scheme). Modal QDialog, so samctl's
+ * @details Opens the Settings dialog (handle size, colour scheme, keyboard shortcuts). Modal QDialog, so samctl's
  * `dialog`/`answer` reach it. On OK the values are applied and saved to config.json
  * (Widget::WriteJson()). After a new handle size every stick view of every frame is refreshed, since the
  * bounding rects pad by handle_size and off-screen frames would otherwise keep stale ones.
@@ -802,17 +807,26 @@ void MyMainWindow::on_actionSettings_triggered()
     QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    QFormLayout *form = new QFormLayout(&dialog);
+    QWidget *general = new QWidget;
+    QFormLayout *form = new QFormLayout(general);
     form->addRow(tr("Handles size"), handles);
     form->addRow(tr("Colour scheme"), schemes);
-    form->addRow(buttons);
+    ShortcutsPage *shortcuts = new ShortcutsPage(buttons->button(QDialogButtonBox::Ok));
+    QTabWidget *tabs = new QTabWidget(&dialog);
+    tabs->setObjectName("settingsTabs");
+    tabs->addTab(general, tr("General"));
+    tabs->addTab(shortcuts, tr("Keyboard shortcuts"));
+    QVBoxLayout *column = new QVBoxLayout(&dialog);
+    column->addWidget(tabs);
+    column->addWidget(buttons);
     if(dialog.exec() != QDialog::Accepted)
         return;
+    shortcuts->Apply();
     if(schemes->currentIndex() != my_widget->color_scheme){
         my_widget->color_scheme = schemes->currentIndex();
         ApplyColorScheme(my_widget->color_scheme);
-        my_widget->WriteJson();
     }
+    my_widget->WriteJson();
     if(handles->value() == handle_size)
         return;
     handle_size = handles->value();

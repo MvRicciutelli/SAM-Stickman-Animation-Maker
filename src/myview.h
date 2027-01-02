@@ -1685,7 +1685,7 @@ private:
     bool band_dragging = false;       ///< true while the selection rectangle is being spanned
     bool multi_dragging = false;      ///< true while the whole selection is being translated by drag
     bool pivot_dragging = false;      ///< true while the transform handle/pivot is being relocated (handle drag or Ctrl+drag on empty canvas)
-    bool space_dragging = false;      ///< true while Space is held: the selection follows the cursor, dragged by its master stick(s)
+    bool space_dragging = false;      ///< true while the SC_DRAG_SELECTION key (Space) is held: the selection follows the cursor, dragged by its master stick(s)
     QPointF multi_center_buffer;      ///< pivot captured at gesture start (rotate/scale origin)
     // ---- transformation box (styled like the pixel-selection gizmo, applied to figures) ----
     int sel_box_gesture = 0;          ///< 0 none, 1 scale (uniform), 2 rotation: drag of a box handle

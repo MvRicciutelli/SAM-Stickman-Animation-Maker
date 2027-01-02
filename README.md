@@ -53,8 +53,12 @@ is out.
 ## Features
 
 **Drawing**
-- Ten kinds of stick: line, rectangle, circle, taper, trapezoid, polygon, multi-line
-  (with a width per vertex), image, freehand raster painting and text.
+- Eleven kinds of stick: line, rectangle, circle, taper, trapezoid, polygon, multi-line
+  (with a width per vertex), image, freehand raster painting, text and vector shapes.
+- Vector sticks hold pen-drawn shapes, several per stick, like layers. Each shape can have its
+  own depth and mask.
+- Freehand painting with layers and masks: brush, eraser, smudge, blur, burn, dodge, sponge,
+  magnet and pixel selections.
 - Any stick can be converted to any other kind in place.
 - Fills and borders can be solid colours, linear or radial gradients, patterns (Photoshop
   `.pat` files or folders of PNG/JPG tiles) or your own images. An on-canvas handle lets you
@@ -67,11 +71,14 @@ is out.
 - Each figure is a tree of sticks: moving a stick carries its children with it.
 - Inverse kinematics chains, a selectable master node, join/split of figures, horizontal
   and vertical flip.
+- Morph vertices bend a freehand drawing when you pose them, with Circles or Bones weights.
 
 **Animating**
 - Frame-by-frame posing, with faded onion skins of as many previous frames as you choose.
 - Generates inbetween frames between two keyframes.
 - One layer per figure, plus per-stick depth ordering.
+- Layer options: opacity, inner and outer shadow, glow, outline, colorize, blur and pixelate.
+- Stick and layer variations: keep several versions (faces, hands, poses) and show one at a time.
 - Copy and paste a single frame or a whole block of frames.
 - Undo/redo, autosave and playback preview.
 - Figure libraries: store figures once and drop them into any scene.
@@ -80,17 +87,26 @@ is out.
 - Imports and exports Pivot Animator `.stk` figures (Pivot 2 and Pivot 5) and Stick Nodes
   `.nodes` figures. Those formats have no gradients or textures, so exported fills become
   flat colours.
+- Also imports (import only) the figures of a Pivot `.piv` animation and Stick Nodes `.nodemc`
+  movie clips.
 - Exports a PNG image sequence, and an AVI video (Motion-JPEG) out of the box on Windows and
   Linux. On Windows it also exports an MP4 video.
-- With FFmpeg you also get WMV and animated GIF (on Linux also MPEG-4 AVI; there is no MP4
-  export on Linux for now). SAM offers to install FFmpeg in one click, or you can point the
-  export dialog at your own install.
+- With FFmpeg you also get WMV, animated GIF and MPEG-4 AVI (there is no MP4 export on Linux
+  for now). SAM offers to install FFmpeg in one click, or you can point the export dialog at
+  your own install.
+
+**Workspace**
+- Several animations open in tabs, with copy and paste between them.
+- Dark, Light and Midtone colour schemes.
+- Editable keyboard shortcuts (**File > Settings > Keyboard shortcuts**).
+- Built-in user manual (**Help > User manual**, or F1).
+- `samctl` command-line client: drives SAM from a terminal or a script, also without a window.
 
 ## Requirements
 
 - Windows 10 or 11, 64-bit; or 64-bit x86 Linux with a glibc as recent as Ubuntu 22.04's.
-- FFmpeg is optional and is never bundled. On Windows it is only needed for WMV and GIF
-  export. On Linux it is needed for the FFmpeg export formats only. SAM can install it for you
+- FFmpeg is optional and is never bundled. On Windows it is only needed for WMV, GIF and
+  MPEG-4 AVI export. On Linux it is needed for the same three formats. SAM can install it for you
   in one click (`winget` on Windows, your package manager on Linux), and the Windows installer
   offers it as an option. You can also install it yourself, for example `sudo apt install ffmpeg`:
   SAM finds it on the `PATH`.
@@ -125,6 +141,8 @@ Uninstalling leaves this folder alone.
 | `.stck`   | one figure, native format                                             |
 | `.stk`    | one figure, Pivot Animator (import/export)                            |
 | `.nodes`  | one figure, Stick Nodes (import/export)                               |
+| `.piv`    | the figures of a Pivot Animator animation (import only)               |
+| `.nodemc` | a Stick Nodes movie clip (import only)                                |
 | `.mbrush` | your own saved brush tips                                             |
 | `.abr`    | Photoshop brushes (read only)                                         |
 | `.pat`    | Photoshop patterns (read only)                                        |
@@ -205,7 +223,8 @@ new test is silently left out. Under the `offscreen` platform no fonts are avail
 so the text-rendering test is skipped. On Linux the steps are the same with `make` in place
 of `mingw32-make` and `./release/tst_characterization` as the program.
 
-Architecture and design notes are in [CLAUDE.md](CLAUDE.md).
+Architecture and design notes are in [CLAUDE.md](CLAUDE.md), with deeper notes per area in
+the [docs](docs) folder (`docs/ARCH_*.md`).
 
 ## License
 

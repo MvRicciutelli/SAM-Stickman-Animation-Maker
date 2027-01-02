@@ -38,6 +38,7 @@ SOURCES += \
     ../src/patternlibrary.cpp \
     ../src/framepresenter.cpp \
     ../src/myview.cpp \
+    ../src/shortcuts.cpp \
     ../src/stick.cpp \
     ../src/stickdata.cpp \
     ../src/stickfiguredata.cpp \
@@ -62,6 +63,7 @@ HEADERS += \
     ../src/framepresenter.h \
     ../src/gradientdialog.h \
     ../src/myview.h \
+    ../src/shortcuts.h \
     ../src/stick.h \
     ../src/stickdata.h \
     ../src/stickfiguredata.h \

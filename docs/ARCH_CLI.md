@@ -86,7 +86,7 @@ they are. After the first segment a name matches at any depth, `Class[i]` only a
 | Command | Effect |
 | --- | --- |
 | `click <target>` | Button click, action trigger (its menu's `aboutToShow` runs first; hidden/disabled = `not available`), entry of an open popup, or a real click on any other widget. |
-| `set <target> <value>` | Slider (`setSliderDown` around `setValue`, so `sliderPressed`/`sliderReleased` handlers run), spin box and line edit (also `editingFinished`), combo (`activated`; index or text), checkable button/action/group box `on\|off`, tab widget index. |
+| `set <target> <value>` | Slider (`setSliderDown` around `setValue`, so `sliderPressed`/`sliderReleased` handlers run), spin box and line edit (also `editingFinished`), combo (`activated`; index or text), key field (`QKeySequenceEdit`; portable text such as `Ctrl+U`), checkable button/action/group box `on\|off`, tab widget index. |
 | `get <target>` | The value `set` takes. |
 | `select <list> <row> [mods]` | Real click on a list row. |
 | `dblclick <list> <row> [mods]` | The SECOND click of a double-click, as recorded: a `select` on the row comes first. |
@@ -123,7 +123,7 @@ Recorded signals are the ones only the user causes, so a handler that changes a 
 not echoed:
 
 - `clicked` (buttons), `triggered` (actions), `sliderReleased`, combo `activated`, line edit
-  `editingFinished`, item view `clicked`/`doubleClicked`, `tabBarClicked`, group box `clicked`,
+  `editingFinished`, key field `editingFinished`, item view `clicked`/`doubleClicked`, `tabBarClicked`, group box `clicked`,
   `customContextMenuRequested` (as `rclick`).
 - Spin box and slider `valueChanged` only while the control is focused or under the mouse (`ponytail:`
   heuristic in `Hook()`; upgrade: `actionTriggered`).

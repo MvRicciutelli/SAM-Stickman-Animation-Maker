@@ -47,6 +47,7 @@
 #include <QStackedWidget>
 #include <QScrollArea>
 #include <QShortcut>
+#include "shortcuts.h"
 #include <QTabBar>
 #include <QtMath>
 #include <QStyle>
@@ -718,7 +719,7 @@ Widget::Widget(QWidget *parent)
         // prima del connect così non lo rimanda indietro
         cap_combo->setCurrentIndex(cap_combo->findData(int(StickData::CAP_ROUND)));
         cap_combo->setToolTip(tr("How the vertices you draw next end or turn a corner; also "
-                                 "applied to the vertices selected with Ctrl. Branch vertices "
+                                 "applied to the vertices selected with {editPoints}. Branch vertices "
                                  "are always drawn round, so forks never spike."));
         cap_row_layout->addWidget(cap_combo, 1);
         multiline_rows->addWidget(cap_line);
@@ -1171,15 +1172,15 @@ Widget::Widget(QWidget *parent)
         mode_tools->addWidget(palette); // page 0: SyncModeTools() relies on it
         QButtonGroup *tool_group = new QButtonGroup(advanced_draw_tab);
         struct { const char *label; int id; QIcon icon; const char *name; } draw_tools[] = {
-            { "Brush (B)", MyView::DT_BRUSH,     QIcon(":/resources/36_brush_00001.png"), "drawBrushBtn" },
-            { "Eraser (E)", MyView::DT_ERASER,    QIcon(":/resources/36_eraser_00001.png"), "drawEraserBtn" },
+            { "Brush ({brush})", MyView::DT_BRUSH,     QIcon(":/resources/36_brush_00001.png"), "drawBrushBtn" },
+            { "Eraser ({eraser})", MyView::DT_ERASER,    QIcon(":/resources/36_eraser_00001.png"), "drawEraserBtn" },
             { "Rectangle: drag a box to paint a rectangle with the current fill and border (Style column)",
               MyView::DT_RECT, QIcon(":/resources/36_rect_00001.png"), "drawRectangleBtn" }, // drawRectBtn is the RECT stick tool
             { "Ellipse: drag a box to paint an ellipse with the current fill and border (Style column)",
               MyView::DT_ELLIPSE, QIcon(":/resources/36_ellipse_00001.png"), "drawEllipseBtn" },
             { "Select",    MyView::DT_SEL_RECT,  QIcon(":/resources/36_rectangle_selection_00001.png"), "drawSelectRectBtn" },
             { "Lasso",     MyView::DT_SEL_LASSO, QIcon(":/resources/36_select_00001.png"), "drawLassoBtn" },
-            { "Polygon selection: click to add vertices; double click, Enter or a click on the first vertex closes it, Esc cancels",
+            { "Polygon selection: click to add vertices; double click, {finish} or a click on the first vertex closes it, {cancel} cancels",
               MyView::DT_SEL_POLY, QIcon(":/resources/36_poly_selection_00001.png"), "drawSelectPolyBtn" },
             { "Transform selected pixels", MyView::DT_TRANSFORM, QIcon(":/resources/36_transform_00001.png"), "drawTransformBtn" },
             { "Paint bucket: fill the selection or a closed area with the Style fill color",
@@ -1237,12 +1238,14 @@ Widget::Widget(QWidget *parent)
             view->SetDrawTool(id);
             sync_tool_buttons();
         });
-        // B and E: as a click on the button, only with a freehand selected and never in the middle
+        // B and E (by default): as a click on the button, only with a freehand selected and never in the middle
         // of a drag. Typing in a text field keeps its letters (it overrides the shortcut).
-        const QPair<Qt::Key, int> tool_keys[] = { { Qt::Key_B, MyView::DT_BRUSH }, { Qt::Key_E, MyView::DT_ERASER } };
+        const QPair<ShortcutId, int> tool_keys[] = { { SC_BRUSH, MyView::DT_BRUSH }, { SC_ERASER, MyView::DT_ERASER } };
         for(const auto &tool_key : tool_keys){
             const int id = tool_key.second;
-            connect(new QShortcut(QKeySequence(tool_key.first), this), &QShortcut::activated, this,
+            QShortcut *key = new QShortcut(this);
+            BindShortcut(tool_key.first, key);
+            connect(key, &QShortcut::activated, this,
                     [this, tool_group, selected_freehand, id]{
                 if(selected_freehand() && !view->play_back && QGuiApplication::mouseButtons() == Qt::NoButton)
                     emit tool_group->idClicked(id);
@@ -1333,7 +1336,7 @@ Widget::Widget(QWidget *parent)
             return row;
         };
         QWidget *wand_row = add_tool("drawWand", ":/resources/36_wand_00001.png",
-            tr("Magic wand: click selects the connected area of similar colour (Shift adds, Alt subtracts)"),
+            tr("Magic wand: click selects the connected area of similar colour ({addToSelection} adds, {removeFromSelection} subtracts)"),
             MyView::DT_WAND);
         AddOptionSpin(wand_row, "drawWandTolerance", tr("Tolerance"), 0, 255, &view->draw_wand_tolerance,
                       tr("Largest difference per colour channel from the clicked pixel (0 = that exact colour)"));
@@ -1397,11 +1400,11 @@ Widget::Widget(QWidget *parent)
         // vertices take too)
         QWidget *morph_row = AddToolWithOptions(advanced_draw_tab, palette, tool_group, col, "drawMorphAdd",
             ":/resources/36_pin_add_00001.png",
-            tr("Add morph vertices: click starts a new rig (Ctrl+click continues the chain from the selected vertex); "
+            tr("Add morph vertices: click starts a new rig ({morphChain}+click continues the chain from the selected vertex); "
                "shows the drawing at rest"), MORPH_TOOL_ID + MyView::VT_MORPH_ADD);
         AddToolButton(palette, tool_group, "drawMorphMove", ":/resources/36_pin_displace_00001.png",
             tr("Move morph vertices: drag turns a vertex about its parent and its chain follows, deforming "
-               "the drawing (Ctrl+drag moves that vertex alone); Delete removes it and its chain"),
+               "the drawing ({morphChain}+drag moves that vertex alone); {delete} removes it and its chain"),
             MORPH_TOOL_ID + MyView::VT_MORPH_MOVE);
         AddToolButton(palette, tool_group, "drawMorphEdit", ":/resources/36_pin_transform_00001.png",
             tr("Edit morph vertices: move the rig's rest position without deforming the drawing"),
@@ -1553,6 +1556,7 @@ Widget::Widget(QWidget *parent)
     else{
         view->LoadLibrary(lib_folder.path()+"/defaultLib.samlib");
     }
+    BindShortcutTexts();
     QString jsonConfigPath = program_folder.path()+"/config.json";
     const bool first_run = !QFile::exists(jsonConfigPath);
     if(first_run){
@@ -1627,6 +1631,8 @@ void Widget::ReadJson(QString path ){
     QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &error);
     file.close();
     QJsonObject recordObject = doc.object();
+    // before the checks: CreateJson() below then keeps the user's keys
+    ShortcutsFromJson(recordObject.value("Shortcuts").toObject());
     // toInt() turns a non-number into 0, so a number is checked for type and range
     auto number_in = [&recordObject](const char *key, int min, int max){
         const int value = recordObject.value(QString(key)).toInt(min - 1);
@@ -1670,7 +1676,7 @@ void Widget::WriteJson( ){
 }
 /**
  * @details Snapshots every persisted setting (canvas size, fps, FFmpeg path, autosave
- * interval, handle size, colour scheme) into a fresh QJsonObject and overwrites the file at `path`. The
+ * interval, handle size, colour scheme, changed shortcuts) into a fresh QJsonObject and overwrites the file at `path`. The
  * sole writer of config.json; ReadJson() and WriteJson() both funnel through here rather
  * than building JSON themselves.
  */
@@ -1685,6 +1691,7 @@ void Widget::CreateJson(QString path ){
     recordObject.insert("Autosave operation interval", QJsonValue::fromVariant(auto_save_interval));
     recordObject.insert("Handles size", QJsonValue::fromVariant(handle_size));
     recordObject.insert("Color scheme", QJsonValue::fromVariant(color_scheme));
+    recordObject.insert("Shortcuts", ShortcutsToJson());
     QJsonDocument doc(recordObject);
     QFile file(path);
     if(!file.open(QIODevice::WriteOnly))
@@ -3152,9 +3159,9 @@ void Widget::BuildBrushTab()
         return spin;
     };
     add_spin("drawSizeSpin", tr("Size"), 1, 500, &view->draw_brush_size, QString(),
-        tr("Brush diameter (Ctrl+drag left or right on the canvas changes it too)"));
+        tr("Brush diameter ({brushSize}+drag left or right on the canvas changes it too)"));
     add_spin("drawOpacitySpin", tr("Opacity"), 0, 100, &view->draw_brush_opacity, tr("%"),
-        tr("Opacity of each dab (Alt+drag left or right on the canvas changes it too)"));
+        tr("Opacity of each dab ({brushOpacity}+drag left or right on the canvas changes it too)"));
     // built-in round tip, "Photoshop-style" parameters: hardness and roundness are baked
     // into the stamp (rebuild_round() below regenerates it), the angle is applied to the stamp
     // and also holds for imported .abr brushes
@@ -4834,7 +4841,7 @@ void Widget::BuildVectorPanel()
     tools->setExclusive(false); // "no tool" is a state too: clicking the active tool turns it off
     struct { const char *tip; int id; QIcon icon; const char *name; } entries[] = {
         { QT_TR_NOOP("Pen: draw shapes. Click = sharp corner, click and drag = curve, click the first "
-                     "point = close, right click = end an open shape. Esc, Enter or a double click = done.\n"
+                     "point = close, right click = end an open shape. {cancel}, {finish} or a double click = done.\n"
                      "Starting on the end point of an open shape continues that shape; starting on the "
                      "outline of the selected shape adds a point there."),
           MyView::VT_PEN, QIcon(":/resources/36_pen_00001.png"), "vectorPenBtn" },
@@ -4842,9 +4849,9 @@ void Widget::BuildVectorPanel()
           MyView::VT_RECT, QIcon(":/resources/36_rect_00001.png"), "vectorRectBtn" },
         { QT_TR_NOOP("Ellipse: drag a box to add an ellipse shape with the current fill and border (Style column)."),
           MyView::VT_ELLIPSE, QIcon(":/resources/36_ellipse_00001.png"), "vectorEllipseBtn" },
-        { QT_TR_NOOP("Lasso: drag around points to select them (Shift adds). Delete removes them."),
+        { QT_TR_NOOP("Lasso: drag around points to select them ({addToSelection} adds). {delete} removes them."),
           MyView::VT_LASSO, QIcon(":/resources/36_select_00001.png"), "vectorLassoBtn" }, // the lasso drawing (files' names are swapped)
-        { QT_TR_NOOP("Rectangle select: drag a box around points to select them (Shift adds). Delete removes them."),
+        { QT_TR_NOOP("Rectangle select: drag a box around points to select them ({addToSelection} adds). {delete} removes them."),
           MyView::VT_RECT_SELECT, QIcon(":/resources/36_rectangle_selection_00001.png"), "vectorRectSelectBtn" }, // the freehand panel's Select icon
         { QT_TR_NOOP("Fill bucket: click a shape to give it the current fill (Style column)."),
           MyView::VT_FILL, QIcon(":/resources/36_fill_00001.png"), "vectorFillBtn" },
@@ -4853,10 +4860,10 @@ void Widget::BuildVectorPanel()
         { QT_TR_NOOP("Fill and border bucket: click a shape to give it both the current fill and the "
                      "current border, width included (Style column)."),
           MyView::VT_FILL_STROKE, QIcon(":/resources/36_fillandstroke_00001.png"), "vectorFillStrokeBtn" },
-        { QT_TR_NOOP("Transform: click a shape to select it (Shift adds or removes one), click a point to "
+        { QT_TR_NOOP("Transform: click a shape to select it ({addToSelection} adds or removes one), click a point to "
                      "select it, drag on empty canvas to lasso points. Drag the selection to move it; the "
-                     "box's squares scale it (Shift on a corner keeps the proportions) and the knob turns "
-                     "it (Shift = 15 degree steps)."),
+                     "box's squares scale it ({snap} on a corner keeps the proportions) and the knob turns "
+                     "it ({snap} = 15 degree steps)."),
           MyView::VT_TRANSFORM, QIcon(":/resources/36_transform_00001.png"), "vectorTransformBtn" } }; // the four-arrow move drawing
     for(const auto &entry : entries){
         QToolButton *b = NewToolButton(palette, entry.icon, tr(entry.tip));
@@ -4875,7 +4882,7 @@ void Widget::BuildVectorPanel()
             b->setChecked(tools->id(b) == active);
         }
     });
-    QLabel *hint = new QLabel(tr("Ctrl+drag moves points and curve handles; Alt+drag on a handle "
+    QLabel *hint = new QLabel(tr("{editPoints}+drag moves points and curve handles; {breakCurve}+drag on a handle "
                                  "makes a sharp corner."), advanced_vector_tab);
     hint->setWordWrap(true);
     col->addWidget(hint);

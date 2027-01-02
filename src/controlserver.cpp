@@ -15,6 +15,7 @@
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QKeySequenceEdit>
 #include <QLineEdit>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -170,11 +171,12 @@ bool IsStandardDialog(const QWidget *widget)
         || qobject_cast<const QColorDialog *>(widget) || qobject_cast<const QMessageBox *>(widget);
 }
 
-/// @details A spin box's line edit, a combo box's popup list: the owner is the control.
+/// @details The line edit of a spin box or a key editor, a combo box's popup list: the owner is the control.
 bool IsCompoundPart(const QWidget *widget)
 {
     for(const QWidget *parent = widget->parentWidget(); parent; parent = parent->parentWidget())
-        if(qobject_cast<const QAbstractSpinBox *>(parent) || qobject_cast<const QComboBox *>(parent))
+        if(qobject_cast<const QAbstractSpinBox *>(parent) || qobject_cast<const QComboBox *>(parent)
+           || qobject_cast<const QKeySequenceEdit *>(parent))
             return true;
     return false;
 }
@@ -224,7 +226,7 @@ bool IsInteractive(const QWidget *widget)
     return qobject_cast<const QAbstractButton *>(widget) || qobject_cast<const QAbstractSlider *>(widget)
         || qobject_cast<const QAbstractSpinBox *>(widget) || qobject_cast<const QComboBox *>(widget)
         || qobject_cast<const QLineEdit *>(widget) || qobject_cast<const QAbstractItemView *>(widget)
-        || qobject_cast<const QTabWidget *>(widget)
+        || qobject_cast<const QTabWidget *>(widget) || qobject_cast<const QKeySequenceEdit *>(widget)
         || (qobject_cast<const QGroupBox *>(widget) && static_cast<const QGroupBox *>(widget)->isCheckable());
 }
 
@@ -244,6 +246,8 @@ QString ValueOf(QObject *object)
         return QString::number(slider->value());
     if(auto *edit = qobject_cast<QLineEdit *>(object))
         return edit->text();
+    if(auto *keys = qobject_cast<QKeySequenceEdit *>(object))
+        return keys->keySequence().toString(QKeySequence::PortableText);
     if(auto *label = qobject_cast<QLabel *>(object))
         return label->text();
     if(auto *button = qobject_cast<QAbstractButton *>(object))
@@ -725,6 +729,13 @@ QString ControlServer::Set(const QString &target, const QString &value)
         edit->setText(value);
         emit edit->textEdited(value);
         emit edit->editingFinished();
+        return QStringLiteral("ok");
+    }
+    if(auto *keys = qobject_cast<QKeySequenceEdit *>(widget)){
+        const QKeySequence key = QKeySequence::fromString(value, QKeySequence::PortableText);
+        if(key.count() != 1 || key[0].key() == Qt::Key_unknown)
+            return QStringLiteral("err ") + target + QStringLiteral(" takes one key, such as Ctrl+U");
+        keys->setKeySequence(key);
         return QStringLiteral("ok");
     }
     if(auto *tabs = qobject_cast<QTabWidget *>(widget)){
@@ -1276,6 +1287,11 @@ void ControlServer::Hook(QWidget *widget)
         connect(edit, &QLineEdit::editingFinished, this, [=]{
             if(Recording())
                 Echo(QStringLiteral("set ") + path() + QLatin1Char(' ') + Quote(edit->text()), InModal(widget));
+        });
+    } else if(auto *keys = qobject_cast<QKeySequenceEdit *>(widget)){
+        connect(keys, &QKeySequenceEdit::editingFinished, this, [=]{
+            if(Recording())
+                Echo(QStringLiteral("set ") + path() + QLatin1Char(' ') + Quote(ValueOf(keys)), InModal(widget));
         });
     } else if(auto *items = qobject_cast<QAbstractItemView *>(widget)){
         const auto row_line = [=](const char *command, const QModelIndex &index){

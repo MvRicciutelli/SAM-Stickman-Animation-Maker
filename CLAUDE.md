@@ -250,6 +250,16 @@ void Widget::on_someBtn_clicked(){
 - Commands run from `ProcessPending()`, outside `readyRead`, so a nested dialog loop can run the `dialog ...` that closes it; replies are therefore last-in first-out around a `modal` notice.
 - Headless = offscreen QPA, plus `QT_QPA_FONTDIR` on Windows (`main.cpp`), and `qoffscreen` shipped by both installer scripts (`bundled-libs-covered` line on Linux).
 
+**Keyboard shortcuts** (`src/shortcuts.*`)
+- `TABLE` in `shortcuts.cpp` is the only place with default keys (none in a `.ui`, no literal `Qt::Key_*` in a handler). A new shortcut = a `ShortcutId`, a `TABLE` row in the same order, and `BindShortcut()` (QShortcut, QAction) or a `case` on `ShortcutOf(event)` in a `keyPressEvent()`.
+- `HELD_TABLE` holds the default Ctrl/Shift/Alt keys of mouse actions: a mouse handler tests `IsHeld(HK_..., event->modifiers())`, never a literal `Qt::*Modifier`. Exceptions that stay: `== Qt::NoModifier` ("nothing held") and `Widget::on_frameListWidget_itemClicked()` (Shift is Qt's own ContiguousSelection key there; the layer lists' ExtendedSelection likewise). Code comments in `myview.cpp` name the default keys.
+- `HELD_TABLE`'s `tools` bits mark actions read in the same gesture: two actions sharing a bit may not share a modifier (`HeldClashOf()`). A new action read together with another needs a common bit, or a user can make both fire at once.
+- A tooltip or label names a key as `{name}` (`{undo}`, `{finish}`, `{addToSelection}`: the names of both tables), in a `.ui` or in code, never as literal text: `BindShortcutTexts()` fills the `toolTip` and `text` of all existing widgets once at the end of the `Widget` constructor's UI setup. A widget built later needs its own call.
+- A row's `name` is the config.json key: never rename it. Changing a row's first default key drops the users' change of that action at the next start (by spec).
+- Default keys must be unique across the table, `also` keys included: two actions on one key both stop working, and `ShortcutsFromJson()` only reverts users' keys, so it cannot fix a default clash.
+- `ShortcutOf()` ignores extra held modifiers unless another action matches exactly (Del with Ctrl still held must work).
+- `Widget::ReadJson()` loads shortcuts before its validity checks, so a config reset keeps them.
+
 **Release** (`docs/ARCH_RELEASE.md`): `VERSION` in `SAM.pro` is the single source; it reaches the code
 only through the generated `version.h` (`APP_VERSION`), never a `-D` define or a literal in a `.ui`.
 The installer is per-user on purpose. Attach the installer to the GitHub release as `SAM-Setup.exe`.

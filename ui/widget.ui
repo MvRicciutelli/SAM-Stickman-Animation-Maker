@@ -170,7 +170,7 @@
                   </size>
                  </property>
                  <property name="toolTip">
-                  <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;&lt;span style=&quot; font-weight:600;&quot;&gt;Undo&lt;/span&gt;&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                  <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;&lt;span style=&quot; font-weight:600;&quot;&gt;Undo&lt;/span&gt; ({undo})&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
                  </property>
                  <property name="styleSheet">
                   <string notr="true">QPushButton {
@@ -213,7 +213,7 @@ QPushButton:pressed{
                   </size>
                  </property>
                  <property name="toolTip">
-                  <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;&lt;span style=&quot; font-weight:600;&quot;&gt;Redo &lt;/span&gt;&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                  <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;&lt;span style=&quot; font-weight:600;&quot;&gt;Redo&lt;/span&gt; ({redo})&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
                  </property>
                  <property name="styleSheet">
                   <string notr="true">QPushButton {
@@ -256,7 +256,7 @@ QPushButton:pressed{
                   </size>
                  </property>
                  <property name="toolTip">
-                  <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;&lt;span style=&quot; font-weight:600;&quot;&gt;Zoom View&lt;/span&gt;&lt;/p&gt;&lt;p&gt;Click and drag right/up to zoom in, left/down to zoom out; hold Shift for 10% steps. Only the display changes: the frame and the render are unchanged.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                  <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;&lt;span style=&quot; font-weight:600;&quot;&gt;Zoom View&lt;/span&gt;&lt;/p&gt;&lt;p&gt;Click and drag right/up to zoom in, left/down to zoom out; hold {snap} for 10% steps. Only the display changes: the frame and the render are unchanged.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
                  </property>
                  <property name="styleSheet">
                   <string notr="true">QPushButton {
@@ -299,7 +299,7 @@ QPushButton:pressed{
                   </size>
                  </property>
                  <property name="toolTip">
-                  <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;&lt;span style=&quot; font-weight:600;&quot;&gt;Rotate View&lt;/span&gt;&lt;/p&gt;&lt;p&gt;Click and drag to rotate the view, hold Shift to snap to 15° steps. Only the display turns: the frame and the render are unchanged.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                  <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;&lt;span style=&quot; font-weight:600;&quot;&gt;Rotate View&lt;/span&gt;&lt;/p&gt;&lt;p&gt;Click and drag to rotate the view, hold {snap} to snap to 15° steps. Only the display turns: the frame and the render are unchanged.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
                  </property>
                  <property name="styleSheet">
                   <string notr="true">QPushButton {
@@ -560,7 +560,7 @@ QPushButton:pressed{
                   </size>
                  </property>
                  <property name="toolTip">
-                  <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Select &amp;amp; Move tool&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                  <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Select &amp;amp; Move tool&lt;/p&gt;&lt;p&gt;Hold {dragSelection} to drag the selected figures. {delete} deletes the selection.&lt;/p&gt;&lt;p&gt;{addToSelection}+click a figure adds it to the selection, {removeFromSelection}+click removes it. {editPoints}+click selects vertices, {editPoints}+drag on the empty canvas moves the pivot.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
                  </property>
                  <property name="autoFillBackground">
                   <bool>false</bool>
@@ -1304,7 +1304,7 @@ QPushButton:pressed{
          </size>
         </property>
         <property name="toolTip">
-         <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Freehand stick tool:&lt;/p&gt;&lt;p&gt;Click twice to place an invisible stick, then paint on it in draw mode with brush/eraser. Esc or Enter finishes.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+         <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Freehand stick tool:&lt;/p&gt;&lt;p&gt;Click twice to place an invisible stick, then paint on it in draw mode with brush/eraser. {cancel} or {finish} finishes.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
         </property>
         <property name="styleSheet">
          <string notr="true">QPushButton {
@@ -1503,7 +1503,7 @@ QPushButton:pressed{
          </size>
         </property>
         <property name="toolTip">
-         <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Polygon tool:&lt;/p&gt;&lt;p&gt;Two clicks draw the base stick, then each click adds a vertex. Finish with Enter, Esc, a double click or a click on the starting point. Click a polygon's edge to insert vertices, drag a vertex to move it, Alt+click deletes it.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+         <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Polygon tool:&lt;/p&gt;&lt;p&gt;Two clicks draw the base stick, then each click adds a vertex. Finish with {finish}, {cancel}, a double click or a click on the starting point. Click a polygon's edge to insert vertices, drag a vertex to move it, {deletePoint}+click deletes it. Hold {editPoints} to edit without starting a new polygon.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
         </property>
         <property name="styleSheet">
          <string notr="true">QPushButton {
@@ -1552,7 +1552,7 @@ QPushButton:pressed{
          </size>
         </property>
         <property name="toolTip">
-         <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Multi-line tool:&lt;/p&gt;&lt;p&gt;Every click adds a point to the path. Finish with Enter or a double click, Esc cancels. Click a multi-line's segment (or hold Ctrl) to insert a point at its middle and drag it; Alt+click deletes a point. With the select tool, Ctrl(+Shift)-click vertices and use the taper sliders to set per-vertex width and curvature.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+         <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Multi-line tool:&lt;/p&gt;&lt;p&gt;Every click adds a point to the path. Finish with {finish} or a double click, {cancel} cancels. Click a multi-line's segment to insert a point at its middle and drag it; {deletePoint}+click deletes a point. Hold {editPoints} to edit without starting a new line. With the select tool, {editPoints}+click vertices ({addToSelection} adds more) and use the taper sliders to set per-vertex width and curvature.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
         </property>
         <property name="styleSheet">
          <string notr="true">QPushButton {
@@ -1650,7 +1650,7 @@ QPushButton:pressed{
          </size>
         </property>
         <property name="toolTip">
-         <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vector stick tool:&lt;/p&gt;&lt;p&gt;Click twice to place the stick, then draw shapes: a click adds a sharp corner, click and drag adds a curve, clicking the first point closes the shape, a right click ends an open one. Esc, Enter, a double click or another tool finish drawing. The Vector Shapes tab lists the shapes as layers, re-enters drawing (pen), selects points with a lasso and paints fills and borders with its buckets; Ctrl+drag moves points and bezier handles.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+         <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vector stick tool:&lt;/p&gt;&lt;p&gt;Click twice to place the stick, then draw shapes: a click adds a sharp corner, click and drag adds a curve, clicking the first point closes the shape, a right click ends an open one. {cancel}, {finish}, a double click or another tool finish drawing. The Vector Shapes tab lists the shapes as layers, re-enters drawing (pen), selects points with a lasso and paints fills and borders with its buckets; {editPoints}+drag moves points and bezier handles.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
         </property>
         <property name="styleSheet">
          <string notr="true">QPushButton {
@@ -2590,7 +2590,7 @@ QPushButton:pressed{
                             </size>
                            </property>
                            <property name="toolTip">
-                            <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Plastic Move Tool:&lt;/p&gt;&lt;p&gt;this tool freely moves the stick endpoint.&lt;/p&gt;&lt;p&gt;Alt: move only the handle, the drawn shape stays where it is (its Stick Transform makes up the difference). Not for line, taper, rectangle and circle sticks.&lt;/p&gt;&lt;p&gt;Ctrl: the chain below moves rigidly with the endpoint. Works with Alt too.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                            <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Plastic Move Tool:&lt;/p&gt;&lt;p&gt;this tool freely moves the stick endpoint.&lt;/p&gt;&lt;p&gt;{keepShape}: move only the handle, the drawn shape stays where it is (its Stick Transform makes up the difference). Not for line, taper, rectangle and circle sticks.&lt;/p&gt;&lt;p&gt;{rigidChain}: the chain below moves rigidly with the endpoint. Works with {keepShape} too.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
                            </property>
                            <property name="styleSheet">
                             <string notr="true">QPushButton {

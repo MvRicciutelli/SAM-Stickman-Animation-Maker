@@ -70,6 +70,7 @@ SOURCES += \
     src/mymainwindow.cpp \
     src/myview.cpp \
     src/patternlibrary.cpp \
+    src/shortcuts.cpp \
     src/sleeper.cpp \
     src/stick.cpp \
     src/stickdata.cpp \
@@ -108,6 +109,7 @@ HEADERS += \
     src/mymainwindow.h \
     src/myview.h \
     src/patternlibrary.h \
+    src/shortcuts.h \
     src/sleeper.h \
     src/stick.h \
     src/stickdata.h \
