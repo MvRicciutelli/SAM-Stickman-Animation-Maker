@@ -3485,7 +3485,6 @@ void Widget::BuildResizableSidebars()
         sizes << column->sizeHint().width() + scroll_bar;
     };
     add_column(ui->toolsFrame);
-    ui->viewBox->setMinimumSize(0, 0); // was 800x500: the view already scrolls by itself
     split->addWidget(ui->viewFrame);
     split->setCollapsible(1, false);
     // extra space goes to the canvas, not to the columns (which do give up their spare width
@@ -3510,7 +3509,9 @@ void Widget::BuildResizableSidebars()
     // to drag
     split->setObjectName("sidebarSplitter");
     split->setHandleWidth(7);
-    split->setStyleSheet("#sidebarSplitter::handle { background: palette(mid); margin: 0 2px; }"
+    // margin 0: with the app sheet's QFrame margin Qt leaves 12 px unused at a scroll area's right and bottom
+    split->setStyleSheet("#sidebarSplitter > QScrollArea, #viewFrame, MyView { margin: 0px; }"
+                         "#sidebarSplitter::handle { background: palette(mid); margin: 0 2px; }"
                          "#sidebarSplitter::handle:hover { background: palette(highlight); margin: 0; }");
     // la lista layer e il nome erano limitati alla larghezza fissa della loro colonna
     ui->stickLayerView->setMaximumWidth(QWIDGETSIZE_MAX);

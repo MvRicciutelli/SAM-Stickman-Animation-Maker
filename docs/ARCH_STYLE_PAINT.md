@@ -62,16 +62,20 @@ Hardness, Roundness, Spacing, Angle, Eraser softness, Size jitter, Angle jitter 
 
 Two window stylesheet margin traps:
 - `QFrame { margin-top: 6px }`: Qt counts it on every side of a scroll area (12 px unused), so
-  `#drawBrushTab { margin: 0px; }` cancels it.
+  `#drawBrushTab { margin: 0px; }` cancels it. The splitter's own stylesheet cancels it the same
+  way (`margin: 0px`) for the columns' scroll areas, `#viewFrame` and `MyView`.
 - `QLabel` had `margin: 0px -6px`, which cut the first letter of labels all over the window. It is now
   `margin: 0px`. Keep the explicit 0: with no margin the text sits a few pixels lower.
 
 The bottom row (tools column | canvas | Style column | layers column) is one
 `QSplitter` built by `Widget::BuildResizableSidebars()`, with each side column inside
-a `QScrollArea`. It lifts the .ui's fixed column widths and the `viewBox`'s 800x500
-minimum, which kept the window from going below about 1600x1000 together with
-`bottomframe`'s old 600 px minimum (gone now, see below). `groupBox_9` (it held tools +
-canvas) is deleted there.
+a `QScrollArea`. It lifts the .ui's fixed column widths, which kept the window from going
+below about 1600x1000 together with `bottomframe`'s old 600 px minimum (gone now, see
+below) and the 800x500 minimum of the `viewBox` group box around the canvas (that box no
+longer exists: `viewFrame` holds `viewLayout`, the tab bar and canvas, directly).
+`groupBox_9` (it held tools + canvas) is deleted there. The columns and canvas sit 3 px
+from the splitter handles, and 0 px from the window's outer sides: these are the layout
+margins of `toolsFrame`, `viewFrame`, `groupBox_3` and `layersFrame` in `ui/widget.ui`.
 
 **When the window narrows, the side columns give up their spare width before the canvas
 shrinks; when it widens, they get it back before the canvas grows** (`BottomRowSplitter`,
