@@ -14350,41 +14350,35 @@ private slots:
         }
     }
 
-    // The mode tools' palette (toolpalette.h): rows of two at its default width, more or fewer when it
-    // is resized, always in the order the tools were added, and a scroll bar only when they don't fit.
-    void ToolPaletteFlowsItsButtonsAndScrolls()
+    // The mode tools' palette (toolpalette.h): two rows filled column by column, in the order the tools were
+    // added, whose buttons shrink together with their icons when the height or the width is short.
+    void ToolPaletteKeepsTwoRowsAndShrinksItsButtons()
     {
-        QWidget host; // a window of its own could not be this narrow (the system's minimum)
-        host.resize(400, 600);
+        QWidget host;
+        host.resize(900, 200);
         ToolPalette palette("testToolPalette");
         palette.setParent(&host);
-        QList<QWidget *> buttons;
-        for (int i = 0; i < 19; i++) { // the freehand palette's count
-            QWidget *button = new QWidget;
-            button->setFixedSize(ToolPalette::BUTTON, ToolPalette::BUTTON);
-            palette.AddTool(button);
-            buttons << button;
+        QList<QToolButton *> buttons;
+        for (int i = 0; i < 19; i++) { // an odd count: the last column is half full
+            buttons << NewIconButton(nullptr, QIcon(), QString(), QString(), ToolPalette::BUTTON);
+            palette.AddTool(buttons.last());
         }
-        const int step = ToolPalette::BUTTON + 1;
-        auto check_rows = [&](int columns) {
-            QCoreApplication::processEvents();
-            for (int i = 0; i < buttons.size(); i++)
-                QCOMPARE(buttons[i]->pos(), QPoint((i % columns) * step, (i / columns) * step));
-        };
-        palette.resize(palette.sizeHint().width(), 10 * step);
+        QCOMPARE(palette.sizeHint(), QSize(10 * 43 - 1, 2 * 43 - 1));
         host.show();
-        check_rows(2);
-        QVERIFY(!palette.verticalScrollBar()->isVisible());
-        palette.resize(palette.width(), 3 * step); // too short: scrolls, still two a row
-        check_rows(2);
-        QVERIFY(palette.verticalScrollBar()->isVisible());
-        palette.resize(palette.WidthFor(4), 3 * step);
-        check_rows(4);
-        palette.resize(palette.WidthFor(2) - 1, 3 * step);
-        check_rows(1);
-        palette.resize(palette.WidthFor(2), 10 * step); // back: the emptied rows leave no gap behind
-        check_rows(2);
-        QVERIFY(!palette.verticalScrollBar()->isVisible());
+        auto check = [&](const QSize &size, int side) {
+            palette.resize(size);
+            QCoreApplication::processEvents();
+            for (int i = 0; i < buttons.size(); i++) {
+                QCOMPARE(buttons[i]->geometry(),
+                         QRect((i / 2) * (side + 1), (i % 2) * (side + 1), side, side));
+                QCOMPARE(buttons[i]->iconSize(), QSize(side - 6, side - 6));
+            }
+        };
+        check(palette.sizeHint(), 42);
+        check(QSize(800, 57), 28);                         // short
+        check(QSize(10 * 31 - 1, 85), 30);                 // narrow
+        check(palette.minimumSizeHint() - QSize(9, 9), 25); // never below the minimum
+        check(palette.sizeHint(), 42);                     // and back
     }
 };
 

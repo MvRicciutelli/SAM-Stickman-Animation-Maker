@@ -83,34 +83,38 @@ crushed while the tools column kept a hundred unneeded pixels. No stretch factor
 the rule either, because a stretch factor applies to growing as well. Measured by dragging
 the window edge in 10 px steps, 1920 -> 1500 -> 1920: no drift.
 
-**The tools column widens until all its tabs show, while the canvas can spare it**
-(`BottomRowSplitter::FitToolTabs()`). The width comes from the canvas, but only if the canvas
+**The tools column starts wide enough for the tabs of any stick type, while the canvas can spare it**
+(`BottomRowSplitter::FitToolTabs()`). The width comes from the canvas, but only as far as the canvas
 viewport still fits 130% of the frame's on-screen width afterwards. Height is not checked, since
-the column takes only width. The column never gets wider than the tab bar's `sizeHint()`. The fit
-runs on a resize and on a `LayoutRequest` to `toolsTabWidget`, which a tab insert or remove posts,
-so selecting another stick type triggers it. It waits while `CanvasBusy()`: a mouse button is
-down (the press that selects a stick is the one that changes the tabs, and widening then would
-slide the canvas under the drag it starts), a stick is between its two clicks, or the animation is
-playing. It only grows: a shorter tab set doesn't shrink the column back,
-or the canvas would shift on every selection. Once the user drags that column's handle, it stops
-for good. Measured at 1900 px: the trapezoid tab set took the column from 201 to 370 px. At
-1350 px the canvas is under 130% and the column returns to scroll arrows.
+the column takes only width. The target is `widest_tabs`, measured once in `showEvent()` (before the
+first paint) on a probe tab bar holding the longest title `Animation::UpdateTab()` puts up
+("Trapezoid Editing"): a longer title for a new type must go in that list.
+- The fit runs when the window appears and on a resize, NEVER on a selection. It used to follow the
+  tabs shown, so the first freehand stick took the column from 321 to 399 px and the canvas jumped.
+- It only grows, and stops for good once the user drags that column's handle.
+- An IK stick's extra tab ("IK properties") is not reserved for: it may bring up the scroll arrows.
+- Measured: 427 px from the start at 1900 px, no column or canvas resize over seven stick types. At
+  1600 px and below (frame 720 px wide) the canvas has nothing to spare, and the tab bar scrolls.
 
-**The mode tools' buttons stand between the tools column and the canvas.** `Widget::mode_tools`
-(a `QStackedWidget`, `modeTools`) has two `ToolPalette` pages (`toolpalette.h`, a `QScrollArea`):
-`drawToolPalette` (freehand, page 0) and `vectorToolPalette` (page 1). The first row of the freehand
-palette is stroke Undo/Redo (`drawUndoBtn`, `drawRedoBtn`). Option rows, layer lists and
-the other controls stay in the tabs, so clicking a palette button brings up the tool's tab
-(`ShowToolOptions()`, which adds it if missing). Rows hold two buttons at the default width;
-dragging the palette's right edge gives more or one, and a short window gets a vertical scroll bar,
-whose room is always left out of the column count. The canvas's entry in the bottom row is a nested
-`QSplitter` (`canvasSplitter`: `mode_tools` | `viewFrame`) where only the canvas stretches, so
-dragging the tools column's edge carries the palette along at its own width.
+**The mode tools' buttons stand at the right of the Draw Tools group.** `Widget::mode_tools`
+(a `QStackedWidget`, `modeTools`) has two `ToolPalette` pages (`toolpalette.h`):
+`drawToolPalette` (freehand, page 0) and `vectorToolPalette` (page 1). `Widget`'s constructor puts
+`drawtools` and `mode_tools` in one row of `verticalLayout_5`. The buttons fill two rows column by
+column. Stroke Undo/Redo has no button here: the top bar's go through `MyView::Undo()`/`Redo()`,
+which step the stroke chain in draw mode. Option rows, layer lists and the other controls stay in the tabs, so clicking a
+palette button brings up the tool's tab (`ShowToolOptions()`, which adds it if missing).
+- The palette places its buttons itself (no layout): 42 px each, less (down to 25) when the row is
+  short or the window narrow, with the icon scaled along.
+- Showing it must not move the canvas. So `mode_tools` has an *Ignored* vertical policy (the row
+  keeps the height `drawtools` asks for) AND the maximum height of `drawtools` (without it the
+  row grew and pushed the canvas down 53 px at 1600x1000).
+
 `BottomRowSplitter::SyncModeTools()` shows the palette of the SELECTED stick (`MyView::MorphStick()`
 or `VectorStick()`), none otherwise. It does not follow the tabs: `ChangeTool()` puts up the tab of
-the tool being left even without such a stick. It runs on the same timer as the fit (restarted also
-by `selectionChanged` and `UndoIndexChanged`) and waits on `CanvasBusy()` too, because showing or
-hiding the palette moves the canvas. `ToolPaletteFlowsItsButtonsAndScrolls` pins the palette.
+the tool being left even without such a stick. It runs on `fit_timer`, restarted by `selectionChanged`,
+`UndoIndexChanged` and a `LayoutRequest` to `toolsTabWidget` (a tab inserted or removed), and waits while
+`CanvasBusy()`: a mouse button is down, a stick is between its two clicks, or the animation is playing.
+`ToolPaletteKeepsTwoRowsAndShrinksItsButtons` pins the palette.
 
 The .ui's icon buttons paint their 50 px PNGs through the stylesheet **`image:`** property,
 never `background-image:`. A background image is never scaled, so a button the layout

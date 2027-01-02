@@ -1,71 +1,57 @@
 #ifndef TOOLPALETTE_H
 #define TOOLPALETTE_H
 
-#include <QGridLayout>
-#include <QScrollArea>
-#include <QScrollBar>
+#include <QList>
 #include <QToolButton>
 
+constexpr int BUTTON_RIM = 6; ///< what an icon button's border adds to its icon's side, in pixels
+
 /**
- * @brief The tool buttons of one drawing mode (freehand or vector), beside the canvas: rows of two,
- *        or of as many as fit once the user resizes it, with a scroll bar when the height is short.
+ * @brief The tool buttons of one drawing mode (freehand or vector), at the right of the Draw Tools group:
+ *        two rows, filled column by column, whose buttons shrink when the height or the width is short.
  */
-class ToolPalette : public QScrollArea
+class ToolPalette : public QWidget
 {
 public:
-    static constexpr int BUTTON = 42; ///< side of a tool button, in pixels
+    static constexpr int BUTTON = 42;     ///< side of a tool button, in pixels
+    static constexpr int MIN_BUTTON = 25; ///< the smallest side, the one of the .ui's icon buttons
+    static constexpr int ROWS = 2;
+    static constexpr int SPACING = 1;
 
-    explicit ToolPalette(const QString &name)
-    {
-        setObjectName(name);
-        setFrameShape(QFrame::NoFrame);
-        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); // the rows adapt to the width instead
-        setWidgetResizable(true);
-        QWidget *page = new QWidget;
-        grid = new QGridLayout(page);
-        grid->setContentsMargins(0, 0, 0, 0);
-        grid->setSpacing(1);
-        grid->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-        setWidget(page);
-        setMinimumWidth(WidthFor(1));
-    }
+    explicit ToolPalette(const QString &name) { setObjectName(name); }
 
     /// @brief Adds @p button after the others (the palette becomes its parent).
-    void AddTool(QWidget *button)
+    void AddTool(QToolButton *button)
     {
-        const int cell = grid->count();
-        grid->addWidget(button, cell / columns, cell % columns);
+        button->setParent(this);
+        tools << button;
     }
 
-    /// @brief The width that fits @p count buttons a row, with room for the scroll bar.
-    int WidthFor(int count) const
+    /// @brief The size that fits every button at @p side pixels.
+    QSize SizeFor(int side) const
     {
-        return count * (BUTTON + grid->spacing()) - grid->spacing() + verticalScrollBar()->sizeHint().width();
+        const int columns = (tools.size() + ROWS - 1) / ROWS;
+        return QSize(columns * (side + SPACING) - SPACING, ROWS * (side + SPACING) - SPACING);
     }
 
-    QSize sizeHint() const override { return QSize(WidthFor(2), QScrollArea::sizeHint().height()); }
+    QSize sizeHint() const override { return SizeFor(BUTTON); }
+    QSize minimumSizeHint() const override { return SizeFor(MIN_BUTTON); }
 
 protected:
-    /// The scroll bar's room is always left out, shown or not, so its appearing never changes the rows.
-    void resizeEvent(QResizeEvent *event) override
+    void resizeEvent(QResizeEvent *) override
     {
-        QScrollArea::resizeEvent(event);
-        int fit = 1;
-        while(WidthFor(fit + 1) <= width())
-            fit++;
-        if(fit == columns)
-            return;
-        columns = fit;
-        QList<QLayoutItem*> items;
-        while(QLayoutItem *item = grid->takeAt(0))
-            items << item;
-        for(int i = 0; i < items.size(); i++)
-            grid->addItem(items[i], i / columns, i % columns);
+        int side = BUTTON;
+        while(side > MIN_BUTTON && (SizeFor(side).width() > width() || SizeFor(side).height() > height()))
+            side--;
+        for(int i = 0; i < tools.size(); i++){
+            tools[i]->setFixedSize(side, side);
+            tools[i]->setIconSize(QSize(side - BUTTON_RIM, side - BUTTON_RIM));
+            tools[i]->move((i / ROWS) * (side + SPACING), (i % ROWS) * (side + SPACING));
+        }
     }
 
 private:
-    QGridLayout *grid;
-    int columns = 2;
+    QList<QToolButton*> tools;
 };
 
 /// @details The panels' tool buttons (draw mode, vector): flat until hovered (raised), sunken while
@@ -91,7 +77,7 @@ inline QToolButton *NewIconButton(QWidget *parent, const QIcon &icon, const QStr
 {
     QToolButton *b = new QToolButton(parent);
     b->setIcon(icon);
-    b->setIconSize(QSize(side - 6, side - 6));
+    b->setIconSize(QSize(side - BUTTON_RIM, side - BUTTON_RIM));
     b->setFixedSize(side, side);
     b->setText(text);
     b->setToolTip(tip);

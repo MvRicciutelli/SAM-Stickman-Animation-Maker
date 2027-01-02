@@ -48,6 +48,7 @@
 #include <QScrollArea>
 #include <QShortcut>
 #include <QTabBar>
+#include <QtMath>
 #include <QStyle>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -1145,7 +1146,17 @@ Widget::Widget(QWidget *parent)
     advanced_draw_tab = new QWidget();
     mode_tools = new QStackedWidget(this);
     mode_tools->setObjectName("modeTools");
+    mode_tools->setStyleSheet("#modeTools, #drawToolPalette, #vectorToolPalette { border: none; margin: 0px; }"); // not the app sheet's frame
+    // the row keeps the Draw Tools group's height, or showing the palette would move the canvas
+    mode_tools->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Ignored);
+    mode_tools->setMaximumHeight(ui->drawtools->maximumHeight());
     mode_tools->hide(); // until a stick with tools is selected (BottomRowSplitter::SyncModeTools())
+    QHBoxLayout *draw_row = new QHBoxLayout;
+    const int draw_index = ui->verticalLayout_5->indexOf(ui->drawtools);
+    ui->verticalLayout_5->removeWidget(ui->drawtools);
+    draw_row->addWidget(ui->drawtools);
+    draw_row->addWidget(mode_tools, 1); // takes the spare width, so it stands right after the group
+    ui->verticalLayout_5->insertLayout(draw_index, draw_row);
     {
         QVBoxLayout *col = new QVBoxLayout(advanced_draw_tab);
 
@@ -1153,20 +1164,11 @@ Widget::Widget(QWidget *parent)
         // three pixel-selection tools (rectangle, lasso, polygon), the transform of the selected pixels and the
         // paint bucket. The QButtonGroup keeps them exclusive; every click goes to
         // MyView::SetDrawTool(), which drops the selection when switching to a stroke tool.
-        // 36x36 PNGs shown 1:1 in the palette beside the canvas; the hover/pressed/checked look comes from
+        // 36x36 PNGs in the palette next to the Draw Tools group; the hover/pressed/checked look comes from
         // ToolButtonStyle() (the magic wand, smudge, blur, magnet, burn, dodge, sponge and morph buttons are
         // created at the end of this block)
         ToolPalette *palette = new ToolPalette("drawToolPalette");
         mode_tools->addWidget(palette); // page 0: SyncModeTools() relies on it
-        // session undo/redo, for strokes and layer edits alike: a row of their own above the tools
-        QToolButton *undo_btn = NewIconButton(palette, QIcon(":/resources/undo_00001.png"), tr("Undo"),
-                                              tr("Undo the last stroke or layer edit"), ToolPalette::BUTTON);
-        QToolButton *redo_btn = NewIconButton(palette, QIcon(":/resources/redo_00001.png"), tr("Redo"),
-                                              tr("Redo the last undone stroke or layer edit"), ToolPalette::BUTTON);
-        undo_btn->setObjectName("drawUndoBtn");
-        redo_btn->setObjectName("drawRedoBtn");
-        palette->AddTool(undo_btn);
-        palette->AddTool(redo_btn);
         QButtonGroup *tool_group = new QButtonGroup(advanced_draw_tab);
         struct { const char *label; int id; QIcon icon; const char *name; } draw_tools[] = {
             { "Brush (B)", MyView::DT_BRUSH,     QIcon(":/resources/36_brush_00001.png"), "drawBrushBtn" },
@@ -1320,8 +1322,6 @@ Widget::Widget(QWidget *parent)
         // the canvas is painted through the transform it entered with (EnterDrawMode()
         // bakes it into the pixels and resets it): changing it mid-session would shift the strokes
         connect(view, &MyView::DrawModeChanged, advanced_transform_tab, &QWidget::setDisabled);
-        connect(undo_btn, &QToolButton::clicked, this, [this]{ view->DrawStrokeUndo(); });
-        connect(redo_btn, &QToolButton::clicked, this, [this]{ view->DrawStrokeRedo(); });
 
         // the tools added later (magic wand, smudge, blur, magnet, burn, dodge, sponge), created last
         // (AddToolWithOptions()), the buttons after the first nine tools
@@ -3301,13 +3301,11 @@ namespace {
  * the width the user last dragged it to. Below the columns' needs QSplitter's own rule applies
  * again: the canvas shrinks to its minimum, then the columns scroll.
  *
- * The tools column also widens, from the canvas, until every tab of `tools_tabs` shows instead
+ * The tools column also widens, from the canvas, until the tabs of ANY stick type show instead
  * of the scroll arrows, but only while the canvas still fits 130% of the frame's on-screen
- * width, and never past what the tabs need. That runs on a resize and whenever the tabs change
- * (selecting another stick type), and stops for good once the user drags that column's handle.
- *
- * The canvas's entry is itself a splitter: the mode tools' palettes, then the canvas. Only the canvas
- * stretches in it, so dragging the tools column's edge carries the palettes along at their own width.
+ * width, and never past what the tabs need. That runs when the window appears and on a resize,
+ * never on a selection (which would move the canvas), and stops for good once the user drags
+ * that column's handle.
  */
 class BottomRowSplitter : public QSplitter
 {
@@ -3325,18 +3323,15 @@ public:
                 return;
             }
             SyncModeTools();
-            QList<int> s = sizes();
-            if(FitToolTabs(s))
-                setSizes(s);
         });
     }
     QList<int> preferred; ///< per widget, as sizes(); the canvas's entry is not used
     static constexpr int CANVAS = 1;
     QTabWidget *tools_tabs = nullptr; ///< the tools column's tabs, watched by eventFilter()
     MyView *canvas = nullptr;         ///< the view showing my_rect
-    QStackedWidget *mode_tools = nullptr; ///< Widget::mode_tools, left of the canvas
+    QStackedWidget *mode_tools = nullptr; ///< Widget::mode_tools, at the right of the Draw Tools group
     std::function<void(bool)> show_brush_tab; ///< Widget::ShowBrushTab()
-    QTimer fit_timer;                 ///< runs SyncModeTools() and FitToolTabs() once events settle
+    QTimer fit_timer;                 ///< runs SyncModeTools() once events settle
 
     /// A tab inserted into or removed from `tools_tabs` posts it a LayoutRequest.
     bool eventFilter(QObject *watched, QEvent *event) override
@@ -3347,6 +3342,23 @@ public:
     }
 
 protected:
+    /// Before the first paint, but with the children laid out and styled: the tabs can be measured.
+    void showEvent(QShowEvent *event) override
+    {
+        QSplitter::showEvent(event);
+        if(widest_tabs > 0)
+            return;
+        // the tabs every type has, plus the longest title Animation::UpdateTab() puts up for one
+        QTabBar probe(tools_tabs);
+        for(const char *title : { "Transform", "Trapezoid Editing", "Stick Transform", "Libraries", "Variations" })
+            probe.addTab(title);
+        probe.ensurePolished();
+        widest_tabs = probe.sizeHint().width();
+        QList<int> s = sizes();
+        if(FitToolTabs(s))
+            setSizes(s);
+    }
+
     void resizeEvent(QResizeEvent *event) override
     {
         QList<int> s = sizes(); // still the ones from before the resize
@@ -3386,11 +3398,11 @@ protected:
 
 private:
     bool tools_dragged = false;
+    int widest_tabs = 0; ///< the tab bar's width for the stick type with the longest tabs, 0 = not shown yet
 
     /**
-     * @brief Whether the canvas must stay where it is for now: a button is down (the press that selects
-     *        a stick changes the tabs and the palette, and moving the canvas then would slide it under the
-     *        drag that press starts), a stick is between its two clicks, or the animation is playing.
+     * @brief Whether the panels must stay as they are for now: a button is down (the press that selects
+     *        a stick may start a drag), a stick is between its two clicks, or the animation is playing.
      */
     bool CanvasBusy() const
     {
@@ -3409,15 +3421,12 @@ private:
         show_brush_tab(freehand);
         if(shown)
             mode_tools->setCurrentIndex(freehand ? 0 : 1);
-        if(mode_tools->isHidden() != shown)
-            return;
         mode_tools->setVisible(shown);
-        static_cast<QSplitter*>(widget(CANVAS))->refresh(); // FitToolTabs() reads the canvas's new width
     }
 
     /**
-     * @brief Widens the tools column in `s`, taking the width from the canvas, until every tab
-     *        shows, if the canvas then still fits 130% of the frame's on-screen width.
+     * @brief Widens the tools column in `s`, taking the width from the canvas, until the tabs of
+     *        every stick type show, or as far as the canvas still fits 130% of the frame's on-screen width.
      * @param s target sizes; the widgets themselves still have their current ones.
      * @return whether `s` changed.
      */
@@ -3430,13 +3439,12 @@ private:
         // the tab bar gets the tab widget's width from its own x on, so this is what the
         // column is short of (negative: what it has to spare)
         const QTabBar *bar = tools_tabs->tabBar();
-        const int short_of = bar->sizeHint().width() - (tools_tabs->width() - bar->x());
-        const int grow = widget(0)->width() + short_of - s[0];
-        if(grow <= 0)
-            return false;
-        const int viewport = canvas->viewport()->width() + s[CANVAS] - widget(CANVAS)->width() - grow;
+        const int short_of = qMax(widest_tabs, bar->sizeHint().width()) - (tools_tabs->width() - bar->x());
         // ponytail: width only, since that's all the column takes; a short canvas doesn't block it
-        if(viewport < 1.3 * canvas->mapFromScene(my_rect->sceneBoundingRect()).boundingRect().width())
+        const int viewport = canvas->viewport()->width() + s[CANVAS] - widget(CANVAS)->width();
+        const int spare = viewport - qCeil(1.3 * canvas->mapFromScene(my_rect->sceneBoundingRect()).boundingRect().width());
+        const int grow = qMin(widget(0)->width() + short_of - s[0], spare);
+        if(grow <= 0)
             return false;
         s[0] += grow;
         s[CANVAS] -= grow;
@@ -3472,13 +3480,7 @@ void Widget::BuildResizableSidebars()
     };
     add_column(ui->toolsFrame);
     ui->viewBox->setMinimumSize(0, 0); // was 800x500: the view already scrolls by itself
-    // the palettes' own handle, next to the canvas: see BottomRowSplitter
-    QSplitter *canvas_split = new QSplitter(Qt::Horizontal);
-    canvas_split->setChildrenCollapsible(false);
-    canvas_split->addWidget(mode_tools);
-    canvas_split->addWidget(ui->viewFrame);
-    canvas_split->setStretchFactor(1, 1);
-    split->addWidget(canvas_split);
+    split->addWidget(ui->viewFrame);
     split->setCollapsible(1, false);
     // extra space goes to the canvas, not to the columns (which do give up their spare width
     // first: see BottomRowSplitter)
@@ -3501,11 +3503,9 @@ void Widget::BuildResizableSidebars()
     // the default handles are invisible: a fixed line that lights up on hover shows where
     // to drag
     split->setObjectName("sidebarSplitter");
-    canvas_split->setObjectName("canvasSplitter");
     split->setHandleWidth(7);
-    canvas_split->setHandleWidth(7);
-    split->setStyleSheet("#sidebarSplitter::handle, #canvasSplitter::handle { background: palette(mid); margin: 0 2px; }"
-                         "#sidebarSplitter::handle:hover, #canvasSplitter::handle:hover { background: palette(highlight); margin: 0; }");
+    split->setStyleSheet("#sidebarSplitter::handle { background: palette(mid); margin: 0 2px; }"
+                         "#sidebarSplitter::handle:hover { background: palette(highlight); margin: 0; }");
     // la lista layer e il nome erano limitati alla larghezza fissa della loro colonna
     ui->stickLayerView->setMaximumWidth(QWIDGETSIZE_MAX);
     ui->stickFigureNameText->setMaximumWidth(QWIDGETSIZE_MAX);
@@ -4803,7 +4803,7 @@ void Widget::BuildVectorPanel()
     advanced_vector_tab = new QWidget();
     QVBoxLayout *col = new QVBoxLayout(advanced_vector_tab);
 
-    // 36x36 PNGs shown 1:1 in the palette beside the canvas; the hover/pressed/checked look comes from
+    // 36x36 PNGs in the palette next to the Draw Tools group; the hover/pressed/checked look comes from
     // ToolButtonStyle()
     ToolPalette *palette = new ToolPalette("vectorToolPalette");
     mode_tools->addWidget(palette); // page 1, after the freehand palette: SyncModeTools() relies on it

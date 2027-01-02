@@ -363,7 +363,7 @@ VECTOR (`TextureArrowPoints`, `UpdateStyleControls`): v1 scope.
 Shapes", inserted by `Animation::UpdateTab`). Its layer section (list, buttons, mask row, depth
 controls) is `BuildLayerSection<Layer>()` in `widget.cpp`, shared with the freehand draw panel;
 the description below applies to both. The tool buttons are not in the tab but in
-`vectorToolPalette` beside the canvas (`ARCH_STYLE_PAINT.md`), in a NON-exclusive
+`vectorToolPalette` next to the Draw Tools group (`ARCH_STYLE_PAINT.md`), in a NON-exclusive
 `QButtonGroup` (so "no tool" is possible, synced by `VectorToolChanged`), and a
 layer `QListWidget` listing the TOP shape first (row `r` = shape `count-1-r`)
 with a check box for visibility, an editable name, a 32px thumbnail
@@ -377,7 +377,7 @@ and masks are not mirrored. `FlipVectorShapesMirrorsOnScreen` pins it.
 QUEUED**: a rename or visibility edit fires from inside the list's own
 `itemChanged`, and rebuilding there deletes the item being reported.
 Both tool palettes (vector and freehand) use 36x36 `:/resources/36_*.png`
-icons shown 1:1 in 42x42 buttons; `ToolButtonStyle` (`toolpalette.h`, shared with the panels' small
+icons shown 1:1 in 42x42 buttons (smaller when space is short); `ToolButtonStyle` (`toolpalette.h`, shared with the panels' small
 icon buttons) draws the hover/pressed/checked look, so each tool needs one image only. The magnet button
 (`vectorMagnetBtn`, the tenth in the palette) is created LAST, with its option row, so samctl `Class[i]`
 addresses do not shift. Its option row `vectorMagnetOptions` ("Intensity" `vectorMagnetStrength`, "Radius"

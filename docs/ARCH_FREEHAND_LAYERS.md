@@ -287,7 +287,7 @@ stencil source.
 
 ### Panel
 
-The tool buttons are in the freehand palette beside the canvas, not in the tab; the brush settings and
+The tool buttons are in the freehand palette next to the Draw Tools group, not in the tab; the brush settings and
 brush library are in the Style column's Brush tab (`ARCH_STYLE_PAINT.md`).
 The wand, smudge, blur, magnet, burn, dodge and sponge buttons and option rows are created LAST through the
 shared `add_tool` lambda (`AddOptionSpin()` for spin boxes, `AddOptionCombo()` for mode combos,

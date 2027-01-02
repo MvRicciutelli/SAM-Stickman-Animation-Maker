@@ -477,7 +477,7 @@ private:
      *        its Up/Down/Delete/Copy/Paste buttons, and assigns refresh_vector_panel.
      */
     void BuildVectorPanel();
-    /// @brief The tool palettes between the tools column and the canvas, one page per drawing mode
+    /// @brief The tool palettes at the right of the Draw Tools group, one page per drawing mode
     ///        (freehand, vector); shown only while a stick of such a type is selected.
     QStackedWidget *mode_tools = nullptr;
 
