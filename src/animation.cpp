@@ -375,8 +375,8 @@ void Animation::UpdateStyleControls()
     // anche quando il pennello contiene una geometria: PaintsFill()/PaintsStroke(), gli stessi
     // predicati con cui UpdateSliders() spegne i due selettori di tipo
     if(fill_texture_arrow_check != nullptr && stroke_texture_arrow_check != nullptr){
-        // (no arrows on a VECTOR stick yet: see MyView::TextureArrowPoints())
-        const bool aims = cs->stick_type != StickData::VECTOR;
+        // a VECTOR stick paints its shapes only: no current shape, nothing to aim at
+        const bool aims = cs->stick_type != StickData::VECTOR || CurrentVectorShape(cs) >= 0;
         fill_texture_arrow_check->setEnabled(aims && cs->PaintsFill() && has_geometry(fill));
         stroke_texture_arrow_check->setEnabled(aims && cs->PaintsStroke()
                                                && stroke.style() != Qt::NoPen

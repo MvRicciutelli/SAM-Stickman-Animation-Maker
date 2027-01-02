@@ -2919,11 +2919,11 @@ void Widget::BuildStyleCombos()
         if(current == nullptr)
             return;
         // a vector stick's current shape, otherwise the stick (StickData::Paint())
-        bool &follows = *current->Paint(view->my_animation->CurrentVectorShape(current)).brush_follows_stick;
-        if(follows == on)
+        const StickData::PaintRef paint = current->Paint(view->my_animation->CurrentVectorShape(current));
+        if(*paint.brush_follows_stick == on)
             return;
         view->StoreUndo(CMD_SIMPLE);
-        follows = on;
+        StickGraphicsItem::SetPaintFollows(current, paint, on); // the texture stays where it is
         if(current->view)
             current->view->Refresh(0);
         if(view->my_animation->CurrentFrame()->CurrentStickFigure())

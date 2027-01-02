@@ -310,6 +310,7 @@ public:
      * @brief How much a brush's own placement frame is turned relative to the SCENE, in degrees
      *        (QTransform's clockwise-positive convention).
      * @param data the stick record the brush belongs to.
+     * @param follows_stick the paint's own flag (StickData::PaintRef): a VECTOR shape has its own.
      * @return the stick's frame rotation when the paint is anchored to the stick, 0 when it is
      *         anchored to the scene.
      *
@@ -322,7 +323,18 @@ public:
      * between a brush's stored placement and the canvas — MyView::ReadArrow()/WriteArrow(), i.e.
      * the texture arrow handle — needs exactly this and nothing else.
      */
-    static qreal BrushFrameAngle(const StickData *data);
+    static qreal BrushFrameAngle(const StickData *data, bool follows_stick);
+
+    /**
+     * @brief Anchors a paint to the stick or to the scene, leaving its textures where they are.
+     * @param data the stick record the paint belongs to.
+     * @param paint the stick's or the vector shape's paint (StickData::Paint()).
+     * @param follows the new value of its brush_follows_stick.
+     *
+     * The flag decides which frame a texture's transform is read in, so writing it alone turns and
+     * moves the pattern. Every change of the flag on an existing paint goes through here.
+     */
+    static void SetPaintFollows(const StickData *data, const StickData::PaintRef &paint, bool follows);
 
     /**
      * @brief The single tile instance a non-tiling texture fill paints, in SCENE coordinates.

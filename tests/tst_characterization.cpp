@@ -11096,6 +11096,129 @@ private slots:
         QCOMPARE(view->my_animation->CurrentVectorShape(v), -1);
     }
 
+    // A tile with no symmetry, so any turn or slide of it changes the picture.
+    static QBrush CornerTile()
+    {
+        QImage tile(16, 16, QImage::Format_ARGB32);
+        tile.fill(Qt::white);
+        QPainter painter(&tile);
+        painter.fillRect(0, 0, 8, 6, Qt::black);
+        painter.end();
+        QBrush brush(tile);
+        brush.setTransform(QTransform::fromScale(2, 2) * QTransform().rotate(20));
+        return brush;
+    }
+
+    // "Texture follows stick" says what the texture is anchored to, not where it is: switching it
+    // leaves the picture as it was, for a fill and a border, repeating or not, on the types that
+    // fill in the stick's frame, in scene coordinates, and on a vector stick's shape.
+    void TogglingFollowsStickKeepsTheTextureInPlace()
+    {
+        auto render = [](StickData *data) {
+            QGraphicsScene render_scene;
+            render_scene.setSceneRect(0, 0, 300, 300);
+            render_scene.addItem(new StickGraphicsItem(data)); // the scene owns the view
+            QImage img(300, 300, QImage::Format_ARGB32);
+            img.fill(Qt::red);
+            QPainter painter(&img);
+            render_scene.render(&painter, QRectF(0, 0, 300, 300), QRectF(0, 0, 300, 300));
+            painter.end();
+            return img;
+        };
+        auto differing = [](const QImage &a, const QImage &b) {
+            int count = 0;
+            for(int y = 0; y < a.height(); y++)
+                for(int x = 0; x < a.width(); x++)
+                    count += qAbs(qGray(a.pixel(x, y)) - qGray(b.pixel(x, y))) > 60;
+            return count;
+        };
+        for(qint32 type : { qint32(StickData::RECT), qint32(StickData::LINE), qint32(StickData::VECTOR) })
+            for(bool tiled : { true, false }){
+                StickData data;
+                data.stick_type = type;
+                data.my_line = QLineF(110, 100, 190, 200);
+                data.img_angle = float(-qAtan2(data.my_line.dx(), data.my_line.dy()) * 180.0 / M_PI);
+                data.img_w_scale = 80;
+                if(type == StickData::VECTOR)
+                    data.vector_shapes << SquareShape(QPointF(-0.3, 0.1), 0.8, QBrush(Qt::gray));
+                const StickData::PaintRef paint = data.Paint(0);
+                *paint.brush = CornerTile();
+                *paint.texture_tiled = tiled;
+                *paint.pen = QPen(CornerTile(), type == StickData::LINE ? 30 : 12);
+                const QImage before = render(&data);
+
+                *paint.brush_follows_stick = false; // the flag alone turns it: this can be seen
+                QVERIFY(differing(before, render(&data)) > 500);
+                *paint.brush_follows_stick = true;
+
+                StickGraphicsItem::SetPaintFollows(&data, paint, false);
+                QVERIFY(!*paint.brush_follows_stick);
+                const int off = differing(before, render(&data));
+                QVERIFY2(off < 60, qPrintable(QString("type %1 tiled %2: %3 px").arg(type).arg(tiled).arg(off)));
+                if(tiled) // the handle stands this far from the stick
+                    QVERIFY(QLineF(QPointF(), ReadTextureXf(*paint.brush).offset).length() < 32);
+
+                StickGraphicsItem::SetPaintFollows(&data, paint, true); // ...and back: as it started
+                QVERIFY(ReadTextureXf(*paint.brush).offset.manhattanLength() < 1e-6);
+                QVERIFY(qAbs(ReadTextureXf(*paint.brush).angle - 20.0) < 1e-6);
+            }
+    }
+
+    // The texture handle aims the CURRENT SHAPE of a vector stick, fill and border: a drag edits that
+    // shape alone, with the selection tool and with the vector Transform tool, one undo step each.
+    void TextureArrowEditsTheCurrentVectorShape()
+    {
+        struct Restore {
+            MyView *v;
+            ~Restore(){
+                v->show_fill_texture_arrow = v->show_stroke_texture_arrow = false;
+                v->ExitVectorMode();
+                v->tool = NOTOOL;
+            }
+        } restore{view};
+        AddFrame();
+        view->resize(800, 600);
+        StickData *v = AddVectorStick(QPointF(300, 100), QPointF(300, 300),
+                                      { SquareShape(QPointF(-0.5, 0), 1.0, CornerTile()),
+                                        SquareShape(QPointF(-0.5, 0), 1.0, CornerTile()) });
+        v->vector_shapes[1].pen = QPen(CornerTile(), 10);
+        view->SetTool(NOTOOL);
+        view->undo_stack->clear(); // a full stack (MAXUNDO) would hide the steps counted below
+        QPointF tail, tip;
+        for(bool for_fill : { true, false })
+            for(int vector_tool : { int(MyView::VT_NONE), int(MyView::VT_TRANSFORM) }){
+                view->show_fill_texture_arrow = for_fill;
+                view->show_stroke_texture_arrow = !for_fill;
+                if(vector_tool == MyView::VT_NONE)
+                    view->ExitVectorMode();
+                else
+                    view->SetVectorTool(vector_tool);
+                // a vector tool rides over the canvas tool, still DRAWVECTOR after drawing the stick
+                view->tool = vector_tool == MyView::VT_NONE ? NOTOOL : DRAWVECTOR;
+                QVERIFY(view->TextureArrowPoints(for_fill, &tail, &tip));
+                v = CurrentStickFigure()->stick_list.last();
+                const StickData::PaintRef paint = v->Paint(1);
+                const QPointF start = ReadTextureXf(for_fill ? *paint.brush : paint.pen->brush()).offset;
+                const QBrush other = v->vector_shapes[0].brush;
+                const int steps = view->undo_stack->index();
+                QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, view->mapFromScene(tail));
+                QTest::mouseMove(view->viewport(), view->mapFromScene(tail + QPointF(25, 0)));
+                QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier,
+                                    view->mapFromScene(tail + QPointF(25, 0)));
+                QCOMPARE(view->undo_stack->index(), steps + 1);
+                v = CurrentStickFigure()->stick_list.last();
+                const StickData::PaintRef after = v->Paint(1);
+                const QPointF end = ReadTextureXf(for_fill ? *after.brush : after.pen->brush()).offset;
+                QVERIFY2(qAbs(QLineF(start, end).length() - 25.0) < 1.5,
+                         qPrintable(QString("fill %1 tool %2").arg(for_fill).arg(vector_tool)));
+                QCOMPARE(v->vector_shapes[0].brush, other);
+                QCOMPARE(view->my_animation->vector_shape_row, 1); // the press did not pick a shape
+            }
+        view->my_animation->vector_shape_row = -1; // no current shape: nothing to aim at
+        QVERIFY(!view->TextureArrowPoints(false, &tail, &tip));
+        view->my_animation->vector_shape_row = 1;
+    }
+
     // A shape masked by another turns transparent where the mask is, in proportion to the mask's
     // alpha (inverted: shown only there); a hidden mask still masks, and a masked mask cuts with
     // what is left of it. Masks survive the stream and Clone(), a loop read from a file is broken,

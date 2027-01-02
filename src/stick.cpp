@@ -373,9 +373,38 @@ QTransform StickGraphicsItem::TextureToScene(const QBrush &source) const
 /// same statement: AlignBrush() cancels the stick's frame out of a scene-anchored texture, and
 /// rebuilds a scene-anchored gradient against the (unrotated) scene rect, so in both the brush's
 /// placement is already read in scene axes.
-qreal StickGraphicsItem::BrushFrameAngle(const StickData *data)
+qreal StickGraphicsItem::BrushFrameAngle(const StickData *data, bool follows_stick)
 {
-    return data->brush_follows_stick ? StickFrameAngle(data) : 0.0;
+    return follows_stick ? StickFrameAngle(data) : 0.0;
+}
+
+/// @details TextureToScene() is the brush transform times the stick's frame when the paint follows
+/// the stick, and the brush transform alone when it doesn't: moving the frame in or out of the
+/// brush transform keeps that product. A repeating texture then takes the tile nearest the origin,
+/// which looks the same and keeps the offset small: the arrow handle stands that far from the stick.
+/// Gradients are left alone: their box itself changes (shape or canvas), so nothing can keep them.
+void StickGraphicsItem::SetPaintFollows(const StickData *data, const StickData::PaintRef &paint, bool follows)
+{
+    if(*paint.brush_follows_stick == follows)
+        return;
+    *paint.brush_follows_stick = follows;
+    const QTransform frame = StickLocalFrame(data);
+    const QTransform change = follows ? frame.inverted() : frame;
+    auto keep_place = [&change](QBrush brush, bool tiled){
+        if(brush.style() != Qt::TexturePattern || brush.textureImage().isNull())
+            return brush;
+        QTransform xf = brush.transform() * change;
+        if(tiled){
+            const QSize tile = brush.textureImage().size();
+            const QPointF origin = xf.inverted().map(QPointF(0, 0)); // in tile pixels
+            xf = QTransform::fromTranslate(tile.width() * qRound(origin.x() / tile.width()),
+                                           tile.height() * qRound(origin.y() / tile.height())) * xf;
+        }
+        brush.setTransform(xf);
+        return brush;
+    };
+    *paint.brush = keep_place(*paint.brush, *paint.texture_tiled);
+    paint.pen->setBrush(keep_place(paint.pen->brush(), true)); // a stroke always repeats
 }
 
 /// @details The tile's own rectangle mapped to the scene, which is precisely the one instance the

@@ -693,16 +693,8 @@ void MyView::mousePressEvent(QMouseEvent *event)
                     // HitTextureArrow() also gives way on a stick handle by itself, so the normal
                     // rotation stays untouched
                     if(event->modifiers() == Qt::NoModifier){
-                        bool arrow_fill = true, arrow_tip = true;
-                        if(HitTextureArrow(coord, &arrow_fill, &arrow_tip)){
-                            StoreUndo(); // one undo step for the whole drag
-                            texture_arrow_is_fill = arrow_fill;
-                            texture_arrow_gesture = arrow_tip ? 2 : 1;
-                            QPointF tail, tip;
-                            if(TextureArrowPoints(arrow_fill, &tail, &tip))
-                                texture_arrow_tail = tail;
+                        if(TextureArrowPress(coord))
                             break;
-                        }
                     }
                     StickFigure *hit_figure = FigureAtPoint(coord);
                     if((event->modifiers() & Qt::ShiftModifier) && hit_figure != nullptr){
@@ -5350,9 +5342,15 @@ QBrush MyView::CurrentTextureBrush(bool for_fill) const
     StickData *stick = TextureArrowStick();
     if(stick == nullptr)
         return QBrush(Qt::NoBrush);
+    const StickData::PaintRef paint = ArrowPaint(stick);
     if(for_fill)
-        return stick->brush;
-    return stick->pen.style() == Qt::NoPen ? QBrush(Qt::NoBrush) : stick->pen.brush();
+        return *paint.brush;
+    return paint.pen->style() == Qt::NoPen ? QBrush(Qt::NoBrush) : paint.pen->brush();
+}
+
+StickData::PaintRef MyView::ArrowPaint(StickData *stick) const
+{
+    return stick->Paint(my_animation->CurrentVectorShape(stick));
 }
 
 /// @details What one unit of the brush's own placement measures on the canvas — the conversion
@@ -5368,9 +5366,14 @@ qreal MyView::ArrowUnit(const QBrush &brush) const
     if(brush.style() == Qt::TexturePattern && !brush.textureImage().isNull())
         return qMax(1, qMax(brush.textureImage().width(), brush.textureImage().height()));
     StickData *stick = TextureArrowStick();
-    if(stick != nullptr && !stick->brush_follows_stick && scene() != nullptr){
+    if(stick != nullptr && !*ArrowPaint(stick).brush_follows_stick && scene() != nullptr){
         const QRectF box = scene()->sceneRect();
         return qMax(1.0, qMin(box.width(), box.height()));
+    }
+    const int shape = my_animation->CurrentVectorShape(stick);
+    if(shape >= 0){ // drawn freely around the stick, whose length says nothing about its size
+        const QRectF box = VectorPath(stick->vector_shapes[shape], stick->PolygonTransform()).boundingRect();
+        return qMax(40.0, qMax(box.width(), box.height()));
     }
     return qMax(40.0, stick == nullptr ? 0.0 : stick->my_line.length());
 }
@@ -5382,7 +5385,8 @@ qreal MyView::ArrowUnit(const QBrush &brush) const
 qreal MyView::ArrowFrameAngle() const
 {
     StickData *stick = TextureArrowStick();
-    return stick == nullptr ? 0.0 : StickGraphicsItem::BrushFrameAngle(stick);
+    return stick == nullptr ? 0.0
+         : StickGraphicsItem::BrushFrameAngle(stick, *ArrowPaint(stick).brush_follows_stick);
 }
 
 /// @details Reads whichever placement this brush kind keeps and converts it to scene units AND
@@ -5443,9 +5447,8 @@ bool MyView::TextureArrowPoints(bool for_fill, QPointF *tail, QPointF *tip) cons
     // something that isn't visible. Same predicates UpdateSliders() uses to turn off the selectors
     if(for_fill ? !stick->PaintsFill() : !stick->PaintsStroke())
         return false;
-    // a vector stick paints its SHAPES' brushes, which the arrow does not aim (yet): their
-    // placement is edited through the texture and gradient dialogs
-    if(stick->stick_type == StickData::VECTOR)
+    // a vector stick paints its SHAPES: with no current one there is nothing to aim at
+    if(stick->stick_type == StickData::VECTOR && my_animation->CurrentVectorShape(stick) < 0)
         return false;
     const QBrush brush = CurrentTextureBrush(for_fill);
     // a solid colour and an empty brush have no geometry to show, as for AlignBrush().
@@ -5454,7 +5457,7 @@ bool MyView::TextureArrowPoints(bool for_fill, QPointF *tail, QPointF *tip) cons
     if(!has_tile && brush.gradient() == nullptr)
         return false;
     const ArrowXf arrow = ReadArrow(brush);
-    *tail = TextureArrowAnchor(stick, arrow.angle) + arrow.offset;
+    *tail = ArrowBase(for_fill, arrow.angle) + arrow.offset;
     *tip = *tail + QLineF::fromPolar(arrow.length, -arrow.angle).p2();
     return true;
 }
@@ -5484,6 +5487,34 @@ QPointF MyView::TextureArrowAnchor(const StickData *stick, qreal angle) const
     const qreal stand_off = qMax(const_cast<MyView*>(this)->PolyPickRadius() * 2.5f,
                                  handle_size * 1.5f);
     return middle + normal * stand_off;
+}
+
+/// @details The one case where the offset is not small: a single tile pinned to the canvas is where
+/// its offset says, in canvas coordinates. Added to the stick's position that would put the arrow
+/// far from both, so the stick's own origin is taken out and the arrow stands by the tile.
+QPointF MyView::ArrowBase(bool for_fill, qreal angle) const
+{
+    StickData *stick = TextureArrowStick();
+    const StickData::PaintRef paint = ArrowPaint(stick);
+    const QPointF anchor = TextureArrowAnchor(stick, angle);
+    if(for_fill && paint.brush->style() == Qt::TexturePattern
+            && !*paint.texture_tiled && !*paint.brush_follows_stick)
+        return anchor - stick->ShapeFrame().map(QPointF(0, 0));
+    return anchor;
+}
+
+/// @details is_pressed is what lets mouseMoveEvent() run the drag: a vector tool's press clears it.
+bool MyView::TextureArrowPress(const QPointF &scene)
+{
+    bool on_tip = true;
+    if(!HitTextureArrow(scene, &texture_arrow_is_fill, &on_tip))
+        return false;
+    StoreUndo(); // one undo step for the whole drag
+    texture_arrow_gesture = on_tip ? 2 : 1;
+    QPointF tip;
+    TextureArrowPoints(texture_arrow_is_fill, &texture_arrow_tail, &tip);
+    is_pressed = true;
+    return true;
 }
 
 /// @details The priority rules of the spec, in the order they are checked: a transformation-box
@@ -5531,7 +5562,7 @@ void MyView::DragTextureArrow(const QPointF &scene)
         return;
     ArrowXf arrow = ReadArrow(brush);
     if(texture_arrow_gesture == 1){
-        arrow.offset = scene - TextureArrowAnchor(stick, arrow.angle);
+        arrow.offset = scene - ArrowBase(for_fill, arrow.angle);
     }
     else{
         const QLineF shaft(texture_arrow_tail, scene); // tail locked at press: see the field
@@ -5539,12 +5570,11 @@ void MyView::DragTextureArrow(const QPointF &scene)
         arrow.length = qMax(1.0, shaft.length());
     }
     WriteArrow(&brush, arrow);
-    if(for_fill){
-        stick->brush = brush;
-    }
-    else{
-        stick->pen.setBrush(brush);
-    }
+    const StickData::PaintRef paint = ArrowPaint(stick);
+    if(for_fill)
+        *paint.brush = brush;
+    else
+        paint.pen->setBrush(brush);
     if(stick->view)
         stick->view->Refresh(0);
     if(viewport()) UpdateOverlay(); // the arrow itself is drawn in the foreground
@@ -6326,7 +6356,9 @@ void MyView::mouseMoveEvent(QMouseEvent *event)
     }
     if(VectorMouseMove(event))
         return;
-    switch(tool)
+    if(is_pressed && texture_arrow_gesture)
+        DragTextureArrow(coord); // whatever the canvas tool: under a vector tool it is still DRAWVECTOR
+    else switch(tool)
     {
         case CLAMP:
         case NOTOOL:
@@ -6369,7 +6401,6 @@ void MyView::mouseMoveEvent(QMouseEvent *event)
             }
             if(is_pressed && sel_box_gesture == 2){ ApplySelectionRotate(); break; } // box knob
             if(is_pressed && sel_box_gesture == 1){ ApplySelectionScale();  break; } // box scale handle
-            if(is_pressed && texture_arrow_gesture){ DragTextureArrow(coord); break; } // texture arrow
             if(space_dragging && HasActiveSelection())
             {
                 // Space held down: the selection follows the cursor, dragged by its master
@@ -7945,25 +7976,26 @@ void MyView::SetGraphics(bool all, int attribute){
 /// the current shape for a single-stick Apply, every shape for an "all" one.
 void MyView::ApplyStyleToStick(StickData *s, int attribute, bool all_shapes)
 {
+    // one flag for pen and brush: the one that is NOT replaced below must not turn with it
+    if(attribute == ATTRIBUTE_PENCOLOR || attribute == ATTRIBUTE_BRUSHCOLOR)
+        StickGraphicsItem::SetPaintFollows(s, s->Paint(-1), my_brush_follows_stick);
     if(attribute == ATTRIBUTE_PENCOLOR){
         CopyPenPaint(&s->pen, my_pen);
-        s->brush_follows_stick = my_brush_follows_stick;
         s->stroke_brush = my_stroke_brush;
     }
     else if(attribute == ATTRIBUTE_PENWIDTH)
         s->pen.setWidth(my_pen.width());
     else if(attribute == ATTRIBUTE_BRUSHCOLOR){
         s->brush = my_brush;
-        s->brush_follows_stick = my_brush_follows_stick;
         s->texture_tiled = my_texture_tiled;
     }
     if(s->stick_type == StickData::VECTOR){
         if(all_shapes){
-            for(VectorShape &shape : s->vector_shapes)
-                ApplyStyleToShape(shape, attribute);
+            for(int i = 0; i < s->vector_shapes.size(); i++)
+                ApplyStyleToShape(s, i, attribute);
         }
         else if(my_animation->CurrentVectorShape(s) >= 0)
-            ApplyStyleToShape(s->vector_shapes[my_animation->CurrentVectorShape(s)], attribute);
+            ApplyStyleToShape(s, my_animation->CurrentVectorShape(s), attribute);
     }
     if(s->view)
         s->view->Refresh(0);
@@ -8426,6 +8458,9 @@ void MyView::VectorTransformPress(StickData *s, Qt::KeyboardModifiers modifiers)
         return;
     }
     if(!VectorEditPress(s, modifiers)){
+        // after the box and the anchors, as on the selection tool; it stands over the shape itself
+        if(modifiers == Qt::NoModifier && TextureArrowPress(coord))
+            return;
         const int hit = ShapeAt(*s, coord, PolyPickRadius());
         if(hit < 0){
             vec_gesture = VG_LASSO;
@@ -9457,18 +9492,19 @@ bool MyView::ToggleVectorNodeCurves()
 
 /// @details The current paint (the Style column's my_* state) onto one shape, by the same rules
 /// SetGraphics() applies to a stick: the whole brush, the whole pen paint through CopyPenPaint().
-void MyView::ApplyStyleToShape(VectorShape &shape, int attribute) const
+void MyView::ApplyStyleToShape(StickData *stick, int shape_index, int attribute) const
 {
+    VectorShape &shape = stick->vector_shapes[shape_index];
+    if(attribute == ATTRIBUTE_PENCOLOR || attribute == ATTRIBUTE_BRUSHCOLOR)
+        StickGraphicsItem::SetPaintFollows(stick, stick->Paint(shape_index), my_brush_follows_stick);
     if(attribute == ATTRIBUTE_PENCOLOR){
         CopyPenPaint(&shape.pen, my_pen);
-        shape.brush_follows_stick = my_brush_follows_stick;
         shape.stroke_brush = my_stroke_brush;
     }
     else if(attribute == ATTRIBUTE_PENWIDTH)
         shape.pen.setWidthF(my_pen.widthF());
     else if(attribute == ATTRIBUTE_BRUSHCOLOR){
         shape.brush = my_brush;
-        shape.brush_follows_stick = my_brush_follows_stick;
         shape.texture_tiled = my_texture_tiled;
     }
 }
@@ -9490,12 +9526,11 @@ bool MyView::BucketVectorShape(const QPointF &scene_pos, bool fill, bool stroke)
     if(idx < 0)
         return false;
     StoreUndo();
-    VectorShape &shape = s->vector_shapes[idx];
     if(fill)
-        ApplyStyleToShape(shape, ATTRIBUTE_BRUSHCOLOR);
+        ApplyStyleToShape(s, idx, ATTRIBUTE_BRUSHCOLOR);
     if(stroke){
-        ApplyStyleToShape(shape, ATTRIBUTE_PENCOLOR);
-        ApplyStyleToShape(shape, ATTRIBUTE_PENWIDTH); // the bucket gives the whole border
+        ApplyStyleToShape(s, idx, ATTRIBUTE_PENCOLOR);
+        ApplyStyleToShape(s, idx, ATTRIBUTE_PENWIDTH); // the bucket gives the whole border
     }
     my_animation->vector_shape_row = idx;
     VectorEdited(s);

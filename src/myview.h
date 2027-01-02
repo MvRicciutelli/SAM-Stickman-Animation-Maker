@@ -796,7 +796,7 @@ public:
      */
     QString PasteVectorShapes();
     /// @brief Applies one SetGraphics() attribute of the current paint (my_pen/my_brush/...) to a shape.
-    void ApplyStyleToShape(VectorShape &shape, int attribute) const;
+    void ApplyStyleToShape(StickData *stick, int shape_index, int attribute) const;
     /**
      * @brief The scene box around the current vector stick's selected anchors and the curves
      *        between them; the Transform tool's box.
@@ -1789,6 +1789,24 @@ private:
      * acts on" — the arrow's geometry, its hit test and its drag.
      */
     QBrush CurrentTextureBrush(bool for_fill) const;
+
+    /**
+     * @brief The paint the arrows aim: the current shape's on a VECTOR stick, else the stick's.
+     * @param stick TextureArrowStick(), non-null.
+     */
+    StickData::PaintRef ArrowPaint(StickData *stick) const;
+
+    /**
+     * @brief Scene point the arrow's offset is measured from: TextureArrowAnchor(), moved for a
+     *        single tile anchored to the scene, whose offset is a position on the canvas.
+     */
+    QPointF ArrowBase(bool for_fill, qreal angle) const;
+
+    /**
+     * @brief Starts a drag of the texture arrow under @p scene, if there is one.
+     * @return true when the press was taken (one undo step is stored).
+     */
+    bool TextureArrowPress(const QPointF &scene);
 
     /**
      * @brief The stick the texture arrows act on — the current one — or nullptr when there

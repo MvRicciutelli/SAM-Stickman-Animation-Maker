@@ -354,8 +354,10 @@ goes through `ApplyStyleToStick()`: the stick fields always, plus the current
 shape (single Apply) or every shape ("all"). The buckets use `BucketVectorShape()`
 (via `ShapeAt()`) and `ApplyStyleToShape()` (fill: brush/follows/tiled; stroke:
 `CopyPenPaint()` + width + border brush), one undo step each.
-`VectorStyleTargetsTheCurrentShape` pins it. The texture arrow is gated off for
-VECTOR (`TextureArrowPoints`, `UpdateStyleControls`): v1 scope.
+`VectorStyleTargetsTheCurrentShape` pins it. The texture arrow goes through `Paint()` too
+(`MyView::ArrowPaint()`): it aims the current shape, and is off when there is none. It can be
+dragged with the selection tool and with VT_TRANSFORM, where it comes after the box and the
+anchors (`TextureArrowEditsTheCurrentVectorShape`).
 
 ### Panel, clipboard, inbetweens
 

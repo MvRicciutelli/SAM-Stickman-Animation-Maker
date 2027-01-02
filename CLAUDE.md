@@ -205,6 +205,7 @@ void Widget::on_someBtn_clicked(){
 - Opacity = the brush colour's alpha for solid and texture fills, and the stop alphas for a gradient.
   Always go through `ReadPaintOpacity()`/`WritePaintOpacity()`. Set a stroke's paint with `setBrush()`,
   never `QPen::setColor()` (it flattens a texture).
+- Change `brush_follows_stick` of an existing paint only through `StickGraphicsItem::SetPaintFollows()`: the flag alone turns and moves the texture.
 - `AlignBrush()` anchors paint per type and per brush style; an ObjectMode gradient that must not
   follow the stick is rebuilt as LogicalMode (`SceneAnchoredGradient()`).
 - Raster tiles are never used 1:1: scaled through the brush transform (`TextureBrush()`).
@@ -348,7 +349,6 @@ release/tst_characterization.exe
   (deliberate; a fixed side has an ungrabbable tip at one scale).
 - A brush border is stamped at scene scale, so a dab is resampled when zoomed in or exported larger.
 - Tiling is fill-only: a stroke texture always repeats.
-- VECTOR shapes have no texture arrow handle (v1 scope).
 - Vector layer thumbnails (`VectorShapeIcon`) ignore brush borders, texture placement and masks.
 - `ShapeAt()` ignores masks (a masked-away area is still clickable).
 - MULTILINE -> VECTOR converts to an empty vector stick (the vertex tree with per-vertex widths has no single-shape equivalent).

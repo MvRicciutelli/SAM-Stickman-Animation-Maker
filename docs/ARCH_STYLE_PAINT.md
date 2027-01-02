@@ -343,6 +343,15 @@ when the texture follows the stick, `brush.transform()` alone when it doesn't
 (because `AlignBrush()` has already cancelled the frame out) — and it is what
 both the non-tiling clip and the arrow handle below are built on.
 
+**Switching the flag must not move the texture.** The flag says which frame the brush transform is
+read in, so writing it alone turned a pattern by the stick's angle. `StickGraphicsItem::SetPaintFollows()`
+moves the stick's frame into the brush transform (or out of it), for the fill and the border, which share
+the flag. The check box and both Apply paths (`ApplyStyleToStick()`, `ApplyStyleToShape()`) use it: an Apply
+replaces one of the two paints, and the other must not turn. A repeating texture is then shifted by whole
+tiles to keep its offset small, since the arrow handle stands that far from the stick. A single tile keeps
+its canvas position, so `MyView::ArrowBase()` takes the stick's origin out of it. Gradients still change
+look: their box itself changes, from the shape to the canvas. `TogglingFollowsStickKeepsTheTextureInPlace`.
+
 ### Texture placement: `TextureXf`, the options dialog and the arrow handle
 
 A texture's scale, angle and offset live in `QBrush::transform()` and nowhere
