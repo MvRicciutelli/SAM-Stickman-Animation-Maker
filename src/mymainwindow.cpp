@@ -781,9 +781,9 @@ void MyMainWindow::GetAnimationParams(int option_val){
     my_options->deleteLater();
 }
 /**
- * @details Opens the Settings dialog (handle size). Modal QDialog, so samctl's
- * `dialog`/`answer` reach it. On OK the value is applied, saved to config.json
- * (Widget::WriteJson()) and every stick view of every frame is refreshed, since the
+ * @details Opens the Settings dialog (handle size, colour scheme). Modal QDialog, so samctl's
+ * `dialog`/`answer` reach it. On OK the values are applied and saved to config.json
+ * (Widget::WriteJson()). After a new handle size every stick view of every frame is refreshed, since the
  * bounding rects pad by handle_size and off-screen frames would otherwise keep stale ones.
  */
 void MyMainWindow::on_actionSettings_triggered()
@@ -795,13 +795,25 @@ void MyMainWindow::on_actionSettings_triggered()
     handles->setObjectName("handlesSizeSpinBox");
     handles->setRange(Widget::MIN_HANDLE_SIZE, Widget::MAX_HANDLE_SIZE);
     handles->setValue(handle_size);
+    QComboBox *schemes = new QComboBox(&dialog);
+    schemes->setObjectName("colorSchemeCombo");
+    schemes->addItems({ tr("Dark"), tr("Light"), tr("Midtone") }); // in ColorScheme order
+    schemes->setCurrentIndex(my_widget->color_scheme);
     QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     QFormLayout *form = new QFormLayout(&dialog);
     form->addRow(tr("Handles size"), handles);
+    form->addRow(tr("Colour scheme"), schemes);
     form->addRow(buttons);
-    if(dialog.exec() != QDialog::Accepted || handles->value() == handle_size)
+    if(dialog.exec() != QDialog::Accepted)
+        return;
+    if(schemes->currentIndex() != my_widget->color_scheme){
+        my_widget->color_scheme = schemes->currentIndex();
+        ApplyColorScheme(my_widget->color_scheme);
+        my_widget->WriteJson();
+    }
+    if(handles->value() == handle_size)
         return;
     handle_size = handles->value();
     my_widget->WriteJson();

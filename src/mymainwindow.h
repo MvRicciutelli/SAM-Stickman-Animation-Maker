@@ -125,7 +125,7 @@ private slots:
     void on_actionCloseAnimation_triggered();
 
     /**
-     * @brief File > Settings: edits the app-wide preferences (handle size), saved in config.json.
+     * @brief File > Settings: edits the app-wide preferences (handle size, colour scheme), saved in config.json.
      */
     void on_actionSettings_triggered();
 

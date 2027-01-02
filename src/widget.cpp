@@ -1653,6 +1653,11 @@ void Widget::ReadJson(QString path ){
     FFMPEGPath          = recordObject.value("FFMPEG path").toString();
     auto_save_interval    = recordObject.value(QString("Autosave operation interval")).toInt();
     handle_size          = recordObject.value(QString("Handles size")).toInt();
+    // not among the keys checked above: a file from before the colour schemes must not be reset
+    if(number_in("Color scheme", 0, SCHEME_COUNT - 1))
+        color_scheme = recordObject.value(QString("Color scheme")).toInt();
+    if(color_scheme != SCHEME_DARK) // main() applied the dark one
+        ApplyColorScheme(color_scheme);
 }
 /**
  * @details Always targets the standard config.json path under `program_folder` — unlike
@@ -1665,7 +1670,7 @@ void Widget::WriteJson( ){
 }
 /**
  * @details Snapshots every persisted setting (canvas size, fps, FFmpeg path, autosave
- * interval, handle size) into a fresh QJsonObject and overwrites the file at `path`. The
+ * interval, handle size, colour scheme) into a fresh QJsonObject and overwrites the file at `path`. The
  * sole writer of config.json; ReadJson() and WriteJson() both funnel through here rather
  * than building JSON themselves.
  */
@@ -1679,6 +1684,7 @@ void Widget::CreateJson(QString path ){
     recordObject.insert("FFMPEG path", QJsonValue::fromVariant(FFMPEGPath));
     recordObject.insert("Autosave operation interval", QJsonValue::fromVariant(auto_save_interval));
     recordObject.insert("Handles size", QJsonValue::fromVariant(handle_size));
+    recordObject.insert("Color scheme", QJsonValue::fromVariant(color_scheme));
     QJsonDocument doc(recordObject);
     QFile file(path);
     if(!file.open(QIODevice::WriteOnly))

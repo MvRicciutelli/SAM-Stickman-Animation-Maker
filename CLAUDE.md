@@ -216,6 +216,8 @@ void Widget::on_someBtn_clicked(){
   handler (it waits for drags to end). A selection must never resize a column or the canvas. A new mode tool goes through `AddToolButton()`/`AddToolWithOptions()`.
 - The Brush tab is shown only through `ShowBrushTab()`, its paint controls mirror the fill via
   `RefreshStyleSwatch(true)`, and its page must stay within 156 px of minimum width.
+- Interface colours are palette roles (`palette(...)`) in `resources/theme.qss` and in widget stylesheets,
+  never literals; the values live only in `ApplyColorScheme()` (`src/theme.cpp`).
 
 **Layer options (opacity, shadows, glow, outline, colorize, blur, pixelate)** (`docs/ARCH_LAYER_OPTIONS.md`)
 - Options live per figure per frame in the `StickFigureData` v2 trailer; `StickFigure::version` must default to `CURRENT_VERSION` or a save drops them.

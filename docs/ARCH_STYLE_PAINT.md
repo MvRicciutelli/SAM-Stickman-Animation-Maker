@@ -786,3 +786,27 @@ re-randomizes on every repaint of a cached stick, only when it is re-rendered. P
 Rejected after measuring: premultiplied copies of ARGB32 texture tiles (within noise);
 `QGraphicsScene::NoIndex` on the throwaway render scenes (6.6%, under the 10% bar).
 
+### Interface colour schemes
+
+The interface has one stylesheet, `resources/theme.qss`, set on the application. It and the widgets'
+own stylesheets name palette roles (`palette(window)`, `button`, `base`, `midlight`, `light`,
+`window-text`, `highlight`), never literal colours.
+
+`ApplyColorScheme()` (`src/theme.cpp`) holds the only colour table (Dark, Light, Midtone: one row per
+role). It sets the application palette, THEN sets the stylesheet again even if unchanged: Qt resolves
+`palette()` against the application palette and keeps the result until the stylesheet is set again.
+So a new or edited widget follows every scheme with no extra work. A new scheme is one enum value in
+`theme.h`, one column in the table and one entry in the Settings list.
+
+`main()` applies Dark before any widget is built (constructors measure styled widgets), and
+`Widget::ReadJson()` applies the saved one. It is the number `Color scheme` in config.json. The key is
+optional on purpose: `ReadJson()` resets the whole file when a required key is missing.
+
+Literal colours on purpose: `ToolButtonStyle()` in `src/toolpalette.h` (bright Paint-like buttons,
+readable on all schemes) and the colour-swatch buttons (they show the user's colour). The canvas and
+thumbnails do not follow the scheme. Light's background is a mid-light grey, not near white, because
+many icons are white or have only a white outline.
+
+Pinned by `ColorSchemeReachesEveryWidget` and `FormsUseNoLiteralInterfaceColors` (fails on a hex or
+`rgb()` colour in any `.ui` or in `theme.qss`).
+

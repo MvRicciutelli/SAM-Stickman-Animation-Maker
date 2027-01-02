@@ -76,6 +76,7 @@ SOURCES += \
     src/stickfiguredata.cpp \
     src/stkformat.cpp \
     src/textureoptionsdialog.cpp \
+    src/theme.cpp \
     src/updatecheck.cpp \
     src/morphrig.cpp \
     src/vectorshape.cpp \
@@ -114,6 +115,7 @@ HEADERS += \
     src/stkformat.h \
     src/style.h \
     src/textureoptionsdialog.h \
+    src/theme.h \
     src/toolpalette.h \
     src/updatecheck.h \
     src/uiItems.h \

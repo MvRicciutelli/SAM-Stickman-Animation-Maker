@@ -1,0 +1,322 @@
+/*
+	Copyright 2013 Emanuel Claesson
+
+	Licensed under the Apache License, Version 2.0 (the "License");
+	you may not use this file except in compliance with the License.
+	You may obtain a copy of the License at
+
+		http://www.apache.org/licenses/LICENSE-2.0
+
+	Unless required by applicable law or agreed to in writing, software
+	distributed under the License is distributed on an "AS IS" BASIS,
+	WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+	See the License for the specific language governing permissions and
+	limitations under the License.
+*/
+
+/*
+	The one stylesheet of the interface, the same for every colour scheme. Colours are palette
+	roles, never literals (here and in a widget's own stylesheet): ApplyColorScheme() (theme.cpp)
+	gives them their values.
+
+	palette(window)       background
+	palette(button)       raised parts: handles, arrows, headers, a hovered button
+	palette(base)         background of the lists
+	palette(midlight)     borders, a pressed button, a checked box
+	palette(light)        outline of the tabs
+	palette(window-text)  text, a hovered box
+	palette(highlight)    selection, filled part of sliders and progress bars
+*/
+
+* {
+	background: palette(window);
+	color: palette(window-text);
+	border: 1px solid palette(midlight);
+}
+QListWidget{
+	background: palette(base)
+}
+QTextEdit{
+	background: palette(button)
+}
+QWidget::item:selected {
+	background: palette(highlight);
+}
+
+QCheckBox, QRadioButton {
+	border: none;
+}
+QTabWidget::pane {
+  border: 1px solid palette(light);
+  top:-1px; 
+  background: palette(window); 
+} 
+
+QTabBar::tab {
+  background: palette(window); 
+  border: 1px solid palette(light); 
+  padding: 15px;
+} 
+
+QTabBar::tab:selected { 
+  background: palette(window); 
+  margin-bottom: -1px; 
+}
+QRadioButton::indicator, QCheckBox::indicator {
+	width: 13px;
+	height: 13px;
+}
+
+QRadioButton::indicator::unchecked, QCheckBox::indicator::unchecked {
+	border: 1px solid palette(midlight);
+	background: none;
+}
+
+QRadioButton::indicator:unchecked:hover, QCheckBox::indicator:unchecked:hover {
+	border: 1px solid palette(window-text);
+}
+
+QRadioButton::indicator::checked, QCheckBox::indicator::checked {
+	border: 1px solid palette(midlight);
+	background: palette(midlight);
+}
+
+QRadioButton::indicator:checked:hover, QCheckBox::indicator:checked:hover {
+	border: 1px solid palette(window-text);
+	background: palette(window-text);
+}
+
+QGroupBox {
+	border: 0px solid palette(window-text);
+	margin-top: 6px;
+}
+QFrame {
+	border: 0px solid palette(window-text);
+	margin-top: 6px;
+}
+QGroupBox::title {
+	top: -7px;
+	left: 7px;
+}
+
+QScrollBar {
+	border: 1px solid palette(midlight);
+	background: palette(window);
+}
+
+QScrollBar:horizontal {
+	height: 15px;
+	margin: 0px 0px 0px 32px;
+}
+
+QScrollBar:vertical {
+	width: 15px;
+	margin: 32px 0px 0px 0px;
+}
+
+QScrollBar::handle {
+	background: palette(button);
+	border: 1px solid palette(midlight);
+}
+
+QScrollBar::handle:horizontal {
+	border-width: 0px 1px 0px 1px;
+}
+
+QScrollBar::handle:vertical {
+	border-width: 1px 0px 1px 0px;
+}
+
+QScrollBar::handle:horizontal {
+	min-width: 20px;
+}
+
+QScrollBar::handle:vertical {
+	min-height: 20px;
+}
+
+QScrollBar::add-line, QScrollBar::sub-line {
+	background:palette(button);
+	border: 1px solid palette(midlight);
+	subcontrol-origin: margin;
+}
+
+QScrollBar::add-line {
+	position: absolute;
+}
+
+QScrollBar::add-line:horizontal {
+	width: 15px;
+	subcontrol-position: left;
+	left: 15px;
+}
+
+QScrollBar::add-line:vertical {
+	height: 15px;
+	subcontrol-position: top;
+	top: 15px;
+}
+
+QScrollBar::sub-line:horizontal {
+	width: 15px;
+	subcontrol-position: top left;
+}
+
+QScrollBar::sub-line:vertical {
+	height: 15px;
+	subcontrol-position: top;
+}
+
+QScrollBar:left-arrow, QScrollBar::right-arrow, QScrollBar::up-arrow, QScrollBar::down-arrow {
+	border: 1px solid palette(midlight);
+	width: 3px;
+	height: 3px;
+}
+
+QScrollBar::add-page, QScrollBar::sub-page {
+	background: none;
+}
+
+QAbstractButton:hover {
+	background: palette(button);
+}
+
+QAbstractButton:pressed {
+	background: palette(midlight);
+}
+
+QAbstractItemView {
+	show-decoration-selected: 1;
+	selection-background-color: palette(highlight);
+	selection-color: palette(window-text);
+	alternate-background-color: palette(button);
+}
+
+QHeaderView {
+	border: 1px solid palette(midlight);
+}
+
+QHeaderView::section {
+	background: palette(window);
+	border: 1px solid palette(midlight);
+	padding: 4px;
+}
+
+QHeaderView::section:selected, QHeaderView::section::checked {
+	background: palette(button);
+}
+
+QTableView {
+	gridline-color: palette(midlight);
+}
+
+QTabBar {
+	margin-left: 2px;
+}
+
+QTabBar::tab {
+	border-radius: 0px;
+	padding: 4px;
+	margin: 4px;
+}
+
+QTabBar::tab:selected {
+	background: palette(button);
+}
+
+QComboBox::down-arrow {
+	border: 1px solid palette(midlight);
+	background: palette(button);
+}
+
+QComboBox::drop-down {
+	border: 1px solid palette(midlight);
+	background: palette(button);
+}
+
+QComboBox::down-arrow {
+	width: 3px;
+	height: 3px;
+	border: 1px solid palette(midlight);
+}
+
+QAbstractSpinBox {
+	padding-right: 15px;
+}
+
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
+	border: 1px solid palette(midlight);
+	background: palette(button);
+	subcontrol-origin: border;
+}
+
+QAbstractSpinBox::up-arrow, QAbstractSpinBox::down-arrow {
+	width: 3px;
+	height: 3px;
+	border: 1px solid palette(midlight);
+}
+
+QSlider {
+	border: none;
+}
+
+QSlider::groove:horizontal {
+	height: 5px;
+	margin: 4px 0px 4px 0px;
+}
+
+QSlider::groove:vertical {
+	width: 5px;
+	margin: 0px 4px 0px 4px;
+}
+
+QSlider::handle {
+	border: 1px solid palette(midlight);
+	background: palette(button);
+}
+
+QSlider::handle:horizontal {
+	width: 15px;
+	margin: -4px 0px -4px 0px;
+}
+
+QSlider::handle:vertical {
+	height: 15px;
+	margin: 0px -4px 0px -4px;
+}
+
+QSlider::add-page:vertical, QSlider::sub-page:horizontal {
+	background: palette(highlight);
+}
+
+QSlider::sub-page:vertical, QSlider::add-page:horizontal {
+	background: palette(button);
+}
+
+QLabel {
+	border: none;
+	margin: 0px;
+}
+
+QProgressBar {
+	text-align: center;
+}
+
+QProgressBar::chunk {
+	width: 1px;
+	background-color: palette(highlight);
+}
+
+QMenu::separator {
+	background: palette(button);
+}
+
+QMenu::indicator {
+	width: 11px;
+	height: 11px;
+	border: 1px solid palette(midlight);
+}
+
+QMenu::indicator:checked {
+	background: palette(highlight);
+}

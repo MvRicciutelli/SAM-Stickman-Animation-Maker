@@ -31,6 +31,7 @@ int main(int argc, char *argv[])
 #endif
     }
     QApplication a(argc, argv);
+    ApplyColorScheme(SCHEME_DARK); // before any widget is measured; Widget::ReadJson() applies the saved one
     MyMainWindow w(nullptr, headless);
     Widget* myW = new Widget();
     my_widget = myW;

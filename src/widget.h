@@ -6,6 +6,7 @@
 #include <QCheckBox>
 #include <QPushButton>
 #include "myview.h"
+#include "theme.h"
 QT_BEGIN_NAMESPACE
 namespace Ui { class Widget; }
 QT_END_NAMESPACE
@@ -48,6 +49,7 @@ public:
     Widget(QWidget *parent = nullptr);
     ~Widget();
     MyView *view; ///< the animation canvas (myview.h); owns the documents being edited
+    int color_scheme = SCHEME_DARK; ///< the interface's ColorScheme, saved in config.json
     /// One tab per open animation, above the canvas. A mirror of view->documents, kept by
     /// MyMainWindow::SyncAnimationTabs(), which also handles its switch and close signals.
     QTabBar *animation_tabs = nullptr;
@@ -126,7 +128,7 @@ public:
     void DetectLibraries();
 
     /**
-     * @brief Writes the current canvas size/fps/handle size/autosave interval/FFmpeg
+     * @brief Writes the current canvas size/fps/handle size/colour scheme/autosave interval/FFmpeg
      *        path/terms-accepted state to config.json at the given path.
      * @param path destination file path.
      */
@@ -134,8 +136,8 @@ public:
 
     /**
      * @brief Loads settings from config.json at the given path into the corresponding
-     *        globals; if the file is not valid JSON or any expected key is missing or holds
-     *        an unusable value, the globals keep their defaults and the file is rewritten
+     *        globals, and applies the colour scheme (optional key); if the file is not valid
+     *        JSON or any other expected key is missing or holds an unusable value, the globals keep their defaults and the file is rewritten
      *        with them via CreateJson() instead.
      * @param path source file path.
      */

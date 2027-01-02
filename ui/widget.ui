@@ -25,314 +25,6 @@
   <property name="autoFillBackground">
    <bool>false</bool>
   </property>
-  <property name="styleSheet">
-   <string notr="true">/*
-	Copyright 2013 Emanuel Claesson
-
-	Licensed under the Apache License, Version 2.0 (the &quot;License&quot;);
-	you may not use this file except in compliance with the License.
-	You may obtain a copy of the License at
-
-		http://www.apache.org/licenses/LICENSE-2.0
-
-	Unless required by applicable law or agreed to in writing, software
-	distributed under the License is distributed on an &quot;AS IS&quot; BASIS,
-	WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-	See the License for the specific language governing permissions and
-	limitations under the License.
-*/
-
-/*
-	COLOR_DARK     = #191919
-	COLOR_MEDIUM   = #353535
-	COLOR_MEDLIGHT = #5A5A5A
-	COLOR_LIGHT    = #DDDDDD
-	COLOR_ACCENT   = #3D7848
-*/
-
-* {
-	background: #191919;
-	color: #DDDDDD;
-	border: 1px solid #5A5A5A;
-}
-QListWidget{
-	background: #5A5A5A
-}
-QTextEdit{
-	background: #353535
-}
-QWidget::item:selected {
-	background: #3D7848;
-}
-
-QCheckBox, QRadioButton {
-	border: none;
-}
-QTabWidget::pane {
-  border: 1px solid lightgray;
-  top:-1px; 
-  background: #191919; 
-} 
-
-QTabBar::tab {
-  background: #191919; 
-  border: 1px solid lightgray; 
-  padding: 15px;
-} 
-
-QTabBar::tab:selected { 
-  background: #191919; 
-  margin-bottom: -1px; 
-}
-QRadioButton::indicator, QCheckBox::indicator {
-	width: 13px;
-	height: 13px;
-}
-
-QRadioButton::indicator::unchecked, QCheckBox::indicator::unchecked {
-	border: 1px solid #5A5A5A;
-	background: none;
-}
-
-QRadioButton::indicator:unchecked:hover, QCheckBox::indicator:unchecked:hover {
-	border: 1px solid #DDDDDD;
-}
-
-QRadioButton::indicator::checked, QCheckBox::indicator::checked {
-	border: 1px solid #5A5A5A;
-	background: #5A5A5A;
-}
-
-QRadioButton::indicator:checked:hover, QCheckBox::indicator:checked:hover {
-	border: 1px solid #DDDDDD;
-	background: #DDDDDD;
-}
-
-QGroupBox {
-	border: 0px solid #DDDDDD;
-	margin-top: 6px;
-}
-QFrame {
-	border: 0px solid #DDDDDD;
-	margin-top: 6px;
-}
-QGroupBox::title {
-	top: -7px;
-	left: 7px;
-}
-
-QScrollBar {
-	border: 1px solid #5A5A5A;
-	background: #191919;
-}
-
-QScrollBar:horizontal {
-	height: 15px;
-	margin: 0px 0px 0px 32px;
-}
-
-QScrollBar:vertical {
-	width: 15px;
-	margin: 32px 0px 0px 0px;
-}
-
-QScrollBar::handle {
-	background: #353535;
-	border: 1px solid #5A5A5A;
-}
-
-QScrollBar::handle:horizontal {
-	border-width: 0px 1px 0px 1px;
-}
-
-QScrollBar::handle:vertical {
-	border-width: 1px 0px 1px 0px;
-}
-
-QScrollBar::handle:horizontal {
-	min-width: 20px;
-}
-
-QScrollBar::handle:vertical {
-	min-height: 20px;
-}
-
-QScrollBar::add-line, QScrollBar::sub-line {
-	background:#353535;
-	border: 1px solid #5A5A5A;
-	subcontrol-origin: margin;
-}
-
-QScrollBar::add-line {
-	position: absolute;
-}
-
-QScrollBar::add-line:horizontal {
-	width: 15px;
-	subcontrol-position: left;
-	left: 15px;
-}
-
-QScrollBar::add-line:vertical {
-	height: 15px;
-	subcontrol-position: top;
-	top: 15px;
-}
-
-QScrollBar::sub-line:horizontal {
-	width: 15px;
-	subcontrol-position: top left;
-}
-
-QScrollBar::sub-line:vertical {
-	height: 15px;
-	subcontrol-position: top;
-}
-
-QScrollBar:left-arrow, QScrollBar::right-arrow, QScrollBar::up-arrow, QScrollBar::down-arrow {
-	border: 1px solid #5A5A5A;
-	width: 3px;
-	height: 3px;
-}
-
-QScrollBar::add-page, QScrollBar::sub-page {
-	background: none;
-}
-
-QAbstractButton:hover {
-	background: #353535;
-}
-
-QAbstractButton:pressed {
-	background: #5A5A5A;
-}
-
-QAbstractItemView {
-	show-decoration-selected: 1;
-	selection-background-color: #3D7848;
-	selection-color: #DDDDDD;
-	alternate-background-color: #353535;
-}
-
-QHeaderView {
-	border: 1px solid #5A5A5A;
-}
-
-QHeaderView::section {
-	background: #191919;
-	border: 1px solid #5A5A5A;
-	padding: 4px;
-}
-
-QHeaderView::section:selected, QHeaderView::section::checked {
-	background: #353535;
-}
-
-QTableView {
-	gridline-color: #5A5A5A;
-}
-
-QTabBar {
-	margin-left: 2px;
-}
-
-QTabBar::tab {
-	border-radius: 0px;
-	padding: 4px;
-	margin: 4px;
-}
-
-QTabBar::tab:selected {
-	background: #353535;
-}
-
-QComboBox::down-arrow {
-	border: 1px solid #5A5A5A;
-	background: #353535;
-}
-
-QComboBox::drop-down {
-	border: 1px solid #5A5A5A;
-	background: #353535;
-}
-
-QComboBox::down-arrow {
-	width: 3px;
-	height: 3px;
-	border: 1px solid #5A5A5A;
-}
-
-QAbstractSpinBox {
-	padding-right: 15px;
-}
-
-QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
-	border: 1px solid #5A5A5A;
-	background: #353535;
-	subcontrol-origin: border;
-}
-
-QAbstractSpinBox::up-arrow, QAbstractSpinBox::down-arrow {
-	width: 3px;
-	height: 3px;
-	border: 1px solid #5A5A5A;
-}
-
-QSlider {
-	border: none;
-}
-
-QSlider::groove:horizontal {
-	height: 5px;
-	margin: 4px 0px 4px 0px;
-}
-
-QSlider::groove:vertical {
-	width: 5px;
-	margin: 0px 4px 0px 4px;
-}
-
-QSlider::handle {
-	border: 1px solid #5A5A5A;
-	background: #353535;
-}
-
-QSlider::handle:horizontal {
-	width: 15px;
-	margin: -4px 0px -4px 0px;
-}
-
-QSlider::handle:vertical {
-	height: 15px;
-	margin: 0px -4px 0px -4px;
-}
-
-QSlider::add-page:vertical, QSlider::sub-page:horizontal {
-	background: #3D7848;
-}
-
-QSlider::sub-page:vertical, QSlider::add-page:horizontal {
-	background: #353535;
-}
-
-QLabel {
-	border: none;
-	margin: 0px;
-}
-
-QProgressBar {
-	text-align: center;
-}
-
-QProgressBar::chunk {
-	width: 1px;
-	background-color: #3D7848;
-}
-
-QMenu::separator {
-	background: #353535;
-}</string>
-  </property>
   <layout class="QVBoxLayout" name="verticalLayout_5">
    <property name="spacing">
     <number>0</number>
@@ -488,12 +180,12 @@ QMenu::separator {
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/undo_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/undo_00003.png);
@@ -531,12 +223,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/redo_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/redo_00003.png);
@@ -574,12 +266,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/scalescene_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/scalescene_00003.png);
@@ -617,12 +309,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/scenerotate_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/scenerotate_00003.png);
@@ -660,12 +352,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/movescene_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/movescene_00003.png);
@@ -703,12 +395,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/scenereset_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/scenereset_00003.png);
@@ -742,7 +434,7 @@ QPushButton:pressed{
                   <string notr="true">QLabel {
     image: url(:/resources/onion_00001.png);
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 
 </string>
@@ -793,12 +485,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/cpyframe_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/cpyframe_00003.png);
@@ -881,12 +573,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/freccia_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/freccia_00003.png);
@@ -942,12 +634,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/clamp_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/clamp_00003.png);
@@ -982,12 +674,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/removeframe_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/removeframe_00003.png);
@@ -1022,12 +714,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/blank_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/blank_00003.png);
@@ -1062,12 +754,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/duplicate_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/duplicate_00003.png);
@@ -1105,12 +797,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/interpolate_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/interpolate_00003.png);
@@ -1148,12 +840,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/play_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/play_00003.png);
@@ -1213,12 +905,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/pasteFrame_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/pasteFrame_00003.png);
@@ -1475,12 +1167,12 @@ QPushButton:pressed{
     width: 55px;
     height: 55px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/drawimg_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/drawimg_00003.png);
@@ -1524,12 +1216,12 @@ QPushButton:pressed{
     width: 55px;
     height: 55px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/addcircle_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/addcircle_00003.png);
@@ -1573,12 +1265,12 @@ QPushButton:pressed{
     width: 55px;
     height: 55px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/addtaper_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/addtaper_00003.png);
@@ -1622,12 +1314,12 @@ QPushButton:pressed{
     width: 55px;
     height: 55px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/freehand_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/freehand_00003.png);
@@ -1671,12 +1363,12 @@ QPushButton:pressed{
     width: 55px;
     height: 55px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/addtrap_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/addtrap_00003.png);
@@ -1720,12 +1412,12 @@ QPushButton:pressed{
     width: 55px;
     height: 55px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/addrect_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/addrect_00003.png);
@@ -1769,12 +1461,12 @@ QPushButton:pressed{
     width: 55px;
     height: 55px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/addline_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/addline_00003.png);
@@ -1821,12 +1513,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/add_poly_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/add_poly_00003.png);
@@ -1870,12 +1562,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/Add_multiline_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/Add_multiline_00003.png);
@@ -1919,12 +1611,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/addtext_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/addtext_00003.png);
@@ -1968,12 +1660,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/vector_stick_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/vector_stick_00003.png);
@@ -2199,12 +1891,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/tocenter_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/tocenter_00003.png);
@@ -2242,12 +1934,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/linkstickfigure_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/linkstickfigure_00003.png);
@@ -2285,12 +1977,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/unlinkstickfigure_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/unlinkstickfigure_00003.png);
@@ -2358,12 +2050,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/flipv_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/flipv_00003.png);
@@ -2401,12 +2093,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/fliph_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/fliph_00003.png);
@@ -2471,12 +2163,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/welder_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/welder_00003.png);
@@ -2514,12 +2206,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/move_stick_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/move_stick_00003.png);
@@ -2557,12 +2249,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/chopchop_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/chopchop_00003.png);
@@ -2627,12 +2319,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/stick_copy_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/stick_copy_00003.png);
@@ -2670,12 +2362,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/stick_paste_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/stick_paste_00003.png);
@@ -2713,12 +2405,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/stick_paste_o_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/stick_paste_o_00003.png);
@@ -2783,12 +2475,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/stick_freeze_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/stick_freeze_00003.png);
@@ -2826,12 +2518,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/unfreeze_stick_1_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/unfreeze_stick_1_00003.png);
@@ -2902,12 +2594,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/manipulator_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/manipulator_00003.png);
@@ -2945,12 +2637,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/tomaster_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/tomaster_00003.png);
@@ -2985,12 +2677,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/Ik_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/Ik_00003.png);
@@ -3061,12 +2753,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/elongate_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/elongate_00003.png);
@@ -3137,12 +2829,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/stickscale_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/stickscale_00003.png);
@@ -3223,12 +2915,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/stickrotate_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/stickrotate_00003.png);
@@ -3303,12 +2995,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/scale_camera_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/scale_camera_00003.png);
@@ -3346,12 +3038,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/move_camera_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/move_camera_00003.png);
@@ -3389,12 +3081,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/rotate_camera_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/rotate_camera_00003.png);
@@ -4308,12 +4000,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/openlib_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/openlib_00003.png);
@@ -4351,12 +4043,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/savecurrentlib_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/savecurrentlib_00003.png);
@@ -4394,12 +4086,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/savenewlib_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/savenewlib_00003.png);
@@ -4449,12 +4141,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/refreshlibs_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/refreshlibs_00003.png);
@@ -4492,12 +4184,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/addlibrary_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/addlibrary_00003.png);
@@ -4535,12 +4227,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/removelib_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/removelib_00003.png);
@@ -4640,12 +4332,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/scenetolib_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/scenetolib_00003.png);
@@ -4683,12 +4375,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/libtoscene_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/libtoscene_00003.png);
@@ -4726,12 +4418,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/removestickfromlib_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/removestickfromlib_00003.png);
@@ -4820,12 +4512,12 @@ QPushButton:pressed{
                                    width: 50px;
                                    height: 50px;
                                    background-repeat: no-repeat;
-                               	border: 0px solid #5A5A5A;
+                               	border: 0px solid palette(midlight);
                                }
                                QPushButton:hover{
                                    image: url(:/resources/duplicate_00002.png);
                                    background-repeat: no-repeat;
-                               	background-color: rgb(25, 25, 25)
+                               	background-color: palette(window)
                                }
                                QPushButton:pressed{
                                    image: url(:/resources/duplicate_00003.png);
@@ -4863,12 +4555,12 @@ QPushButton:pressed{
                                    width: 50px;
                                    height: 50px;
                                    background-repeat: no-repeat;
-                               	border: 0px solid #5A5A5A;
+                               	border: 0px solid palette(midlight);
                                }
                                QPushButton:hover{
                                    image: url(:/resources/switchimg_00002.png);
                                    background-repeat: no-repeat;
-                               	background-color: rgb(25, 25, 25)
+                               	background-color: palette(window)
                                }
                                QPushButton:pressed{
                                    image: url(:/resources/switchimg_00003.png);
@@ -4906,12 +4598,12 @@ QPushButton:pressed{
                                    width: 50px;
                                    height: 50px;
                                    background-repeat: no-repeat;
-                               	border: 0px solid #5A5A5A;
+                               	border: 0px solid palette(midlight);
                                }
                                QPushButton:hover{
                                    image: url(:/resources/copystickfigure_00002.png);
                                    background-repeat: no-repeat;
-                               	background-color: rgb(25, 25, 25)
+                               	background-color: palette(window)
                                }
                                QPushButton:pressed{
                                    image: url(:/resources/copystickfigure_00003.png);
@@ -4949,12 +4641,12 @@ QPushButton:pressed{
                                    width: 50px;
                                    height: 50px;
                                    background-repeat: no-repeat;
-                               	border: 0px solid #5A5A5A;
+                               	border: 0px solid palette(midlight);
                                }
                                QPushButton:hover{
                                    image: url(:/resources/removeimg_00002.png);
                                    background-repeat: no-repeat;
-                               	background-color: rgb(25, 25, 25)
+                               	background-color: palette(window)
                                }
                                QPushButton:pressed{
                                    image: url(:/resources/removeimg_00003.png);
@@ -5068,12 +4760,12 @@ QPushButton:pressed{
                                    width: 50px;
                                    height: 50px;
                                    background-repeat: no-repeat;
-                               	border: 0px solid #5A5A5A;
+                               	border: 0px solid palette(midlight);
                                }
                                QPushButton:hover{
                                    image: url(:/resources/duplicate_00002.png);
                                    background-repeat: no-repeat;
-                               	background-color: rgb(25, 25, 25)
+                               	background-color: palette(window)
                                }
                                QPushButton:pressed{
                                    image: url(:/resources/duplicate_00003.png);
@@ -5111,12 +4803,12 @@ QPushButton:pressed{
                                    width: 50px;
                                    height: 50px;
                                    background-repeat: no-repeat;
-                               	border: 0px solid #5A5A5A;
+                               	border: 0px solid palette(midlight);
                                }
                                QPushButton:hover{
                                    image: url(:/resources/switchimg_00002.png);
                                    background-repeat: no-repeat;
-                               	background-color: rgb(25, 25, 25)
+                               	background-color: palette(window)
                                }
                                QPushButton:pressed{
                                    image: url(:/resources/switchimg_00003.png);
@@ -5154,12 +4846,12 @@ QPushButton:pressed{
                                    width: 50px;
                                    height: 50px;
                                    background-repeat: no-repeat;
-                               	border: 0px solid #5A5A5A;
+                               	border: 0px solid palette(midlight);
                                }
                                QPushButton:hover{
                                    image: url(:/resources/copystickfigure_00002.png);
                                    background-repeat: no-repeat;
-                               	background-color: rgb(25, 25, 25)
+                               	background-color: palette(window)
                                }
                                QPushButton:pressed{
                                    image: url(:/resources/copystickfigure_00003.png);
@@ -5197,12 +4889,12 @@ QPushButton:pressed{
                                    width: 50px;
                                    height: 50px;
                                    background-repeat: no-repeat;
-                               	border: 0px solid #5A5A5A;
+                               	border: 0px solid palette(midlight);
                                }
                                QPushButton:hover{
                                    image: url(:/resources/removestickfigure_00002.png);
                                    background-repeat: no-repeat;
-                               	background-color: rgb(25, 25, 25)
+                               	background-color: palette(window)
                                }
                                QPushButton:pressed{
                                    image: url(:/resources/removestickfigure_00003.png);
@@ -5358,7 +5050,7 @@ QPushButton:pressed{
           <widget class="QGroupBox" name="groupBox_4">
            <property name="styleSheet">
             <string notr="true">QGroupBox{
-border: 1px solid #5A5A5A;
+border: 1px solid palette(midlight);
 }</string>
            </property>
            <property name="title">
@@ -5434,10 +5126,10 @@ border: 1px solid #5A5A5A;
                   <string notr="true">QPushButton {
     width: 50px;
     height: 50px;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 </string>
                  </property>
@@ -5551,12 +5243,12 @@ QPushButton:hover{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/fillstickfigurecolor_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/fillstickfigurecolor_00003.png);
@@ -5597,12 +5289,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/fillstickcolor_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/fillstickcolor_00003.png);
@@ -5637,7 +5329,7 @@ QPushButton:pressed{
            </property>
            <property name="styleSheet">
             <string notr="true">QGroupBox{
-border: 1px solid #5A5A5A;
+border: 1px solid palette(midlight);
 }</string>
            </property>
            <property name="title">
@@ -5740,12 +5432,12 @@ border: 1px solid #5A5A5A;
     width: 50px;
     height: 55px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/borderThickness_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/borderThickness_00003.png);
@@ -5786,12 +5478,12 @@ QPushButton:pressed{
     width: 50px;
     height: 55px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/stickfigureborderthickness_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/stickfigureborderthickness_00003.png);
@@ -5855,10 +5547,10 @@ QPushButton:pressed{
                   <string notr="true">QPushButton {
     width: 50px;
     height: 50px;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 </string>
                  </property>
@@ -5966,12 +5658,12 @@ QPushButton:hover{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/linestickfigurecolor_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/linestickfigurecolor_00003.png);
@@ -6012,12 +5704,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/linestickcolor_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/linestickcolor_00003.png);
@@ -6046,7 +5738,7 @@ QPushButton:pressed{
            </property>
            <property name="styleSheet">
             <string notr="true">QGroupBox{
-border: 1px solid #5A5A5A;
+border: 1px solid palette(midlight);
 }</string>
            </property>
            <property name="title">
@@ -6134,12 +5826,12 @@ border: 1px solid #5A5A5A;
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/stickfiguredepth_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/stickfiguredepth_00003.png);
@@ -6174,12 +5866,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/stickdepth_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/stickdepth_00003.png);
@@ -6232,12 +5924,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/singletopstick_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/singletopstick_00003.png);
@@ -6266,12 +5958,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/singlebottomstick_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/singlebottomstick_00003.png);
@@ -6330,12 +6022,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/sticktotop_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/sticktotop_00003.png);
@@ -6370,12 +6062,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/sticktobottom_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/sticktobottom_00003.png);
@@ -6547,12 +6239,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/addstickfigure_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/addstickfigure_00003.png);
@@ -6587,12 +6279,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/removestickfigure_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/removestickfigure_00003.png);
@@ -6676,12 +6368,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/copystickfigure_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/copystickfigure_00003.png);
@@ -6719,12 +6411,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/pastestickfigure_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/pastestickfigure_00003.png);
@@ -6789,12 +6481,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/bottombottom_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/bottombottom_00003.png);
@@ -6829,12 +6521,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/toptop_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/toptop_00003.png);
@@ -6899,12 +6591,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/bottom_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/bottom_00003.png);
@@ -6939,12 +6631,12 @@ QPushButton:pressed{
     width: 50px;
     height: 50px;
     background-repeat: no-repeat;
-	border: 0px solid #5A5A5A;
+	border: 0px solid palette(midlight);
 }
 QPushButton:hover{
     image: url(:/resources/top_00002.png);
     background-repeat: no-repeat;
-	background-color: rgb(25, 25, 25)
+	background-color: palette(window)
 }
 QPushButton:pressed{
     image: url(:/resources/top_00003.png);

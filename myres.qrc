@@ -5,6 +5,7 @@
         <file>LICENSES/Qt-third-party-notices.txt</file>
         <file>LICENSES/LGPLv3.txt</file>
         <file>LICENSES/GPLv3.txt</file>
+        <file>resources/theme.qss</file>
         <file>resources/freccia_00001.png</file>
         <file>resources/freccia_00002.png</file>
         <file>resources/freccia_00003.png</file>

@@ -41,6 +41,7 @@ SOURCES += \
     ../src/stickdata.cpp \
     ../src/stickfiguredata.cpp \
     ../src/stkformat.cpp \
+    ../src/theme.cpp \
     ../src/morphrig.cpp \
     ../src/vectorshape.cpp
 
@@ -64,6 +65,7 @@ HEADERS += \
     ../src/stickdata.h \
     ../src/stickfiguredata.h \
     ../src/toolpalette.h \
+    ../src/theme.h \
     ../src/mfvideo.h \
     ../src/avimjpeg.h \
     ../src/imageexport.h \
@@ -81,6 +83,12 @@ win32: SOURCES += ../src/mfvideo.cpp
 win32: LIBS += -lmfplat -lmfreadwrite -lmfuuid -lole32
 # zlib for the .nodemc reader (stkformat.cpp), see SAM.pro
 unix: LIBS += -lz
+
+# the app stylesheet alone, not all of myres.qrc
+theme.files = ../resources/theme.qss
+theme.base = ..
+theme.prefix = /
+RESOURCES += theme
 
 FORMS += \
     ../ui/advancedcirclewidget.ui \

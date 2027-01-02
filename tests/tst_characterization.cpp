@@ -28,6 +28,7 @@
 #include "contentseed.h"
 #include "controlserver.h"
 #include "toolpalette.h"
+#include "theme.h"
 #include <QInputDialog>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -14388,6 +14389,60 @@ private slots:
         check(QSize(10 * 31 - 1, 85), 30);                 // narrow
         check(palette.minimumSizeHint() - QSize(9, 9), 25); // never below the minimum
         check(palette.sizeHint(), 42);                     // and back
+    }
+
+    // The colour schemes (theme.cpp): a widget with its own stylesheet follows a switch, and its text is readable
+    void ColorSchemeReachesEveryWidget()
+    {
+        struct Restore {
+            QPalette palette = QApplication::palette();
+            ~Restore() { qApp->setStyleSheet(QString()); QApplication::setPalette(palette); }
+        } restore;
+        auto luminance = [](const QColor &c) {
+            auto linear = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+            return 0.2126 * linear(c.redF()) + 0.7152 * linear(c.greenF()) + 0.0722 * linear(c.blueF());
+        };
+        QWidget host;
+        host.resize(60, 60);
+        QLabel plain(&host), styled(&host);
+        plain.setGeometry(0, 0, 30, 30);
+        styled.setGeometry(30, 30, 30, 30);
+        styled.setStyleSheet("QLabel { background: palette(button); }");
+        QList<QRgb> backgrounds;
+        for (int scheme : { SCHEME_DARK, SCHEME_LIGHT, SCHEME_MIDTONE, SCHEME_DARK }) {
+            ApplyColorScheme(scheme);
+            const QImage shown = host.grab().toImage();
+            const QPalette palette = QApplication::palette();
+            QCOMPARE(shown.pixelColor(15, 15), palette.color(QPalette::Window));
+            QCOMPARE(shown.pixelColor(45, 45), palette.color(QPalette::Button));
+            backgrounds << shown.pixel(15, 15);
+            // 3.5: the dark scheme's text on its green selection, as designed, is 3.9
+            for (QPalette::ColorRole role : { QPalette::Window, QPalette::Button, QPalette::Base, QPalette::Highlight }) {
+                const double a = luminance(palette.color(QPalette::WindowText)), b = luminance(palette.color(role));
+                QVERIFY2((qMax(a, b) + 0.05) / (qMin(a, b) + 0.05) >= 3.5, qPrintable(QString("scheme %1 role %2").arg(scheme).arg(role)));
+            }
+        }
+        QCOMPARE(backgrounds.last(), backgrounds.first());
+        QCOMPARE(QSet<QRgb>(backgrounds.begin(), backgrounds.end()).size(), int(SCHEME_COUNT));
+    }
+
+    // A literal colour in a form or in the app stylesheet would stay the same in every scheme: name a palette role
+    void FormsUseNoLiteralInterfaceColors()
+    {
+        const QDir repo(QStringLiteral(TESTS_SOURCE_DIR "/.."));
+        QStringList files = { repo.filePath("resources/theme.qss") };
+        const QFileInfoList forms = QDir(repo.filePath("ui")).entryInfoList({ "*.ui" });
+        QVERIFY(!forms.isEmpty());
+        for (const QFileInfo &form : forms)
+            files << form.filePath();
+        const QRegularExpression literal("(color|background|border)[^;:{}]*:[^;{}]*(#[0-9a-f]{3}|rgba?\\(|hsva?\\(|hsla?\\()",
+                                         QRegularExpression::CaseInsensitiveOption);
+        for (const QString &path : files) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const QRegularExpressionMatch found = literal.match(QString::fromUtf8(file.readAll()));
+            QVERIFY2(!found.hasMatch(), qPrintable(path + ": " + found.captured()));
+        }
     }
 };
 
