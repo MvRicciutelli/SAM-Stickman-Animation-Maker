@@ -257,6 +257,13 @@ combos pass `replace = true` (picking a type IS an assignment); the two swatch
 buttons keep passing false, which is what makes them the way back into the current
 paint's options — the gradient's stops, the pattern library, another image file.
 
+The Style column must never claim a paint it does not hold. Two consequences in `ChooseStyle()`:
+- Picking "Pattern" from a type combo calls `PatternLibrary::ChooseCurrent()`, which adopts the tile the
+  window shows as chosen (the first one if none is). The window keeps its last tile between openings, so
+  before this, gradient → Pattern → OK left the gradient in place under a combo that said "Pattern".
+- It ends with `SyncStyleCombo()`, which puts the combo back on `fill_kind`/`stroke_kind` when the chooser
+  was cancelled or had nothing to give. Only `ApplyStyleBrush()` writes those two.
+
 **A raster tile is never used at 1:1.** Pattern packs are authored for print
 canvases (300–500 px square is typical) and an image file is worse, while a
 stick is a few dozen pixels across — painted 1:1 such a tile shows one flat

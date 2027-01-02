@@ -49,6 +49,16 @@ public:
      */
     explicit PatternLibrary(const QString &patterns_path, QWidget *parent = nullptr);
 
+    /**
+     * @brief Emits patternChosen() for the tile shown as chosen, or for the first one when none
+     *        is yet.
+     *
+     * For a caller whose user has just picked "Pattern" as the paint type: the window re-opens
+     * with the last tile still highlighted and previewed, so that tile has to become the paint
+     * without a second click on it. Emits nothing when the collection is empty.
+     */
+    void ChooseCurrent();
+
 signals:
     /**
      * @brief Emitted every time the user clicks a tile, and whenever the tile size changes

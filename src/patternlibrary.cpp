@@ -200,6 +200,14 @@ void PatternLibrary::EmitCurrent()
     emit patternChosen(tile, tile_size_spin->value(), angle_spin->value());
 }
 
+/// @details setCurrentRow() even when a tile is current already: a grid that only got the keyboard
+/// focus has a current item without highlighting it, and the tile emitted must be the one shown.
+void PatternLibrary::ChooseCurrent()
+{
+    tile_grid->setCurrentRow(qMax(0, tile_grid->currentRow()));
+    EmitCurrent();
+}
+
 /// @details See the header. The recursive walk (and the relative-path label) is what makes
 /// a hand-made folder tree under myPatterns usable without any UI for folders. A folder of
 /// images is listed by its own path, the patterns folder itself (loose images at the top) by

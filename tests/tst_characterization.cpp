@@ -15,6 +15,7 @@
 #include <QRegularExpression>
 #include "myview.h"
 #include "gradientdialog.h"
+#include "patternlibrary.h"
 #include "uiItems.h"
 #include "framepresenter.h"
 #include "stkformat.h"
@@ -7977,6 +7978,39 @@ private slots:
         }
         stick->stick_type = StickData::RECT;               // ...e per un tipo che riempie sì
         QVERIFY(view->TextureArrowPoints(true, &tail, &tip));
+    }
+
+    // Widget::ChooseStyle() calls ChooseCurrent() when "Pattern" is picked as the paint type. The
+    // window re-opens with the last tile still highlighted: without the signal the fill kept the
+    // gradient it had, while the library showed a pattern as chosen.
+    void PatternLibraryChoosesTheShownTileAgain()
+    {
+        QTemporaryDir dir;
+        PatternLibrary empty(dir.path());
+        QSignalSpy none(&empty, &PatternLibrary::patternChosen);
+        empty.ChooseCurrent();
+        QCOMPARE(none.count(), 0);          // no tiles: nothing to adopt
+
+        QImage tile(8, 8, QImage::Format_ARGB32);
+        tile.fill(Qt::red);
+        QVERIFY(tile.save(dir.filePath("tile_1.png")));
+        tile.fill(Qt::blue);
+        QVERIFY(tile.save(dir.filePath("tile_2.png")));
+        PatternLibrary library(dir.path());
+        QSignalSpy chosen(&library, &PatternLibrary::patternChosen);
+        QListWidget *grid = library.findChild<QListWidget*>();
+        QVERIFY(grid);
+        QCOMPARE(grid->count(), 2);
+
+        library.ChooseCurrent();            // nothing clicked yet: the first tile
+        QCOMPARE(chosen.count(), 1);
+        QCOMPARE(chosen.last().at(0).value<QImage>().pixelColor(0, 0), QColor(Qt::red));
+        QVERIFY(grid->item(0)->isSelected());
+
+        grid->setCurrentRow(1);
+        library.ChooseCurrent();            // re-opened: the tile still highlighted
+        QCOMPARE(chosen.count(), 2);
+        QCOMPARE(chosen.last().at(0).value<QImage>().pixelColor(0, 0), QColor(Qt::blue));
     }
 
     // A gradient's transparency lives in its stops (see

@@ -561,6 +561,12 @@ private:
     void ApplyStyleBrush(bool for_fill, const QBrush &brush, int kind = -1);
 
     /**
+     * @brief Makes a type combo show the kind of paint actually in use (fill_kind/stroke_kind).
+     * @param for_fill see ChooseStyle().
+     */
+    void SyncStyleCombo(bool for_fill);
+
+    /**
      * @brief Repaints one of the two swatch buttons (selectBrushColorBtn: a full square;
      *        chooseColorBtn: a square with a square hole) with the brush it stands for.
      * @param for_fill see ChooseStyle().
@@ -642,6 +648,9 @@ private:
      * gone.
      */
     bool pattern_target_is_fill = true;
+
+    int fill_kind = STYLE_SOLID;   ///< StyleKind of the current fill; written only by ApplyStyleBrush()
+    int stroke_kind = STYLE_SOLID; ///< stroke twin of fill_kind
 
     /**
      * @brief Side, in scene pixels, a texture tile is scaled to paint at.

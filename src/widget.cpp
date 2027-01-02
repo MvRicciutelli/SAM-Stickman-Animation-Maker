@@ -3649,8 +3649,16 @@ void Widget::ChooseStyle(bool for_fill, int kind, bool replace)
         }
         pattern_library->show();
         pattern_library->raise();
+        // replace: picking the type IS the assignment (see the image branch). The window re-opens
+        // with the last tile highlighted, so that tile must replace the gradient or colour now;
+        // the swatch button passes false and only re-opens the window
+        if(replace)
+            pattern_library->ChooseCurrent();
         break;
     }
+    // the combo already shows the entry the user clicked: when the chooser was cancelled, or had
+    // nothing to give, it must go back to the paint that is still there
+    SyncStyleCombo(for_fill);
 }
 
 /**
@@ -3694,13 +3702,21 @@ void Widget::ApplyStyleBrush(bool for_fill, const QBrush &brush, int kind)
         }
         colorize_row->setVisible(brush.style() == Qt::TexturePattern);
     }
+    (for_fill ? fill_kind : stroke_kind) = kind < 0 ? KindOfBrush(brush) : kind;
+    SyncStyleCombo(for_fill);
+    RefreshStyleSwatch(for_fill);
+}
+
+/// @details The kind is remembered rather than read back from the brush because a brush cannot tell
+/// an image from a pattern, nor a brush border from a solid one (see StyleKind).
+void Widget::SyncStyleCombo(bool for_fill)
+{
     QComboBox *combo = for_fill ? fill_type_combo : stroke_type_combo;
-    const int index = combo->findData(kind < 0 ? KindOfBrush(brush) : kind);
+    const int index = combo->findData(for_fill ? fill_kind : stroke_kind);
     if(index >= 0){
-        QSignalBlocker mute(combo); // activated() non scatta da codice, currentIndexChanged sì
+        QSignalBlocker mute(combo); // activated() is not emitted from code, currentIndexChanged is
         combo->setCurrentIndex(index);
     }
-    RefreshStyleSwatch(for_fill);
 }
 
 /// @details The swatch is the button (selectBrushColorBtn / chooseColorBtn): it is redrawn at
