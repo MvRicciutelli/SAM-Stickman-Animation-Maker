@@ -83,6 +83,14 @@ signals:
      * @param option the render mode that just finished.
      */
     void ImageExportFinished(int option);
+
+    /**
+     * @brief FFMPEG and MFVIDEO: emitted from run() after each rendered or encoded frame.
+     * @param done steps completed so far.
+     * @param total steps of the whole export: one to render and one to encode each frame.
+     *        In FFMPEG mode the encode half is ffmpeg's (MyMainWindow::ImageRenderOver()).
+     */
+    void ExportProgress(int done, int total);
 public slots:
 
 

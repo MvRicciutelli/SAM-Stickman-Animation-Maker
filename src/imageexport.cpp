@@ -174,12 +174,16 @@ void ImageExport::run()
         item_path.insert(export_path.lastIndexOf("."),"_"+QString::number(frame_numbers[i]));
         frame.save(item_path, nullptr, render_option == NONE ? -1 : 80);
         rendered_files.append(item_path); // the MFVIDEO encoder reads them back in this order
+        if(render_option != NONE)
+            emit ExportProgress(i + 1, 2 * frames.count());
     }
     // encoding happens here and not in MyMainWindow::ImageRenderOver(): that is a slot on
     // the UI thread, and encoding a whole animation would freeze it
     if(render_option == MFVIDEO){
 #ifdef Q_OS_WIN
-        WriteMp4WithMediaFoundation(video_file, rendered_files, video_fps, &video_error);
+        WriteMp4WithMediaFoundation(video_file, rendered_files, video_fps, &video_error, [this](int encoded){
+            emit ExportProgress(frames.count() + encoded, 2 * frames.count());
+        });
 #else
         // the mp4 entries are hidden outside Windows (MyMainWindow's constructor)
         video_error = "mp4 export is only available on Windows";

@@ -166,6 +166,13 @@ ffmpeg and saved to `config.json`. If there is none on the first run (no `config
 prompt runs before the export dialog opens on Linux, on Export when ffmpeg has gone missing, and
 from the dialog's button on Windows; the dialog opens only once an ffmpeg exists.
 
+**Export progress.** The ffmpeg and mp4 exports show `exportProgressDialog`, a non-modal
+`QProgressDialog` (the user may keep editing). Its range is two steps per frame: the first half is
+rendering (`ImageExport::ExportProgress`), the second encoding. ffmpeg's half comes from the `frame=N`
+lines of `-progress pipe:1`, parsed in `MyMainWindow::ImageRenderOver()`; the mp4 half from
+`WriteMp4WithMediaFoundation()`'s `frame_done` callback. Closing the dialog hides the progress, it does
+not cancel the export. The direct AVI and image sequence exports have no dialog.
+
 The prompt has an "Install FFmpeg" button when `FfmpegInstallCommand()` returns a command, and
 `InstallFfmpeg()` runs it behind a busy dialog. Windows: `winget install --exact --id
 Gyan.FFmpeg.Essentials --source winget --accept-source-agreements --accept-package-agreements

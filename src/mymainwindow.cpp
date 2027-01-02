@@ -6,6 +6,7 @@
 #include "sleeper.h"
 #include  <QDir>
 #include <QProcess>
+#include <QProgressDialog>
 #include <QFileInfo>
 #include <animationoptions.h>
 #include <ffmpegexport.h>
@@ -586,7 +587,8 @@ void MyMainWindow::on_actionexport_as_AVI_file_triggered()
  * @details Spawns a background ImageExport thread that renders every frame to a numbered
  * PNG (or, for AVI, straight into the video). Guards against a second concurrent export:
  * the previous thread owns the global `exporter` pointer, and overwriting it would orphan
- * the running thread.
+ * the running thread. The ffmpeg and mp4 exports get a progress dialog: not modal, since the
+ * user may keep editing (the thread renders a snapshot), and closing it only hides the progress.
  */
 void MyMainWindow::ExportImageSequence(QString path, int option, QString video_file, int video_fps,
                                        int jpeg_quality, qreal scale, int first_frame, int last_frame){
@@ -599,6 +601,22 @@ void MyMainWindow::ExportImageSequence(QString path, int option, QString video_f
     }
     exporter = new ImageExport(this,path,option,video_file,video_fps,jpeg_quality,scale,first_frame,last_frame);
     QObject::connect(exporter,&ImageExport::ImageExportFinished,this,&MyMainWindow::ImageRenderOver);
+    if(option == FFMPEG || option == MFVIDEO){
+        QProgressDialog *bar = new QProgressDialog(tr("Rendering the frames..."), QString(), 0, 0, this);
+        bar->setObjectName("exportProgressDialog");
+        bar->setWindowTitle(tr("Video export"));
+        bar->setAttribute(Qt::WA_DeleteOnClose); // a closed bar must not pop up again at the next setValue()
+        bar->setAutoReset(false); // it stays up until the video file is finished
+        bar->setMinimumDuration(0);
+        connect(exporter, &ImageExport::ExportProgress, bar, [bar](int done, int total){
+            bar->setMaximum(total);
+            bar->setValue(done);
+            if(done > total / 2)
+                bar->setLabelText(tr("Encoding the video..."));
+        });
+        bar->show();
+        export_progress = bar;
+    }
     exporter->start();
 
 }
@@ -919,7 +937,8 @@ void MyMainWindow::AutoSave()
  * the global pointer BEFORE dispatching, since ExportImageSequence()'s in-progress
  * guard reads it. Then hands the rendered sequence to ffmpeg - the AVI and mp4 paths
  * have already encoded themselves on the render thread, so all that is left there is
- * reporting a failure.
+ * reporting a failure. ffmpeg's `-progress` output ("frame=N" lines) drives the second half
+ * of the progress dialog, which goes away before any message.
  */
 void MyMainWindow::ImageRenderOver(int option){
     // the signal is queued: it can arrive before run() has really returned, and destroying a
@@ -929,6 +948,10 @@ void MyMainWindow::ImageRenderOver(int option){
     delete exporter;
     // null it at once: ExportImageSequence's guard reads this pointer, which would dangle after the delete
     exporter = nullptr;
+    // ffmpeg outlives this call and another export may start meanwhile: its handlers keep their own bar
+    const QPointer<QProgressDialog> bar = export_progress;
+    if(option != FFMPEG)
+        delete bar;
     switch(option){
     case NONE:
 
@@ -945,17 +968,30 @@ void MyMainWindow::ImageRenderOver(int option){
         // deleteLater() destroyed p while ffmpeg was still encoding the video.
         // Report the error too: without this a missing codec or an unwritable file made the
         // export fail without a message
-        QObject::connect(p, &QProcess::finished, this, [this,p](int code, QProcess::ExitStatus){
+        QObject::connect(p, &QProcess::finished, this, [this,p,bar](int code, QProcess::ExitStatus){
+            delete bar;
             if(code != 0)
                 QMessageBox::warning(this,"Video export failed",
                                      QString::fromLocal8Bit(p->readAllStandardError()).right(1500));
             p->deleteLater();
         });
-        QObject::connect(p, &QProcess::errorOccurred, this, [this,p](QProcess::ProcessError){
+        QObject::connect(p, &QProcess::errorOccurred, this, [this,p,bar](QProcess::ProcessError){
+            delete bar;
             QMessageBox::warning(this,"Video export failed","ffmpeg could not be run: "+p->errorString());
             p->deleteLater();
         });
-        p->start(ResolveFfmpeg(),ffmpeg_options);
+        QObject::connect(p, &QProcess::readyReadStandardOutput, this, [p,bar](){
+            while(p->canReadLine()){
+                const QByteArray line = p->readLine();
+                if(bar && line.startsWith("frame=")){
+                    const int frame_count = bar->maximum() / 2; // the first half was the rendering
+                    bar->setValue(frame_count + qMin(line.mid(6).trimmed().toInt(), frame_count));
+                }
+            }
+        });
+        if(bar)
+            bar->setLabelText(tr("Encoding the video..."));
+        p->start(ResolveFfmpeg(), QStringList{"-nostats", "-progress", "pipe:1"} + ffmpeg_options);
         break;
     }
     }

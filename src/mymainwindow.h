@@ -5,6 +5,8 @@
 #include "myview.h"
 #include "widget.h"
 #include <QObject>
+#include <QPointer>
+class QProgressDialog;
 namespace Ui {
 class MyMainWindow;
 }
@@ -200,6 +202,7 @@ private:
     // ---- open animations (tabs). The documents live in view->documents; the tab bar
     // ---- (central_w->animation_tabs) only mirrors them, through SyncAnimationTabs(). ----
     int untitled_count = 0; ///< numbers the "Untitled N" tabs
+    QPointer<QProgressDialog> export_progress; ///< bar of the ffmpeg/mp4 export being rendered; null once the user closes it
 
     /// @brief Rebuilds the tab bar from view->documents: one tab each, titled, the active one current.
     void SyncAnimationTabs();

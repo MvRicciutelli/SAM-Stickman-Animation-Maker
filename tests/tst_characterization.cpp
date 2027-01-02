@@ -8423,7 +8423,11 @@ private slots:
 
         const QString out = dir.filePath("out.mp4");
         QString error;
-        QVERIFY2(WriteMp4WithMediaFoundation(out, frames, 24, &error), qPrintable(error));
+        QList<int> encoded; // the export's progress bar counts these
+        QVERIFY2(WriteMp4WithMediaFoundation(out, frames, 24, &error, [&encoded](int n){ encoded << n; }),
+                 qPrintable(error));
+        QCOMPARE(encoded.count(), 12);
+        QCOMPARE(encoded.last(), 12);
 
         QFile f(out);
         QVERIFY(f.open(QIODevice::ReadOnly));
@@ -8465,6 +8469,7 @@ private slots:
         stick->my_line = QLineF(600, 100, 600, 300);
 
         QSignalSpy finished(exporter.e, &ImageExport::ImageExportFinished);
+        QSignalSpy progress(exporter.e, &ImageExport::ExportProgress);
         exporter.e->start();
         preview.e->start();
         QVERIFY(exporter.e->wait(30000));
@@ -8473,6 +8478,10 @@ private slots:
         QCOMPARE(finished.count(), 1);
         QCOMPARE(finished[0][0].toInt(), FFMPEG);
         QCOMPARE(exporter.e->rendered_files.count(), view->my_animation->frame_list.count());
+        // rendering is the first half of the progress bar, encoding (ffmpeg's) the second
+        const int frame_count = view->my_animation->frame_list.count();
+        QCOMPARE(progress.count(), frame_count);
+        QCOMPARE(progress.last(), (QVariantList{frame_count, 2 * frame_count}));
         const QImage frame(exporter.e->rendered_files.last());
         QCOMPARE(frame.size(), QSize(W, H));
         QVERIFY2(qGray(frame.pixel(100, 200)) < 64, "the export lost the stick where it was");

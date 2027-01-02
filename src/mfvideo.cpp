@@ -83,7 +83,8 @@ static HRESULT MakeSample(const QImage &img, int w, int h, LONGLONG time,
  * an initialization does not compile.
  */
 bool WriteMp4WithMediaFoundation(const QString &out_file, const QStringList &frame_files,
-                                 int fps, QString *error)
+                                 int fps, QString *error,
+                                 const std::function<void(int)> &frame_done)
 {
     if(frame_files.isEmpty()){
         if(error) *error = "no frames were rendered";
@@ -199,6 +200,8 @@ bool WriteMp4WithMediaFoundation(const QString &out_file, const QStringList &fra
         ComRelease(sample);
         if(FAILED(hr)) goto cleanup;
         time += duration;
+        if(frame_done)
+            frame_done(int(time / duration));
     }
 
     stage = "finalizing the file";
